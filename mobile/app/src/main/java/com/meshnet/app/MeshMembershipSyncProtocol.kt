@@ -258,7 +258,9 @@ internal class MeshMembershipSyncProtocol(
         if (assembly.chunks.size != count) return
 
         assemblies.remove(key)
-        val encoded = (0 until count).joinToString("") { assembly.chunks[it] ?: return }
+        val orderedChunks = (0 until count).mapNotNull { assembly.chunks[it] }
+        if (orderedChunks.size != count) return
+        val encoded = orderedChunks.joinToString("")
         val event = runCatching {
             val bytes = Base64.decode(encoded, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
             require(bytes.size in 1..MAX_EVENT_BYTES)
