@@ -73,7 +73,7 @@ class MeshForegroundService : Service() {
     private val membershipSyncTicker = object : Runnable {
         override fun run() {
             val sync = membershipSync ?: return
-            sync.requestSync()
+            runCatching { sync.requestSync() }
             val retried = runCatching { sync.retryPending() }.getOrDefault(0)
             if (retried > 0) emit("Retried $retried incomplete membership sync page request(s)")
             ipAnnouncementHandler.postDelayed(this, MEMBERSHIP_SYNC_TICK_MS)
