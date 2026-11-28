@@ -303,7 +303,9 @@ internal class MeshMembershipSyncProtocol(
 
     private fun finishPageIfComplete(origin: String, key: String) {
         val page = pages[key] ?: return
-        if (page.completedTokens.size != page.expectedEvents || page.completedTokens.values.toSet().size != page.expectedEvents) return
+        if (page.completedTokens.size != page.expectedEvents ||
+            page.completedTokens.values.toSet().size != page.expectedEvents ||
+            (page.expectedEvents > 0 && page.completedTokens.values.maxOrNull() != page.nextCursor)) return
         store.advanceSyncCursor(origin, page.storeId, page.nextCursor)
         pages.remove(key)
         completedEventsByPage.remove(key)
