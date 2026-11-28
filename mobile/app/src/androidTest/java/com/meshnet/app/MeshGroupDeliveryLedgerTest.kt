@@ -241,70 +241,20 @@ class MeshGroupDeliveryLedgerTest {
     }
 
     @Test
-    fun legacyDeliveryDatabaseIsCopiedWithoutDeletingSourceAndCanRestart() {
+    fun firstRunCreatesUnifiedSchemaAndRestartPreservesDeliveryState() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        ledger.close()
-        context.deleteDatabase("meshnet-outbox.db")
-        context.deleteDatabase("meshnet-group-delivery.db")
+        val queue = MeshQueueStore(context)
+        val pendingSnapshot = freshSnapshot("first_run_atomic_01")
+        assertTrue(queue.enqueueGroupMessage(groupFrame(pendingSnapshot.messageId), pendingSnapshot))
+        assertTrue(context.getDatabasePath("meshnet-outbox.db").isFile)
+        assertFalse("No separate delivery database is part of the initial schema",
+            context.getDatabasePath("meshnet-group-delivery.db").exists())
 
-        val legacySnapshot = freshSnapshot("legacy_delivery_01")
-        val legacyReceipt = MeshMemberDeliveryReceipt.create(
-            memberA, legacySnapshot, MeshMemberDeliveryReceipt.DELIVERED
-        )
-        val legacy = context.openOrCreateDatabase("meshnet-group-delivery.db", Context.MODE_PRIVATE, null)
-        legacy.execSQL("""CREATE TABLE delivery_snapshots (
-            message_id TEXT PRIMARY KEY NOT NULL, group_id TEXT NOT NULL,
-            snapshot_digest TEXT NOT NULL, encoded TEXT NOT NULL, created_at INTEGER NOT NULL)""")
-        legacy.execSQL("""CREATE TABLE delivery_recipients (
-            message_id TEXT NOT NULL, member_id TEXT NOT NULL, expected_public_key TEXT NOT NULL,
-            highest_receipt_type TEXT, highest_receipt_at INTEGER,
-            PRIMARY KEY(message_id, member_id))""")
-        legacy.execSQL("""CREATE TABLE delivery_receipt_events (
-            message_id TEXT NOT NULL, member_id TEXT NOT NULL, receipt_id TEXT NOT NULL,
-            encoded TEXT NOT NULL, received_at INTEGER NOT NULL,
-            PRIMARY KEY(message_id, member_id, receipt_id))""")
-        legacy.execSQL("CREATE INDEX delivery_receipts_message ON delivery_receipt_events(message_id)")
-        legacy.insertOrThrow("delivery_snapshots", null, android.content.ContentValues().apply {
-            put("message_id", legacySnapshot.messageId)
-            put("group_id", legacySnapshot.groupId)
-            put("snapshot_digest", legacySnapshot.digest)
-            put("encoded", legacySnapshot.encode())
-            put("created_at", legacySnapshot.createdAt)
-        })
-        legacySnapshot.recipients.forEach { recipient ->
-            val isDelivered = recipient.memberId == memberA.nodeId
-            legacy.insertOrThrow("delivery_recipients", null, android.content.ContentValues().apply {
-                put("message_id", legacySnapshot.messageId)
-                put("member_id", recipient.memberId)
-                put("expected_public_key", recipient.publicKey)
-                if (isDelivered) {
-                    put("highest_receipt_type", MeshMemberDeliveryReceipt.DELIVERED)
-                    put("highest_receipt_at", legacyReceipt.createdAt)
-                }
-            })
-        }
-        legacy.insertOrThrow("delivery_receipt_events", null, android.content.ContentValues().apply {
-            put("message_id", legacyReceipt.messageId)
-            put("member_id", legacyReceipt.memberId)
-            put("receipt_id", legacyReceipt.receiptId)
-            put("encoded", legacyReceipt.encode())
-            put("received_at", System.currentTimeMillis())
-        })
-        legacy.version = 1
-        legacy.close()
-
-        ledger = MeshGroupDeliveryLedger(context)
-        assertNotNull(ledger.snapshot(legacySnapshot.messageId))
-        assertEquals(1 to 2, ledger.progress(legacySnapshot.messageId))
-        assertEquals(1, ledger.receiptCount(legacySnapshot.messageId))
-        assertTrue("Migration must preserve the source database for recovery/export",
-            context.getDatabasePath("meshnet-group-delivery.db").isFile)
-
+        queue.close()
         ledger.close()
         ledger = MeshGroupDeliveryLedger(context)
-        assertNotNull(ledger.snapshot(legacySnapshot.messageId))
-        assertEquals(1 to 2, ledger.progress(legacySnapshot.messageId))
-        assertEquals(1, ledger.receiptCount(legacySnapshot.messageId))
+        assertNotNull(ledger.snapshot(pendingSnapshot.messageId))
+        assertEquals(0 to 2, ledger.progress(pendingSnapshot.messageId))
     }
 
 }
