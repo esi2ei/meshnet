@@ -28,13 +28,15 @@ data class QuarantinedReplayId(
 )
 
 class MeshQueueStore(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, "meshnet-outbox.db", null, 10
+    context.applicationContext, "meshnet-outbox.db", null, 11
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         createOutbox(db)
         createReceived(db)
         createDirectedTargets(db)
         createQuarantine(db)
+        createDeliveryTables(db)
+        migrateLegacyDeliveryLedger(db, context)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -54,6 +56,103 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(
             quarantineLegacyProtocolState(db, oldVersion)
         }
         if (oldVersion < 9) createDirectedTargets(db)
+        if (oldVersion < 11) {
+            createDeliveryTables(db)
+            migrateLegacyDeliveryLedger(db, context)
+        }
+    }
+
+    private fun createDeliveryTables(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS delivery_snapshots (
+            message_id TEXT PRIMARY KEY NOT NULL,
+            group_id TEXT NOT NULL,
+            snapshot_digest TEXT NOT NULL,
+            encoded TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        )""".trimIndent())
+        db.execSQL("""CREATE TABLE IF NOT EXISTS delivery_recipients (
+            message_id TEXT NOT NULL,
+            member_id TEXT NOT NULL,
+            expected_public_key TEXT NOT NULL,
+            highest_receipt_type TEXT,
+            highest_receipt_at INTEGER,
+            PRIMARY KEY(message_id, member_id)
+        )""".trimIndent())
+        db.execSQL("""CREATE TABLE IF NOT EXISTS delivery_receipt_events (
+            message_id TEXT NOT NULL,
+            member_id TEXT NOT NULL,
+            receipt_id TEXT NOT NULL,
+            encoded TEXT NOT NULL,
+            received_at INTEGER NOT NULL,
+            PRIMARY KEY(message_id, member_id, receipt_id)
+        )""".trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS delivery_receipts_message ON delivery_receipt_events(message_id)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS delivery_migration_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
+    }
+
+    /**
+     * Copy the former delivery database into the outbox database without deleting or
+     * mutating the source. The destination transaction and marker make retries idempotent:
+     * a crash rolls back every copied row and the marker, so the next open retries safely.
+     */
+    private fun migrateLegacyDeliveryLedger(db: SQLiteDatabase, context: Context) {
+        val migrated = db.rawQuery(
+            "SELECT 1 FROM delivery_migration_meta WHERE key = 'legacy_delivery_v1'",
+            null
+        ).use { it.moveToFirst() }
+        if (migrated) return
+
+        val sourceFile = context.getDatabasePath("meshnet-group-delivery.db")
+        if (sourceFile.isFile) {
+            val source = SQLiteDatabase.openDatabase(
+                sourceFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY
+            )
+            try {
+                fun hasTable(name: String): Boolean = source.rawQuery(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                    arrayOf(name)
+                ).use { it.moveToFirst() }
+
+                fun copyTable(table: String, columns: Array<String>) {
+                    if (!hasTable(table)) return
+                    source.query(table, columns, null, null, null, null, null).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val values = ContentValues()
+                            columns.forEachIndexed { index, column ->
+                                if (cursor.isNull(index)) {
+                                    values.putNull(column)
+                                } else {
+                                    when (cursor.getType(index)) {
+                                        android.database.Cursor.FIELD_TYPE_INTEGER -> values.put(column, cursor.getLong(index))
+                                        android.database.Cursor.FIELD_TYPE_FLOAT -> values.put(column, cursor.getDouble(index))
+                                        android.database.Cursor.FIELD_TYPE_BLOB -> values.put(column, cursor.getBlob(index))
+                                        else -> values.put(column, cursor.getString(index))
+                                    }
+                                }
+                            }
+                            db.insertOrThrow(table, null, values)
+                        }
+                    }
+                }
+
+                copyTable("delivery_snapshots", arrayOf(
+                    "message_id", "group_id", "snapshot_digest", "encoded", "created_at"
+                ))
+                copyTable("delivery_recipients", arrayOf(
+                    "message_id", "member_id", "expected_public_key", "highest_receipt_type", "highest_receipt_at"
+                ))
+                copyTable("delivery_receipt_events", arrayOf(
+                    "message_id", "member_id", "receipt_id", "encoded", "received_at"
+                ))
+            } finally {
+                source.close()
+            }
+        }
+
+        db.insertOrThrow("delivery_migration_meta", null, ContentValues().apply {
+            put("key", "legacy_delivery_v1")
+            put("value", if (sourceFile.isFile) "copied" else "no-source-at-migration")
+        })
     }
 
     private fun createQuarantine(db: SQLiteDatabase) {
@@ -214,6 +313,92 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(
             if (inserted == -1L) {
                 return db.rawQuery("SELECT 1 FROM outbox WHERE frame_id = ?", arrayOf(id))
                     .use { it.moveToFirst() }
+            }
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
+     * Persist a group broadcast, its immutable signed recipient snapshot, and all recipient
+     * rows under the same SQLite transaction. A failure at any insert rolls the whole unit
+     * back; a retry is accepted only when both the frame and snapshot are byte-for-byte equal.
+     */
+    @Synchronized
+    fun enqueueGroupMessage(frame: ByteArray, snapshot: MeshGroupDeliverySnapshot): Boolean {
+        if (frame.isEmpty() || frame.size > MeshFrame.MAX_FRAME_BYTES || !snapshot.verify()) return false
+        val decoded = try { MeshFrame.decode(frame) } catch (_: Exception) { return false }
+        if (decoded.kind != MeshFrame.KIND_MESSAGE || decoded.destination != null ||
+            decoded.id != snapshot.messageId) return false
+
+        val db = writableDatabase
+        quarantineExpiredOutbox(db)
+        db.beginTransaction()
+        try {
+            val encodedSnapshot = snapshot.encode()
+            val existingFrame = db.rawQuery(
+                "SELECT frame FROM outbox WHERE message_id = ? AND frame_kind = ? LIMIT 1",
+                arrayOf(snapshot.messageId, MeshFrame.KIND_MESSAGE)
+            ).use { if (it.moveToFirst()) it.getBlob(0) else null }
+            val existingSnapshot = db.rawQuery(
+                "SELECT encoded FROM delivery_snapshots WHERE message_id = ?",
+                arrayOf(snapshot.messageId)
+            ).use { if (it.moveToFirst()) it.getString(0) else null }
+
+            if (existingFrame != null) {
+                require(existingFrame.contentEquals(frame) && existingSnapshot == encodedSnapshot) {
+                    "Message ID already belongs to a different frame or immutable recipient snapshot"
+                }
+                db.setTransactionSuccessful()
+                return true
+            }
+            if (existingSnapshot != null) {
+                require(existingSnapshot == encodedSnapshot) {
+                    "Message ID already has a different immutable recipient snapshot"
+                }
+            }
+
+            val outboxCount = db.rawQuery("SELECT COUNT(*) FROM outbox", null).use {
+                if (it.moveToFirst()) it.getInt(0) else MAX_ENTRIES
+            }
+            val snapshotCount = db.rawQuery("SELECT COUNT(*) FROM delivery_snapshots", null).use {
+                if (it.moveToFirst()) it.getInt(0) else MAX_DELIVERY_SNAPSHOTS
+            }
+            val recipientCount = db.rawQuery("SELECT COUNT(*) FROM delivery_recipients", null).use {
+                if (it.moveToFirst()) it.getInt(0) else MAX_TOTAL_DELIVERY_RECIPIENTS
+            }
+            require(outboxCount < MAX_ENTRIES &&
+                (existingSnapshot != null || snapshotCount < MAX_DELIVERY_SNAPSHOTS) &&
+                recipientCount + (if (existingSnapshot == null) snapshot.recipients.size else 0) <= MAX_TOTAL_DELIVERY_RECIPIENTS) {
+                "Outbox or group delivery ledger is full; no data was evicted"
+            }
+
+            val now = System.currentTimeMillis()
+            db.insertOrThrow("outbox", null, ContentValues().apply {
+                put("frame_id", digest(frame))
+                put("frame", frame)
+                put("message_id", decoded.id)
+                put("frame_kind", decoded.kind)
+                put("created_at", now)
+                put("attempts", 0)
+            })
+            if (existingSnapshot == null) {
+                db.insertOrThrow("delivery_snapshots", null, ContentValues().apply {
+                    put("message_id", snapshot.messageId)
+                    put("group_id", snapshot.groupId)
+                    put("snapshot_digest", snapshot.digest)
+                    put("encoded", encodedSnapshot)
+                    put("created_at", snapshot.createdAt)
+                })
+                snapshot.recipients.forEach { recipient ->
+                    db.insertOrThrow("delivery_recipients", null, ContentValues().apply {
+                        put("message_id", snapshot.messageId)
+                        put("member_id", recipient.memberId)
+                        put("expected_public_key", recipient.publicKey)
+                    })
+                }
             }
             db.setTransactionSuccessful()
             return true
@@ -452,6 +637,8 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val MAX_ENTRIES = 6000
+        private const val MAX_DELIVERY_SNAPSHOTS = 6000
+        private const val MAX_TOTAL_DELIVERY_RECIPIENTS = 250000
         private const val MAX_RECEIVED_IDS = 8192
         private const val MAX_QUARANTINED_READ_LIMIT = 50_000
         private const val MAX_AGE_MS = 30L * 24L * 60L * 60L * 1000L

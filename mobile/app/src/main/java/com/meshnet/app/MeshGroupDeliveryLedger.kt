@@ -3,7 +3,6 @@ package com.meshnet.app
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -223,48 +222,19 @@ internal data class MeshMemberDeliveryReceipt(
  * Local immutable recipient snapshots and append-only per-member receipt evidence.
  * This ledger does not transmit records and never retires an outbox message by itself.
  */
-internal class MeshGroupDeliveryLedger(context: Context) : SQLiteOpenHelper(
-    context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION
-) {
-    override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            """CREATE TABLE delivery_snapshots (
-                message_id TEXT PRIMARY KEY NOT NULL,
-                group_id TEXT NOT NULL,
-                snapshot_digest TEXT NOT NULL,
-                encoded TEXT NOT NULL,
-                created_at INTEGER NOT NULL
-            )""".trimIndent()
-        )
-        db.execSQL(
-            """CREATE TABLE delivery_recipients (
-                message_id TEXT NOT NULL,
-                member_id TEXT NOT NULL,
-                expected_public_key TEXT NOT NULL,
-                highest_receipt_type TEXT,
-                highest_receipt_at INTEGER,
-                PRIMARY KEY(message_id, member_id)
-            )""".trimIndent()
-        )
-        db.execSQL(
-            """CREATE TABLE delivery_receipt_events (
-                message_id TEXT NOT NULL,
-                member_id TEXT NOT NULL,
-                receipt_id TEXT NOT NULL,
-                encoded TEXT NOT NULL,
-                received_at INTEGER NOT NULL,
-                PRIMARY KEY(message_id, member_id, receipt_id)
-            )""".trimIndent()
-        )
-        db.execSQL("CREATE INDEX delivery_receipts_message ON delivery_receipt_events(message_id)")
-    }
+internal class MeshGroupDeliveryLedger(context: Context) : AutoCloseable {
+    // Delivery evidence and outbox rows now share the exact same SQLite database file.
+    private val queueStore = MeshQueueStore(context)
+    private val database get() = queueStore.writableDatabase
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun close() {
+        queueStore.close()
+    }
 
     @Synchronized
     fun createSnapshot(snapshot: MeshGroupDeliverySnapshot): Boolean {
         require(snapshot.verify()) { "Invalid sender signature or recipient snapshot" }
-        val db = writableDatabase
+        val db = database
         db.beginTransaction()
         try {
             val existing = db.rawQuery(
@@ -315,7 +285,7 @@ internal class MeshGroupDeliveryLedger(context: Context) : SQLiteOpenHelper(
 
     @Synchronized
     fun snapshot(messageId: String): MeshGroupDeliverySnapshot? =
-        readableDatabase.rawQuery(
+        database.rawQuery(
             "SELECT encoded FROM delivery_snapshots WHERE message_id = ?",
             arrayOf(messageId)
         ).use { cursor ->
@@ -327,7 +297,7 @@ internal class MeshGroupDeliveryLedger(context: Context) : SQLiteOpenHelper(
     @Synchronized
     fun recordReceipt(receipt: MeshMemberDeliveryReceipt): Boolean {
         require(receipt.verify()) { "Invalid member receipt signature or identity binding" }
-        val db = writableDatabase
+        val db = database
         db.beginTransaction()
         try {
             val snapshotRow = db.rawQuery(
@@ -393,7 +363,7 @@ internal class MeshGroupDeliveryLedger(context: Context) : SQLiteOpenHelper(
 
     @Synchronized
     fun progress(messageId: String): Pair<Int, Int> =
-        readableDatabase.rawQuery(
+        database.rawQuery(
             "SELECT COUNT(*), SUM(CASE WHEN highest_receipt_type IN ('DELIVERED','READ') THEN 1 ELSE 0 END) FROM delivery_recipients WHERE message_id = ?",
             arrayOf(messageId)
         ).use { cursor ->
@@ -409,7 +379,7 @@ internal class MeshGroupDeliveryLedger(context: Context) : SQLiteOpenHelper(
 
     @Synchronized
     fun receiptCount(messageId: String): Int =
-        readableDatabase.rawQuery(
+        database.rawQuery(
             "SELECT COUNT(*) FROM delivery_receipt_events WHERE message_id = ?",
             arrayOf(messageId)
         ).use { if (it.moveToFirst()) it.getInt(0) else 0 }
@@ -422,8 +392,6 @@ internal class MeshGroupDeliveryLedger(context: Context) : SQLiteOpenHelper(
     }
 
     companion object {
-        private const val DATABASE_NAME = "meshnet-group-delivery.db"
-        private const val DATABASE_VERSION = 1
         private const val MAX_SNAPSHOTS = 6000
         private const val MAX_TOTAL_RECIPIENTS = 250000
         private const val MAX_RECEIPT_EVENTS = 250000

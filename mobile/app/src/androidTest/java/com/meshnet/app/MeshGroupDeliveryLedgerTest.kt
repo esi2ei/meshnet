@@ -21,6 +21,7 @@ class MeshGroupDeliveryLedgerTest {
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase("meshnet-outbox.db")
         context.deleteDatabase("meshnet-group-delivery.db")
         ledger = MeshGroupDeliveryLedger(context)
         sender = MeshDeviceIdentity.generateEphemeral()
@@ -43,8 +44,9 @@ class MeshGroupDeliveryLedgerTest {
     @After
     fun tearDown() {
         ledger.close()
-        ApplicationProvider.getApplicationContext<Context>()
-            .deleteDatabase("meshnet-group-delivery.db")
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase("meshnet-outbox.db")
+        context.deleteDatabase("meshnet-group-delivery.db")
     }
 
     @Test
@@ -178,4 +180,131 @@ class MeshGroupDeliveryLedgerTest {
         }
         assertTrue(result.isFailure)
     }
+
+    private fun freshSnapshot(messageId: String): MeshGroupDeliverySnapshot =
+        MeshGroupDeliverySnapshot.create(
+            sender, messageId, group,
+            listOf(
+                MeshMembershipEvent.create(memberA, group, 1, MeshMembershipEvent.JOIN),
+                MeshMembershipEvent.create(memberB, group, 1, MeshMembershipEvent.JOIN),
+                MeshMembershipEvent.create(sender, group, 1, MeshMembershipEvent.JOIN)
+            )
+        )
+
+    private fun groupFrame(messageId: String) = MeshFrame(
+        id = messageId,
+        origin = sender.nodeId,
+        ttl = MeshFrame.MAX_TTL,
+        hops = listOf(sender.nodeId),
+        nonce = "nonce",
+        ciphertext = "ciphertext",
+        kind = MeshFrame.KIND_MESSAGE
+    ).encode()
+
+    @Test
+    fun messageSnapshotAndRecipientsCommitAtomicallyAndSurviveRestart() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        val pendingSnapshot = freshSnapshot("atomic_message_01")
+
+        assertTrue(queue.enqueueGroupMessage(groupFrame(pendingSnapshot.messageId), pendingSnapshot))
+        assertEquals(1, queue.pending().size)
+        assertNotNull(ledger.snapshot(pendingSnapshot.messageId))
+        assertEquals(0 to 2, ledger.progress(pendingSnapshot.messageId))
+
+        queue.close()
+        ledger.close()
+        ledger = MeshGroupDeliveryLedger(context)
+        assertNotNull(ledger.snapshot(pendingSnapshot.messageId))
+        assertEquals(0 to 2, ledger.progress(pendingSnapshot.messageId))
+    }
+
+    @Test
+    fun recipientInsertFailureRollsBackOutboxSnapshotAndAllRecipients() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        val pendingSnapshot = freshSnapshot("atomic_rollback_01")
+        queue.writableDatabase.execSQL(
+            """CREATE TRIGGER fail_delivery_recipient BEFORE INSERT ON delivery_recipients
+               BEGIN SELECT RAISE(ABORT, 'injected recipient write failure'); END"""
+        )
+
+        val result = runCatching {
+            queue.enqueueGroupMessage(groupFrame(pendingSnapshot.messageId), pendingSnapshot)
+        }
+        assertTrue("Injected failure must abort the transaction", result.isFailure)
+        queue.writableDatabase.execSQL("DROP TRIGGER fail_delivery_recipient")
+        assertTrue(queue.pending().isEmpty())
+        assertTrue(ledger.snapshot(pendingSnapshot.messageId) == null)
+        assertEquals(0 to 0, ledger.progress(pendingSnapshot.messageId))
+        queue.close()
+    }
+
+    @Test
+    fun legacyDeliveryDatabaseIsCopiedWithoutDeletingSourceAndCanRestart() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        ledger.close()
+        context.deleteDatabase("meshnet-outbox.db")
+        context.deleteDatabase("meshnet-group-delivery.db")
+
+        val legacySnapshot = freshSnapshot("legacy_delivery_01")
+        val legacyReceipt = MeshMemberDeliveryReceipt.create(
+            memberA, legacySnapshot, MeshMemberDeliveryReceipt.DELIVERED
+        )
+        val legacy = context.openOrCreateDatabase("meshnet-group-delivery.db", Context.MODE_PRIVATE, null)
+        legacy.execSQL("""CREATE TABLE delivery_snapshots (
+            message_id TEXT PRIMARY KEY NOT NULL, group_id TEXT NOT NULL,
+            snapshot_digest TEXT NOT NULL, encoded TEXT NOT NULL, created_at INTEGER NOT NULL)""")
+        legacy.execSQL("""CREATE TABLE delivery_recipients (
+            message_id TEXT NOT NULL, member_id TEXT NOT NULL, expected_public_key TEXT NOT NULL,
+            highest_receipt_type TEXT, highest_receipt_at INTEGER,
+            PRIMARY KEY(message_id, member_id))""")
+        legacy.execSQL("""CREATE TABLE delivery_receipt_events (
+            message_id TEXT NOT NULL, member_id TEXT NOT NULL, receipt_id TEXT NOT NULL,
+            encoded TEXT NOT NULL, received_at INTEGER NOT NULL,
+            PRIMARY KEY(message_id, member_id, receipt_id))""")
+        legacy.execSQL("CREATE INDEX delivery_receipts_message ON delivery_receipt_events(message_id)")
+        legacy.insertOrThrow("delivery_snapshots", null, android.content.ContentValues().apply {
+            put("message_id", legacySnapshot.messageId)
+            put("group_id", legacySnapshot.groupId)
+            put("snapshot_digest", legacySnapshot.digest)
+            put("encoded", legacySnapshot.encode())
+            put("created_at", legacySnapshot.createdAt)
+        })
+        legacySnapshot.recipients.forEach { recipient ->
+            val isDelivered = recipient.memberId == memberA.nodeId
+            legacy.insertOrThrow("delivery_recipients", null, android.content.ContentValues().apply {
+                put("message_id", legacySnapshot.messageId)
+                put("member_id", recipient.memberId)
+                put("expected_public_key", recipient.publicKey)
+                if (isDelivered) {
+                    put("highest_receipt_type", MeshMemberDeliveryReceipt.DELIVERED)
+                    put("highest_receipt_at", legacyReceipt.createdAt)
+                }
+            })
+        }
+        legacy.insertOrThrow("delivery_receipt_events", null, android.content.ContentValues().apply {
+            put("message_id", legacyReceipt.messageId)
+            put("member_id", legacyReceipt.memberId)
+            put("receipt_id", legacyReceipt.receiptId)
+            put("encoded", legacyReceipt.encode())
+            put("received_at", System.currentTimeMillis())
+        })
+        legacy.version = 1
+        legacy.close()
+
+        ledger = MeshGroupDeliveryLedger(context)
+        assertNotNull(ledger.snapshot(legacySnapshot.messageId))
+        assertEquals(1 to 2, ledger.progress(legacySnapshot.messageId))
+        assertEquals(1, ledger.receiptCount(legacySnapshot.messageId))
+        assertTrue("Migration must preserve the source database for recovery/export",
+            context.getDatabasePath("meshnet-group-delivery.db").isFile)
+
+        ledger.close()
+        ledger = MeshGroupDeliveryLedger(context)
+        assertNotNull(ledger.snapshot(legacySnapshot.messageId))
+        assertEquals(1 to 2, ledger.progress(legacySnapshot.messageId))
+        assertEquals(1, ledger.receiptCount(legacySnapshot.messageId))
+    }
+
 }
