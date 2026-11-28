@@ -37,7 +37,7 @@ internal class MeshMembershipSyncProtocol(
     )
 
     private val assemblies = linkedMapOf<String, Assembly>()
-    private val completedEventsByPage = linkedMapOf<String, MutableSet<String>>()
+    private val completedEventsByPage = linkedMapOf<String, MutableMap<String, Long>>()
     private val completedAtByPage = linkedMapOf<String, Long>()
     private val pages = linkedMapOf<String, PageState>()
     private val pendingRequests = linkedMapOf<String, PendingRequest>()
