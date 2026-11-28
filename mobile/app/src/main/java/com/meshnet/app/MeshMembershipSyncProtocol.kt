@@ -144,6 +144,11 @@ internal class MeshMembershipSyncProtocol(
                     return true
                 }
                 val completed = completedSet(key, now)
+                if (completed.size > eventCount) {
+                    completed.clear()
+                    onEvent("Rejected excess membership events in page from ${origin.take(8)}")
+                    return true
+                }
                 pages[key] = PageState(remoteStoreId, cursor, nextCursor, eventCount, hasMore, now, completed)
                 if (pages.size > MAX_PENDING_PAGES) {
                     val oldest = pages.keys.first()
@@ -261,7 +266,15 @@ internal class MeshMembershipSyncProtocol(
         runCatching { store.append(event) }
             .onSuccess { inserted ->
                 if (inserted) onEvent("Verified membership event stored: ${event.type} · ${event.memberId.take(8)}")
-                completedSet(page, now).add(token)
+                val completed = completedSet(page, now)
+                completed.add(token)
+                val pageState = pages[page]
+                if (pageState != null && completed.size > pageState.expectedEvents) {
+                    pages.remove(page)
+                    completed.clear()
+                    onEvent("Rejected excess membership events in page from ${origin.take(8)}")
+                    return@onSuccess
+                }
                 finishPageIfComplete(origin, page)
             }
             .onFailure { onEvent("Membership event rejected: ${it.message}") }
