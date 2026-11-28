@@ -38,7 +38,6 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(
         createDirectedTargets(db)
         createQuarantine(db)
         createDeliveryTables(db)
-        migrateLegacyDeliveryLedger(db, appContext)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -58,10 +57,7 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(
             quarantineLegacyProtocolState(db, oldVersion)
         }
         if (oldVersion < 9) createDirectedTargets(db)
-        if (oldVersion < 11) {
-            createDeliveryTables(db)
-            migrateLegacyDeliveryLedger(db, appContext)
-        }
+        if (oldVersion < 11) createDeliveryTables(db)
     }
 
     private fun createDeliveryTables(db: SQLiteDatabase) {
@@ -89,72 +85,6 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(
             PRIMARY KEY(message_id, member_id, receipt_id)
         )""".trimIndent())
         db.execSQL("CREATE INDEX IF NOT EXISTS delivery_receipts_message ON delivery_receipt_events(message_id)")
-        db.execSQL("CREATE TABLE IF NOT EXISTS delivery_migration_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
-    }
-
-    /**
-     * Copy the former delivery database into the outbox database without deleting or
-     * mutating the source. The destination transaction and marker make retries idempotent:
-     * a crash rolls back every copied row and the marker, so the next open retries safely.
-     */
-    private fun migrateLegacyDeliveryLedger(db: SQLiteDatabase, context: Context) {
-        val migrated = db.rawQuery(
-            "SELECT 1 FROM delivery_migration_meta WHERE key = 'legacy_delivery_v1'",
-            null
-        ).use { it.moveToFirst() }
-        if (migrated) return
-
-        val sourceFile = context.getDatabasePath("meshnet-group-delivery.db")
-        if (sourceFile.isFile) {
-            val source = SQLiteDatabase.openDatabase(
-                sourceFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY
-            )
-            try {
-                fun hasTable(name: String): Boolean = source.rawQuery(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-                    arrayOf(name)
-                ).use { it.moveToFirst() }
-
-                fun copyTable(table: String, columns: Array<String>) {
-                    if (!hasTable(table)) return
-                    source.query(table, columns, null, null, null, null, null).use { cursor ->
-                        while (cursor.moveToNext()) {
-                            val values = ContentValues()
-                            columns.forEachIndexed { index, column ->
-                                if (cursor.isNull(index)) {
-                                    values.putNull(column)
-                                } else {
-                                    when (cursor.getType(index)) {
-                                        android.database.Cursor.FIELD_TYPE_INTEGER -> values.put(column, cursor.getLong(index))
-                                        android.database.Cursor.FIELD_TYPE_FLOAT -> values.put(column, cursor.getDouble(index))
-                                        android.database.Cursor.FIELD_TYPE_BLOB -> values.put(column, cursor.getBlob(index))
-                                        else -> values.put(column, cursor.getString(index))
-                                    }
-                                }
-                            }
-                            db.insertOrThrow(table, null, values)
-                        }
-                    }
-                }
-
-                copyTable("delivery_snapshots", arrayOf(
-                    "message_id", "group_id", "snapshot_digest", "encoded", "created_at"
-                ))
-                copyTable("delivery_recipients", arrayOf(
-                    "message_id", "member_id", "expected_public_key", "highest_receipt_type", "highest_receipt_at"
-                ))
-                copyTable("delivery_receipt_events", arrayOf(
-                    "message_id", "member_id", "receipt_id", "encoded", "received_at"
-                ))
-            } finally {
-                source.close()
-            }
-        }
-
-        db.insertOrThrow("delivery_migration_meta", null, ContentValues().apply {
-            put("key", "legacy_delivery_v1")
-            put("value", if (sourceFile.isFile) "copied" else "no-source-at-migration")
-        })
     }
 
     private fun createQuarantine(db: SQLiteDatabase) {
