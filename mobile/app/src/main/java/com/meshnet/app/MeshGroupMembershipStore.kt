@@ -106,8 +106,13 @@ internal data class MeshMembershipEvent(
     }
 }
 
+internal data class MeshMembershipSyncRecord(
+    val cursor: Long,
+    val event: MeshMembershipEvent
+)
+
 internal data class MeshMembershipSyncPage(
-    val events: List<MeshMembershipEvent>,
+    val events: List<MeshMembershipSyncRecord>,
     val nextCursor: Long,
     val hasMore: Boolean
 )
@@ -304,7 +309,7 @@ internal class MeshGroupMembershipStore(
         val hasMore = rows.size > limit
         val selected = rows.take(limit)
         return MeshMembershipSyncPage(
-            events = selected.map { it.second },
+            events = selected.map { MeshMembershipSyncRecord(it.first, it.second) },
             nextCursor = selected.lastOrNull()?.first ?: afterCursor,
             hasMore = hasMore
         )
