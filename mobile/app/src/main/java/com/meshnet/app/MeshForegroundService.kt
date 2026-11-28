@@ -70,6 +70,16 @@ class MeshForegroundService : Service() {
         }
     }
 
+    private val membershipSyncTicker = object : Runnable {
+        override fun run() {
+            val sync = membershipSync ?: return
+            runCatching { sync.requestSync() }
+            val retried = runCatching { sync.retryPending() }.getOrDefault(0)
+            if (retried > 0) emit("Retried $retried incomplete membership sync page request(s)")
+            ipAnnouncementHandler.postDelayed(this, MEMBERSHIP_SYNC_TICK_MS)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         outbox = MeshQueueStore(this)
@@ -692,6 +702,8 @@ class MeshForegroundService : Service() {
             },
             onEvent = ::emit
         )
+        ipAnnouncementHandler.removeCallbacks(membershipSyncTicker)
+        ipAnnouncementHandler.postDelayed(membershipSyncTicker, MEMBERSHIP_SYNC_TICK_MS)
         processCompletedPendingOfflinePayments()
         liveVoiceCall = MeshLiveVoiceCall(
             context = this,
@@ -842,6 +854,7 @@ class MeshForegroundService : Service() {
         // Detach the router before closing sockets so late reader callbacks cannot
         // repopulate route observations while transports are shutting down.
         router = null
+        ipAnnouncementHandler.removeCallbacks(membershipSyncTicker)
         membershipSync = null
         localMembershipJoin = null
         groupMembershipStore?.close()
@@ -982,6 +995,7 @@ class MeshForegroundService : Service() {
         const val EXTRA_PASSPHRASE = "group_passphrase"
         private const val CHANNEL_ID = "meshnet_connection"
         private const val NOTIFICATION_ID = 73
+        private const val MEMBERSHIP_SYNC_TICK_MS = 1_000L
         private const val OFFLINE_PAYMENT_PREFIX = "MESHOP1"
         private const val OFFLINE_ACK_PREFIX = "MESHACK1"
         private const val WALLET_ENVELOPE_PREFERENCES = "meshnet_wallet_envelope_v1"
