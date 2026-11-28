@@ -18,6 +18,7 @@ internal class MeshMembershipSyncProtocol(
 ) {
     private data class Assembly(
         val count: Int,
+        val eventCursor: Long,
         val createdAt: Long,
         val chunks: MutableMap<Int, String> = mutableMapOf()
     )
@@ -236,13 +237,13 @@ internal class MeshMembershipSyncProtocol(
 
         val pageState = pages[pageKey(origin, cursor)] ?: return
         if (eventCursor <= pageState.cursor || eventCursor > pageState.nextCursor) return
-        val key = assemblyKey(origin, cursor, token)
+        val key = assemblyKey(origin, cursor, eventCursor, token)
         var assembly = assemblies[key]
         if (assembly == null) {
             if (assemblies.size >= MAX_ASSEMBLIES) return
-            assembly = Assembly(count, now)
+            assembly = Assembly(count, eventCursor, now)
             assemblies[key] = assembly
-        } else if (assembly.count != count) {
+        } else if (assembly.count != count || assembly.eventCursor != eventCursor) {
             assemblies.remove(key)
             onEvent("Rejected conflicting membership chunk for event token $token")
             return
@@ -355,7 +356,7 @@ internal class MeshMembershipSyncProtocol(
     }
 
     private fun pageKey(origin: String, cursor: Long) = "$origin|$cursor"
-    private fun assemblyKey(origin: String, cursor: Long, token: String) = "$origin|$cursor|$token"
+    private fun assemblyKey(origin: String, cursor: Long, eventCursor: Long, token: String) = "$origin|$cursor|$eventCursor|$token"
     private fun parseCursor(value: String): Long? =
         value.takeIf { it.matches(Regex("[0-9a-z]{1,13}")) }?.toLongOrNull(36)
     private fun isStoreId(value: String) = value.matches(Regex("[a-f0-9]{24}"))
