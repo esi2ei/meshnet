@@ -6,9 +6,9 @@ This document is the working source of truth for the completion branch. It disti
 
 - Stable baseline: main at source-viewer fix merge commit `ca3c26c62df50ad613051dc315ed46531b95560c` (2026-11-28; includes the earlier PR #37 data-preservation migration and PR #38 APK source-bundle boundary fix).
 - Trial artifact only: release/trial-apk (PR #15). Do not put feature work on this branch.
-- Ongoing engineering: work/offline-mesh-completion. All follow-up source, test, and documentation work belongs here.
-- Keep changes grouped by topic, with matching tests and documentation in the same commit where practical.
-- Open or update one draft PR for this completion branch after a coherent batch is ready; do not merge it automatically.
+- Consolidated active work for the current membership-sync and directly related fixes: PR #46 on work/membership-sync-pagination. Keep the fixes, regression tests and matching protocol/roadmap documentation in this PR as requested by the user; do not open a parallel PR for these issues.
+- The full Android product completion scope remains broader than PR #46. After this integration vehicle is complete, continue the dependency-ordered roadmap without treating this PR as proof that unrelated product areas are finished.
+- Keep changes reviewable in dependency-ordered commits on the same PR branch where safe; do not merge automatically.
 - Never mark a physical-device, cryptographic-audit, smart-contract-audit, or store-release gate complete based only on emulator CI.
 
 ## Status vocabulary
@@ -75,7 +75,8 @@ This document is the working source of truth for the completion branch. It disti
 - [x] Local immutable group recipient snapshots signed by the sender, derived only from verified membership events, with fixed recipient keys and a roster digest.
 - [x] Local append-only per-member receipt evidence with signed ACCEPTED/DELIVERED/READ states, snapshot binding, recipient/key validation, idempotent retries, monotonic state and bounded transactional SQLite persistence.
 - [x] Derive a stable domain-separated group ID from the derived group encryption key (without exposing the passphrase); append signed local JOIN on service startup and signed LEAVE on graceful stop; republish JOIN and exchange signed membership events in bounded chunks over v6 ephemeral frames when peers connect.
-- [ ] Replace the best-effort latest-64 event sync with paged, crash-resumable reconciliation; bind membership events, snapshots and receipts into protocol-v7 frames; integrate delivery snapshots/receipts with router/outbox/UI and atomically persist the original message with its snapshot. The local databases are not encrypted at rest and do not provide a globally authoritative roster.
+- [x] Replace best-effort latest-64 event sync with paged, crash-resumable reconciliation: stable per-install store identity, durable per-peer remote rowid cursor, rowid-bound page events, bounded chunk assembly, idempotent event persistence, and foreground-service retry after packet loss/restart. Source and regression tests are present in PR #46; Android CI is not yet verified (the last Android job was cancelled before APK build completed), and physical-device convergence is still required.
+- [ ] Bind membership events, immutable delivery snapshots and per-member receipts into protocol-v7 frames; integrate delivery snapshots/receipts with router/outbox/UI and atomically persist the original message with its snapshot. The local databases are not encrypted at rest and do not provide a globally authoritative roster.
 - [ ] Design and implement explicit onboarding, fingerprint verification, device approval and revocation.
 - [ ] Integrate an audited session protocol (vodozemac is a candidate only; it is not integrated).
 - [ ] Add per-device ratchets, forward secrecy, secure group key distribution and rotation.
