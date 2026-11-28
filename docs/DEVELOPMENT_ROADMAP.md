@@ -4,7 +4,7 @@ This document is the working source of truth for the completion branch. It disti
 
 ## Branch and delivery policy
 
-- Stable baseline: main at source-viewer fix merge commit `ca3c26c62df50ad613051dc315ed46531b95560c` (2026-11-28; includes the earlier PR #37 data-preservation migration and PR #38 APK source-bundle boundary fix).
+- Stable baseline: main at source-viewer fix merge commit `cf2caeb7c5e19834c1218ee9d81d2c76bc2f1118` (2026-11-28; includes the earlier PR #37 data-preservation migration and PR #38 APK source-bundle boundary fix).
 - Trial artifact only: release/trial-apk (PR #15). Do not put feature work on this branch.
 - Consolidated active work for the current membership-sync and directly related fixes: PR #46 on work/membership-sync-pagination. Keep the fixes, regression tests and matching protocol/roadmap documentation in this PR as requested by the user; do not open a parallel PR for these issues.
 - The full Android product completion scope remains broader than PR #46. After this integration vehicle is complete, continue the dependency-ordered roadmap without treating this PR as proof that unrelated product areas are finished.
