@@ -114,6 +114,31 @@ class MeshMembershipSyncProtocolTest {
     }
 
     @Test
+    fun oneHandshakeSynchronizesBothReplicas() {
+        senderStore.append(MeshMembershipEvent.create(sender, group, 1, MeshMembershipEvent.JOIN))
+        receiverStore.append(MeshMembershipEvent.create(receiver, group, 1, MeshMembershipEvent.JOIN))
+        val queue = ArrayDeque<Packet>()
+        val senderProtocol = MeshMembershipSyncProtocol(
+            group, sender.nodeId, senderStore,
+            send = { _, payload -> queue.addLast(Packet(sender.nodeId, payload)); true }
+        )
+        val receiverProtocol = MeshMembershipSyncProtocol(
+            group, receiver.nodeId, receiverStore,
+            send = { _, payload -> queue.addLast(Packet(receiver.nodeId, payload)); true }
+        )
+
+        receiverProtocol.requestSync(force = true)
+        drainTwoPeerQueue(queue, senderProtocol, receiverProtocol)
+
+        assertEquals(2, senderStore.events(group).size)
+        assertEquals(2, receiverStore.events(group).size)
+        assertTrue(senderStore.events(group).any { it.memberId == receiver.nodeId })
+        assertTrue(receiverStore.events(group).any { it.memberId == sender.nodeId })
+        assertTrue(senderStore.syncCursor(receiver.nodeId, receiverStore.storeId()) > 0L)
+        assertTrue(receiverStore.syncCursor(sender.nodeId, senderStore.storeId()) > 0L)
+    }
+
+    @Test
     fun outOfOrderChunksAreReassembledAndDuplicatePagesAreIdempotent() {
         senderStore.append(membershipEvent(1L))
         val senderPackets = mutableListOf<String>()
