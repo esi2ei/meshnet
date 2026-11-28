@@ -106,6 +106,12 @@ internal data class MeshMembershipEvent(
     }
 }
 
+internal data class MeshMembershipSyncPage(
+    val events: List<MeshMembershipEvent>,
+    val nextCursor: Long,
+    val hasMore: Boolean
+)
+
 internal data class MeshMembershipState(
     val memberId: String,
     val publicKey: String,
@@ -141,9 +147,69 @@ internal class MeshGroupMembershipStore(
             )""".trimIndent()
         )
         db.execSQL("CREATE INDEX membership_member_order ON membership_events(group_id, member_id, counter)")
+        createSyncTables(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createSyncTables(db)
+    }
+
+    private fun createSyncTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS membership_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS membership_sync_cursors (peer_id TEXT PRIMARY KEY NOT NULL, remote_store_id TEXT NOT NULL, cursor INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
+        val existing = db.rawQuery("SELECT value FROM membership_meta WHERE key = 'store_id'", null).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        if (existing == null) {
+            db.insertOrThrow("membership_meta", null, ContentValues().apply {
+                put("key", "store_id")
+                put("value", UUID.randomUUID().toString().replace("-", ""))
+            })
+        }
+    }
+
+    @Synchronized
+    fun storeId(): String = readableDatabase.rawQuery(
+        "SELECT value FROM membership_meta WHERE key = 'store_id'", null
+    ).use { cursor ->
+        require(cursor.moveToFirst()) { "Membership store identity is missing" }
+        cursor.getString(0)
+    }
+
+    /** Cursor is a rowid in the remote append-only event log and is scoped to that store identity. */
+    @Synchronized
+    fun syncCursor(peerId: String, remoteStoreId: String): Long {
+        require(peerId.matches(Regex("[A-Za-z0-9_-]{20,32}")))
+        require(remoteStoreId.matches(Regex("[a-f0-9]{32}")))
+        return readableDatabase.rawQuery(
+            "SELECT cursor FROM membership_sync_cursors WHERE peer_id = ? AND remote_store_id = ?",
+            arrayOf(peerId, remoteStoreId)
+        ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+    }
+
+    /** Advances a peer cursor only after every event in that page has been durably appended. */
+    @Synchronized
+    fun advanceSyncCursor(peerId: String, remoteStoreId: String, cursor: Long) {
+        require(peerId.matches(Regex("[A-Za-z0-9_-]{20,32}")))
+        require(remoteStoreId.matches(Regex("[a-f0-9]{32}")) && cursor >= 0L)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val previous = db.rawQuery(
+                "SELECT cursor FROM membership_sync_cursors WHERE peer_id = ? AND remote_store_id = ?",
+                arrayOf(peerId, remoteStoreId)
+            ).use { if (it.moveToFirst()) it.getLong(0) else -1L }
+            if (cursor > previous) {
+                db.insertWithOnConflict("membership_sync_cursors", null, ContentValues().apply {
+                    put("peer_id", peerId)
+                    put("remote_store_id", remoteStoreId)
+                    put("cursor", cursor)
+                    put("updated_at", System.currentTimeMillis())
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
 
     /** Returns true for a new event and false for an exact idempotent retry. */
     @Synchronized
@@ -218,23 +284,30 @@ internal class MeshGroupMembershipStore(
         }
     }
 
-    /** Bounded chronological page for best-effort peer synchronization. */
+    /** Stable keyset page over the append-only SQLite rowid sequence. */
     @Synchronized
-    fun eventsForSync(groupId: String, limit: Int = 64): List<MeshMembershipEvent> {
+    fun eventsForSync(groupId: String, afterCursor: Long = 0L, limit: Int = MAX_SYNC_PAGE): MeshMembershipSyncPage {
         require(groupId.matches(Regex("[a-f0-9]{64}")))
-        require(limit in 1..MAX_SYNC_PAGE)
-        return readableDatabase.rawQuery(
-            "SELECT encoded FROM membership_events WHERE group_id = ? ORDER BY rowid DESC LIMIT ?",
-            arrayOf(groupId, limit.toString())
+        require(afterCursor >= 0L && limit in 1..MAX_SYNC_PAGE)
+        val rows = readableDatabase.rawQuery(
+            "SELECT rowid, encoded FROM membership_events WHERE group_id = ? AND rowid > ? ORDER BY rowid ASC LIMIT ?",
+            arrayOf(groupId, afterCursor.toString(), (limit + 1).toString())
         ).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
-                    val event = MeshMembershipEvent.decode(cursor.getString(0))
+                    val event = MeshMembershipEvent.decode(cursor.getString(1))
                     require(event.verify()) { "Stored membership event failed signature verification" }
-                    add(event)
+                    add(cursor.getLong(0) to event)
                 }
-            }.asReversed()
+            }
         }
+        val hasMore = rows.size > limit
+        val selected = rows.take(limit)
+        return MeshMembershipSyncPage(
+            events = selected.map { it.second },
+            nextCursor = selected.lastOrNull()?.first ?: afterCursor,
+            hasMore = hasMore
+        )
     }
 
     @Synchronized
@@ -272,7 +345,7 @@ internal class MeshGroupMembershipStore(
 
     companion object {
         private const val DATABASE_NAME = "meshnet-group-membership.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
         private const val MAX_EVENTS_PER_GROUP = 10000
         private const val MAX_TOTAL_EVENTS = 50000
         private const val MAX_MERGE_BATCH = 512
