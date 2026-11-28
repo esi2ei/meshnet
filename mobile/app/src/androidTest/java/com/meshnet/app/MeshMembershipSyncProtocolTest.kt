@@ -168,6 +168,40 @@ class MeshMembershipSyncProtocolTest {
     }
 
     @Test
+    fun fragmentsWithDifferentSourceRowCursorsCannotBeMixed() {
+        senderStore.append(membershipEvent(1L))
+        senderStore.append(membershipEvent(2L))
+        val senderPackets = mutableListOf<String>()
+        val receiverPackets = mutableListOf<String>()
+        val senderProtocol = MeshMembershipSyncProtocol(
+            group, sender.nodeId, senderStore, send = { _, payload -> senderPackets.add(payload); true }
+        )
+        val receiverProtocol = MeshMembershipSyncProtocol(
+            group, receiver.nodeId, receiverStore, send = { _, payload -> receiverPackets.add(payload); true }
+        )
+
+        senderProtocol.accept(receiver.nodeId, "~GM2|S|${group.take(24)}")
+        receiverProtocol.accept(sender.nodeId, senderPackets.first { it.startsWith("~GM2|H|") })
+        senderProtocol.accept(receiver.nodeId, receiverPackets.first { it.startsWith("~GM2|Q|") })
+        val response = senderPackets.filter { it.startsWith("~GM2|P|") || it.startsWith("~GM2|C|") }
+        receiverProtocol.accept(sender.nodeId, response.first { it.startsWith("~GM2|P|") })
+
+        val firstToken = response.first { it.startsWith("~GM2|C|") }.split('|')[5]
+        val firstEventChunks = response.filter {
+            it.startsWith("~GM2|C|") && it.split('|')[5] == firstToken
+        }
+        assertTrue(firstEventChunks.size > 1)
+        firstEventChunks.forEachIndexed { index, payload ->
+            val fields = payload.split('|').toMutableList()
+            if (index == firstEventChunks.lastIndex) fields[4] = "2"
+            receiverProtocol.accept(sender.nodeId, fields.joinToString("|"))
+        }
+
+        assertTrue(receiverStore.events(group).isEmpty())
+        assertEquals(0L, receiverStore.syncCursor(sender.nodeId, senderStore.storeId()))
+    }
+
+    @Test
     fun incompletePageCanResumeAfterProtocolAndDatabaseRestart() {
         senderStore.merge((1L..70L).map { membershipEvent(it) })
         val firstQueue = ArrayDeque<Packet>()
