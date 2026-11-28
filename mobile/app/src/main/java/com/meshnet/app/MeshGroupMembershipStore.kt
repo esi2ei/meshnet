@@ -163,7 +163,7 @@ internal class MeshGroupMembershipStore(
         if (existing == null) {
             db.insertOrThrow("membership_meta", null, ContentValues().apply {
                 put("key", "store_id")
-                put("value", UUID.randomUUID().toString().replace("-", ""))
+                put("value", UUID.randomUUID().toString().replace("-", "").take(24))
             })
         }
     }
@@ -180,7 +180,7 @@ internal class MeshGroupMembershipStore(
     @Synchronized
     fun syncCursor(peerId: String, remoteStoreId: String): Long {
         require(peerId.matches(Regex("[A-Za-z0-9_-]{20,32}")))
-        require(remoteStoreId.matches(Regex("[a-f0-9]{32}")))
+        require(remoteStoreId.matches(Regex("[a-f0-9]{24}")))
         return readableDatabase.rawQuery(
             "SELECT cursor FROM membership_sync_cursors WHERE peer_id = ? AND remote_store_id = ?",
             arrayOf(peerId, remoteStoreId)
@@ -191,7 +191,7 @@ internal class MeshGroupMembershipStore(
     @Synchronized
     fun advanceSyncCursor(peerId: String, remoteStoreId: String, cursor: Long) {
         require(peerId.matches(Regex("[A-Za-z0-9_-]{20,32}")))
-        require(remoteStoreId.matches(Regex("[a-f0-9]{32}")) && cursor >= 0L)
+        require(remoteStoreId.matches(Regex("[a-f0-9]{24}")) && cursor >= 0L)
         val db = writableDatabase
         db.beginTransaction()
         try {
