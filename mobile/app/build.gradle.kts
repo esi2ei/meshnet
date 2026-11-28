@@ -30,7 +30,7 @@ abstract class BundleWebDashboard : DefaultTask() {
     fun bundleAssets() {
         fileSystemOperations.sync {
             from(sourceDirectory.get().asFile)
-            into(outputDirectory.get().asFile)
+            into(outputDirectory.get().dir("web").asFile)
         }
     }
 }
@@ -59,7 +59,7 @@ val bundleWebDashboard = tasks.register<BundleWebDashboard>("bundleWebDashboard"
     description = "Package the Vite dashboard inside the Android application assets."
     dependsOn(buildWebDashboard)
     sourceDirectory.set(repositoryRoot.resolve("dist"))
-    outputDirectory.set(bundledWebAssets.map { it.dir("web") })
+    outputDirectory.set(bundledWebAssets)
 }
 
 androidComponents.onVariants { variant ->
