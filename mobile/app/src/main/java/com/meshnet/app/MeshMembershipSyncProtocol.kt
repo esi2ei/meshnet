@@ -51,6 +51,13 @@ internal class MeshMembershipSyncProtocol(
         require(localNodeId.matches(Regex("[A-Za-z0-9_-]{20,32}")))
     }
 
+    /** Re-advertise a persisted local membership event by starting peer anti-entropy. */
+    @Synchronized
+    fun publish(event: MeshMembershipEvent): Int {
+        require(event.groupId == groupId && event.verify())
+        return if (requestSync(force = true)) 1 else 0
+    }
+
     /** Broadcast a bounded handshake; each peer responds with its stable store identity. */
     @Synchronized
     fun requestSync(force: Boolean = false): Boolean {
