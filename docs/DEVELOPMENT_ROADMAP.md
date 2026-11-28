@@ -255,3 +255,14 @@ The user has confirmed that **all capabilities in the MeshNet requirements are t
 ### Exit criteria
 
 A feature is complete only when its acceptance criteria are mapped to source and regression tests; required CI passes on the exact candidate commit; relevant physical-device tests are recorded with model/OEM/API/topology/logs/measurements; security and financial claims have independent evidence; documentation and UI accurately disclose limitations. Production release is a separate approval after signing, audits, legal/store and privacy requirements are met.
+
+
+## Execution update — PR #45 merged (2026-11-28)
+
+PR #45 was squash-merged after exact-head checks passed on `17ae04b32e24b75413b32560c9c74328cd67be1f`: Android debug APK + focused instrumentation and Node 22 typecheck/production build both succeeded. The generated dashboard asset directory fix preserves `assets/web/index.html`; the outdated P1 review thread was resolved. Merge commit / current main baseline at this update: `9ab755d8d35d2e284b5ca7b008032cfb254978df`.
+
+This merge validates the Android toolchain/API 37 + MWA 2.2.1 upgrade and focused emulator test path only. It does not establish physical-device radio interoperability, full instrumentation coverage, production signing, cryptographic audit or release readiness.
+
+### Next implementation priority
+
+Proceed with **crash-resumable membership synchronization** before integrating group delivery snapshots/receipts. Current `MeshMembershipSyncProtocol` responds with only the latest 64 events and reports partial history; chunks use best-effort ephemeral frames, there is no page cursor/pagination or durable per-peer sync progress, and process death can lose partial chunk assemblies. Build this as a bounded, authenticated, append-only, idempotent paged protocol with persisted per-peer cursors, retransmission/timeouts, replay/conflict handling, and tests for >64 events, out-of-order/lost chunks, duplicate pages, process restart, and two partitioned peers converging to the same roster projection. Preserve explicit non-consensus semantics: no replica may claim a globally authoritative roster.
