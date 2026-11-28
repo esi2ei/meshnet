@@ -198,6 +198,8 @@ internal class MeshMembershipSyncProtocol(
 
     private fun acceptChunk(origin: String, fields: List<String>, now: Long) {
         val cursor = parseCursor(fields[3]) ?: return
+        // Only accept chunks for the exact page currently requested from this peer.
+        if (pendingRequests[origin]?.cursor != cursor) return
         val token = fields[4]
         if (!token.matches(Regex("[a-f0-9]{16}"))) return
         val index = fields[5].toIntOrNull() ?: return
