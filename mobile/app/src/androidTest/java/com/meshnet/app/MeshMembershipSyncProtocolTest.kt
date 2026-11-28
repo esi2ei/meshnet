@@ -135,8 +135,7 @@ class MeshMembershipSyncProtocolTest {
         response.drop(1).reversed().forEach { receiverProtocol.accept(sender.nodeId, it) }
 
         assertEquals(1, receiverStore.events(group).size)
-        assertEquals(senderStore.storeId().let { receiverStore.syncCursor(sender.nodeId, it) },
-            receiverStore.syncCursor(sender.nodeId, senderStore.storeId()))
+        assertTrue(receiverStore.syncCursor(sender.nodeId, senderStore.storeId()) > 0L)
     }
 
     @Test
