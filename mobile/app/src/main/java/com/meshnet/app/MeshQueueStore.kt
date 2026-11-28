@@ -331,7 +331,7 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(
         if (frame.isEmpty() || frame.size > MeshFrame.MAX_FRAME_BYTES || !snapshot.verify()) return false
         val decoded = try { MeshFrame.decode(frame) } catch (_: Exception) { return false }
         if (decoded.kind != MeshFrame.KIND_MESSAGE || decoded.destination != null ||
-            decoded.id != snapshot.messageId) return false
+            decoded.id != snapshot.messageId || decoded.origin != snapshot.senderId) return false
 
         val db = writableDatabase
         quarantineExpiredOutbox(db)
