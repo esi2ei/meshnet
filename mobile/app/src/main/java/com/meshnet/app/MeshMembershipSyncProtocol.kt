@@ -42,6 +42,7 @@ internal class MeshMembershipSyncProtocol(
     private val pages = linkedMapOf<String, PageState>()
     private val pendingRequests = linkedMapOf<String, PendingRequest>()
     private val lastHelloByPeer = linkedMapOf<String, Long>()
+    private val lastReciprocalRequestByPeer = linkedMapOf<String, Long>()
     private val lastResponseByPeerCursor = linkedMapOf<String, Long>()
     private var lastSyncRequestAt = 0L
     private val groupTag = groupId.take(GROUP_TAG_CHARS)
@@ -341,6 +342,7 @@ internal class MeshMembershipSyncProtocol(
         private const val SYNC_REQUEST_INTERVAL_MS = 15_000L
         private const val MIN_FORCED_SYNC_INTERVAL_MS = 2_000L
         private const val HELLO_INTERVAL_MS = 2_000L
+        private const val RECIPROCAL_REQUEST_INTERVAL_MS = 15_000L
         private const val PAGE_RESPONSE_INTERVAL_MS = 1_000L
         private const val PAGE_RETRY_INTERVAL_MS = 5_000L
         private const val ASSEMBLY_TTL_MS = 10L * 60L * 1000L
