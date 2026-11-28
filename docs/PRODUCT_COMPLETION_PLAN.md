@@ -1,7 +1,7 @@
 # MeshNet product completion plan
 
-Status baseline: `main` at `54765162ad7970de843c1c608268ac3cd5098dc2` (2026-11-28).
-Execution branch: `hardening/meshnet-product-completion-20261129`.
+Status baseline: `main` at `0c93cfc0500fe751efc52c12d642c9c051f1c74b` (2026-11-29).
+Execution branch: `docs/record-membership-sync-verification` (existing branch selected for continuation; synchronized to the current main baseline without rewriting its history).
 This plan is deliberately evidence-driven: source presence, CI success, physical-device validation and independent audits are separate states.
 
 ## Delivery rules
@@ -116,7 +116,8 @@ Current boundary: IPv4 addresses are deterministically derived from a 22-bit hos
 - [ ] Implement and test group-delivery/outbox integration.
 - [ ] Implement and test the remaining P0/P1 code changes in dependency order.
 - [ ] Refresh roadmap, security disclosures and public repository metadata.
-- [x] Open one draft PR (#47) for the coherent integration batch; do not merge automatically.
+- [x] PR #47 merged: CI workflow and product completion plan are now in main.
+- [ ] Continue MSG-01 implementation on the selected existing branch; do not merge PR #29 wholesale.
 
 
 ## Branch audit — 2026-11-29
@@ -130,3 +131,12 @@ Current boundary: IPv4 addresses are deterministically derived from a 22-bit hos
 - New branch CI run #297 is queued on commit `f5b2fbd9c8eac09721e29f78f2c57620faf7b153`; Node 22 typecheck/build passed on the preceding head. Android results are pending.
 
 The ledger is intentionally not recreated. The next code slice must integrate the existing snapshot/receipt primitives into the protocol and outbox with crash-safe atomicity, after reviewing message construction, membership freshness and schema migration boundaries.
+
+
+## Continuation status — 2026-11-29
+
+- PR #47 was squash-merged as `0c93cfc0500fe751efc52c12d642c9c051f1c74b`.
+- The selected existing continuation branch is `docs/record-membership-sync-verification`; its earlier one-commit roadmap correction is retained in branch history and the branch is synchronized with current main in the continuation merge.
+- PR #29 remains a source of selectively reusable work only: it is 130 commits ahead, 12 behind, Draft and non-mergeable.
+- No runtime group-delivery integration is claimed by this documentation update. The next implementation must start only after tracing the message creation path and verifying how the existing SQLite stores can share a crash-safe transaction or journal.
+- GitLab `assistant-memory` could not be re-verified in this session because the GitLab connector path requires renewed user approval. The GitHub branch with the same name is not treated as a substitute.

@@ -275,3 +275,14 @@ Proceed with **crash-resumable membership synchronization** before integrating g
 - Full Android instrumentation was skipped by the workflow. Physical multi-device packet-loss, process-death, reconnect and partition-convergence validation remains Pending / Not Run.
 - Membership sync is still an observed local replica protocol over authenticated v6 ephemeral frames, not global membership consensus or final protocol-v7 group delivery. Per-device ratchets/forward secrecy, owner-authorized enrollment/revocation, encrypted-at-rest membership/delivery databases and router/outbox/UI receipt integration remain open.
 - Main was reported unprotected at merge time. Configure and verify a main ruleset requiring exact CI checks and preventing force-push/deletion; do not interpret lack of protection as permission for direct or unsafe changes.
+
+
+## Execution update — continuation after PR #47 (2026-11-29)
+
+- Current main baseline: `0c93cfc0500fe751efc52c12d642c9c051f1c74b` (PR #47 merged). The workflow now runs the full Android instrumentation suite on pushes to main; PR checks still run the focused API 36 instrumentation path.
+- PR #29 / `work/offline-mesh-completion` remains Draft and non-mergeable; it is 130 commits ahead and 12 behind main. Its 32-file diff is not approved for wholesale integration. Reuse only individually reviewed changes that are absent from main and pass current tests.
+- The existing `MeshGroupDeliveryLedger`, signed recipient snapshots, receipt validation and focused tests are already present in main. Do not recreate them.
+- Next code priority remains MSG-01: define and implement the transaction boundary that binds message creation, immutable recipient snapshot and durable outbox state; then integrate signed per-member receipt frames through router/service and expose delivery progress in UI.
+- Before implementation, inspect message construction call sites, membership freshness guarantees, outbox schema/versioning and the existing ledger API. Tests must cover transaction rollback/crash recovery, duplicate/conflicting receipts, recipients outside the snapshot, late membership changes, queue saturation and migration.
+- The exact-head PR #47 run `46187307143` succeeded before merge. This does not prove the post-merge full Android suite passed; the merge commit's push workflow must be checked separately.
+- Physical-device BLE/Wi-Fi/VPN tests, independent cryptographic review, production signing, wallet/escrow audit and release/legal gates remain open.
