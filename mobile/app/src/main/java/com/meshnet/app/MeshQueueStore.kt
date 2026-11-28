@@ -30,13 +30,15 @@ data class QuarantinedReplayId(
 class MeshQueueStore(context: Context) : SQLiteOpenHelper(
     context.applicationContext, "meshnet-outbox.db", null, 11
 ) {
+    private val appContext = context.applicationContext
+
     override fun onCreate(db: SQLiteDatabase) {
         createOutbox(db)
         createReceived(db)
         createDirectedTargets(db)
         createQuarantine(db)
         createDeliveryTables(db)
-        migrateLegacyDeliveryLedger(db, context)
+        migrateLegacyDeliveryLedger(db, appContext)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -58,7 +60,7 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(
         if (oldVersion < 9) createDirectedTargets(db)
         if (oldVersion < 11) {
             createDeliveryTables(db)
-            migrateLegacyDeliveryLedger(db, context)
+            migrateLegacyDeliveryLedger(db, appContext)
         }
     }
 
@@ -327,7 +329,7 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(
      * back; a retry is accepted only when both the frame and snapshot are byte-for-byte equal.
      */
     @Synchronized
-    fun enqueueGroupMessage(frame: ByteArray, snapshot: MeshGroupDeliverySnapshot): Boolean {
+    internal fun enqueueGroupMessage(frame: ByteArray, snapshot: MeshGroupDeliverySnapshot): Boolean {
         if (frame.isEmpty() || frame.size > MeshFrame.MAX_FRAME_BYTES || !snapshot.verify()) return false
         val decoded = try { MeshFrame.decode(frame) } catch (_: Exception) { return false }
         if (decoded.kind != MeshFrame.KIND_MESSAGE || decoded.destination != null ||
