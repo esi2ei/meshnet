@@ -287,3 +287,12 @@ Proceed with **crash-resumable membership synchronization** before integrating g
 - Before implementation, inspect message construction call sites, membership freshness guarantees, outbox schema/versioning and the existing ledger API. Tests must cover transaction rollback/crash recovery, duplicate/conflicting receipts, recipients outside the snapshot, late membership changes, queue saturation and migration.
 - The exact-head PR #47 run `46187307143` succeeded before merge. This does not prove the post-merge full Android suite passed; the merge commit's push workflow must be checked separately.
 - Physical-device BLE/Wi-Fi/VPN tests, independent cryptographic review, production signing, wallet/escrow audit and release/legal gates remain open.
+
+
+## MSG-01a — unified SQLite persistence (2026-11-29)
+
+- Implemented on `docs/record-membership-sync-verification`: the existing `MeshQueueStore` is the sole SQLite transaction owner for outbox frames, immutable group snapshots, recipient rows and receipt evidence.
+- `enqueueGroupMessage` commits the encoded frame, signed snapshot and all recipient rows in one SQLite transaction; recipient-write failure rolls the entire operation back.
+- `MeshGroupDeliveryLedger` now delegates to that same helper/database. The initial schema creates delivery tables directly; the project has no previously shipped app release or legacy delivery-database contract, so no old-install database copy migration is included. Future schema evolution uses normal forward SQLite upgrades.
+- Instrumentation coverage added for atomic commit, injected rollback, clean first-run schema and restart recovery. Existing v6 message/ACK behavior is unchanged; protocol/router/UI integration remains a later MSG-01 slice.
+- Android exact-head CI is pending; this item is implemented but not marked verified until that run succeeds.
