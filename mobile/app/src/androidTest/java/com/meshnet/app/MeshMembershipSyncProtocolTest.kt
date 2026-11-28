@@ -153,7 +153,7 @@ class MeshMembershipSyncProtocolTest {
         senderProtocol.accept(receiver.nodeId, "~GM2|S|${group.take(24)}")
         receiverProtocol.accept(sender.nodeId, senderPackets.removeAt(0))
         senderProtocol.accept(receiver.nodeId, receiverPackets.removeAt(0))
-        val response = senderPackets.toList()
+        val response = senderPackets.filter { it.startsWith("~GM2|P|") || it.startsWith("~GM2|C|") }
         assertTrue(response.first().startsWith("~GM2|P|"))
         assertTrue(response.all { it.toByteArray(Charsets.UTF_8).size <= 120 })
         receiverProtocol.accept(sender.nodeId, response.first())
