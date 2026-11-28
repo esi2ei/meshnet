@@ -1,6 +1,8 @@
 package com.meshnet.app
 
+import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -18,6 +20,7 @@ class MeshMembershipSyncProtocolTest {
     private lateinit var receiver: MeshDeviceIdentity
     private val senderDatabase = "meshnet-membership-sender-test.db"
     private val receiverDatabase = "meshnet-membership-receiver-test.db"
+    private val legacyDatabase = "meshnet-membership-legacy-v1-test.db"
 
     private data class Packet(val from: String, val payload: String)
 
@@ -26,6 +29,7 @@ class MeshMembershipSyncProtocolTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.deleteDatabase(senderDatabase)
         context.deleteDatabase(receiverDatabase)
+        context.deleteDatabase(legacyDatabase)
         senderStore = MeshGroupMembershipStore(context, senderDatabase)
         receiverStore = MeshGroupMembershipStore(context, receiverDatabase)
         sender = MeshDeviceIdentity.generateEphemeral()
@@ -39,6 +43,7 @@ class MeshMembershipSyncProtocolTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.deleteDatabase(senderDatabase)
         context.deleteDatabase(receiverDatabase)
+        context.deleteDatabase(legacyDatabase)
     }
 
     @Test
@@ -251,6 +256,58 @@ class MeshMembershipSyncProtocolTest {
         assertTrue(receiverProtocol.accept(sender.nodeId, "~GM2|S|${"c".repeat(24)}"))
         assertTrue(receiverProtocol.accept(sender.nodeId, "~GM2|C|${group.take(24)}|0|bad|0|1|not_base64!"))
         assertEquals(0, receiverStore.events(group).size)
+    }
+
+    @Test
+    fun upgradesVersionOneMembershipDatabaseWithoutLosingEvents() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val event = membershipEvent(1L)
+        val legacy = SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(legacyDatabase), null)
+        try {
+            legacy.execSQL(
+                """CREATE TABLE membership_events (
+                    group_id TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    member_id TEXT NOT NULL,
+                    public_key TEXT NOT NULL,
+                    counter INTEGER NOT NULL,
+                    event_type TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    signature TEXT NOT NULL,
+                    encoded TEXT NOT NULL,
+                    PRIMARY KEY(group_id, event_id)
+                )"""
+            )
+            legacy.execSQL("CREATE INDEX membership_member_order ON membership_events(group_id, member_id, counter)")
+            legacy.insertOrThrow(
+                "membership_events", null,
+                ContentValues().apply {
+                    put("group_id", event.groupId)
+                    put("event_id", event.eventId)
+                    put("member_id", event.memberId)
+                    put("public_key", event.publicKey)
+                    put("counter", event.counter)
+                    put("event_type", event.type)
+                    put("created_at", event.createdAt)
+                    put("signature", event.signature)
+                    put("encoded", event.encode())
+                }
+            )
+            legacy.version = 1
+        } finally {
+            legacy.close()
+        }
+
+        val upgraded = MeshGroupMembershipStore(context, legacyDatabase)
+        try {
+            assertEquals(listOf(event), upgraded.events(group))
+            val storeId = upgraded.storeId()
+            assertTrue(storeId.matches(Regex("[a-f0-9]{24}")))
+            assertEquals(0L, upgraded.syncCursor(receiver.nodeId, storeId))
+        } finally {
+            upgraded.close()
+            context.deleteDatabase(legacyDatabase)
+        }
     }
 
     @Test
