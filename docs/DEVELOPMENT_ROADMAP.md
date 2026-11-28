@@ -217,3 +217,41 @@ This section records the live repository state after the PR audit; it supersedes
 ### Release and security boundary
 
 The repository SECURITY.md explicitly describes MeshNet as a prototype not to be relied on for confidential, safety-critical or financial traffic. Shared group AES-GCM does not provide authenticated per-device identity, forward secrecy or secure group-key rotation; the wallet flow is Devnet-only and no real payment or escrow settlement is implemented. Debug APK/emulator results are not production security certification. Production signing material, signed release AAB, physical-device matrix, independent cryptographic review, and legal/store decisions remain open.
+
+
+## User-confirmed Android product completion plan — 2026-11-28
+
+The user has confirmed that **all capabilities in the MeshNet requirements are the final product scope** and explicitly authorized architectural and source-code rewrites. MeshNet is not yet released, so there is no shipped-version compatibility constraint. Android is the sole current client target; web/desktop/iOS clients are deferred. The current React/Vite dashboard inside Android WebView may be retained only if it satisfies the final security, lifecycle, accessibility, offline and maintainability requirements; evaluate a native Kotlin/Jetpack Compose UI rather than assuming either migration or retention.
+
+### Delivery principles
+
+- Build a coherent Android product, not a collection of merged prototype PRs. Preserve requirements, not necessarily legacy implementation.
+- Track each feature independently as **Implemented**, **CI-verified**, **Physical-device validated**, **Externally audited**, or **Not implemented**. Never collapse these states.
+- Work in dependency order; each code slice must include tests, documentation and a traceable acceptance criterion. Keep Draft PRs until exact-head checks pass and review findings are resolved.
+- Never bypass branch protection, force-push, suppress checks or claim hardware/audit/payment/store gates have passed without evidence.
+
+### Updated dependency-ordered roadmap
+
+1. **Foundation and architecture:** verify the live baseline/toolchain, reproducible dependency installation, build/release boundaries, threat model, data classification, permission model and module boundaries. Audit every UI control and remove prototype/source/debug surfaces from production packaging. Decide native UI versus WebView using explicit criteria.
+2. **Identity and cryptography:** secure Android Keystore identity lifecycle; enrollment, fingerprint verification, backup/recovery and revocation; per-device authenticated sessions; audited E2EE ratchet and forward secrecy; secure group key distribution/rotation; downgrade/replay protection. No production confidential-traffic claim before independent review.
+3. **Transport and mesh control plane:** BLE/GATT, Wi-Fi Direct, Wi-Fi Aware and local Wi-Fi discovery/connectivity; foreground-service/lifecycle/reconnect behavior; authenticated peer/route announcements; TTL, deduplication, loop/resource-abuse controls; route convergence and multi-hop recovery.
+4. **Messaging and groups:** reliable directed delivery; immutable recipient snapshots; per-recipient authenticated receipts and terminal states; atomic outbox integration; bounded encrypted store-and-forward; crash-resumable membership reconciliation; public channels, private groups and private one-to-one ACL semantics.
+5. **Files, library and search:** encrypted private content and metadata; explicit public/private ACLs; resumable chunk transfer and integrity verification; quotas, revocation, expiry, owner-controlled backup/export; bounded TTL multi-hop search without private metadata leakage.
+6. **Realtime media:** voice/video calls, live media transport, audio focus, permissions, foreground/background transitions, interruption/recovery and resource/battery controls.
+7. **IP/VPN and optional Internet:** reliable private overlay, DNS, TUN lifecycle, packet backpressure/retry and route recovery first; only then user-consented Internet gateway/NAT, metering and route selection with clear carrier/legal boundaries.
+8. **Economy and contracts:** signed service offers/contracts, exact billable-byte accounting, relay split consent, durable receipts, wallet ledger, offline credit/double-spend controls, idempotent reconciliation and payment-provider integration. Devnet/vouchers are not fiat settlement. Escrow requires deployed-code verification and independent smart-contract audit.
+9. **Trust and governance:** abuse-resistant reputation/eligibility, public-channel quotas and elections, manager suspension/replacement, peer arbitration, quorum, evidence privacy, appeal and collusion/Sybil resistance.
+10. **Release readiness:** accessibility/onboarding/recovery, privacy and permission disclosures, physical-device/OEM matrix, performance/battery/thermal measurements, production signing keystore and signed AAB, independent audits, store/legal review and explicit release approval.
+
+### Current verified blockers and work in flight (2026-11-28)
+
+- Main baseline: 1958fdc6f53055cd6b904f30aafaab7598ff4130.
+- PR #45 (Android API 37 / AGP 9.1.1 / Gradle 9.3.1 / MWA 2.2.1) is open, non-draft and currently reported mergeable. Its exact head is 17ae04b32e24b75413b32560c9c74328cd67be1f, based on current main. The Node 22 typecheck/production build passed; Android APK/instrumentation job was still **in progress** at the time of this update. The generated dashboard assets path correction is included; do not merge until Android exact-head CI succeeds and head/base/mergeability are revalidated.
+- PR #29 remains Draft, mergeable=false and based on stale main 0fe421.... Do not merge wholesale: group-broadcast recipient snapshots/receipts are not integrated into router/outbox lifecycle; current group encryption is shared-key AES-GCM rather than per-device ratcheted E2EE; membership sync is not crash-resumable; private-file ACL/recovery and independent security/device acceptance remain incomplete.
+- APK source visibility was caused by an intentional in-app source browser using a repository-wide Vite raw-file glob, not WebView debugging. PR #38 removed the source viewer and source maps and was merged previously. This prevents bundling the repository browser, but cannot prevent reverse engineering of compiled APK contents or access to the public GitHub repository.
+- Physical-device BLE/Wi-Fi/multi-hop/OEM/background/VPN/file/audio tests, full Android instrumentation where manual-only, independent crypto and contract audits, production signing/AAB, real-money settlement and legal/store approvals remain separate gates until evidenced.
+- Main branch was reported unprotected in the current audit. Do not treat that as permission for unsafe direct changes; require review and passing exact-head checks for merges.
+
+### Exit criteria
+
+A feature is complete only when its acceptance criteria are mapped to source and regression tests; required CI passes on the exact candidate commit; relevant physical-device tests are recorded with model/OEM/API/topology/logs/measurements; security and financial claims have independent evidence; documentation and UI accurately disclose limitations. Production release is a separate approval after signing, audits, legal/store and privacy requirements are met.
