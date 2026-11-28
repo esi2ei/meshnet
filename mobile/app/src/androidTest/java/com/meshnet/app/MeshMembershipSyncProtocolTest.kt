@@ -57,7 +57,7 @@ class MeshMembershipSyncProtocolTest {
         assertEquals(2, third.events.size)
         assertFalse(third.hasMore)
         assertEquals(130, (first.events + second.events + third.events).size)
-        assertEquals((1L..130L).toList(), (first.events + second.events + third.events).map { it.counter })
+        assertEquals((1L..130L).toList(), (first.events + second.events + third.events).map { it.event.counter })
     }
 
     @Test
@@ -66,7 +66,7 @@ class MeshMembershipSyncProtocolTest {
         receiverStore.advanceSyncCursor(sender.nodeId, remoteStoreId, 25L)
         receiverStore.advanceSyncCursor(sender.nodeId, remoteStoreId, 10L)
         assertEquals(25L, receiverStore.syncCursor(sender.nodeId, remoteStoreId))
-        assertEquals(0L, receiverStore.syncCursor(sender.nodeId, "f".repeat(32)))
+        assertEquals(0L, receiverStore.syncCursor(sender.nodeId, "f".repeat(24)))
     }
 
     @Test
