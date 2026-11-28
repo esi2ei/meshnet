@@ -98,6 +98,12 @@ internal class MeshMembershipSyncProtocol(
                 if (fields.size != 3 || now - (lastHelloByPeer[origin] ?: 0L) < HELLO_INTERVAL_MS) return true
                 rememberBounded(lastHelloByPeer, origin, now, MAX_SYNC_PEERS)
                 send(origin, "$PREFIX|H|$groupTag|${store.storeId()}")
+                // A single handshake reconciles both directions, even if only one endpoint
+                // reported the transport connection callback.
+                if (now - (lastReciprocalRequestByPeer[origin] ?: 0L) >= RECIPROCAL_REQUEST_INTERVAL_MS) {
+                    rememberBounded(lastReciprocalRequestByPeer, origin, now, MAX_SYNC_PEERS)
+                    send(origin, "$PREFIX|S|$groupTag")
+                }
             }
             "H" -> {
                 if (fields.size != 4 || !isStoreId(fields[3])) return true
