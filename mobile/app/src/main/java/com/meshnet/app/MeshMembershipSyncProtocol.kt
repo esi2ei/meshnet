@@ -28,7 +28,7 @@ internal class MeshMembershipSyncProtocol(
         val expectedEvents: Int,
         val hasMore: Boolean,
         val createdAt: Long,
-        val completedTokens: MutableSet<String>
+        val completedTokens: MutableMap<String, Long>
     )
     private data class PendingRequest(
         val storeId: String,
@@ -130,7 +130,9 @@ internal class MeshMembershipSyncProtocol(
                 val eventCount = fields[6].toIntOrNull() ?: return true
                 val hasMore = when (fields[7]) { "0" -> false; "1" -> true; else -> return true }
                 if (eventCount !in 0..MAX_SYNC_EVENTS || nextCursor < cursor ||
-                    (hasMore && (eventCount == 0 || nextCursor <= cursor))) return true
+                    (eventCount == 0 && nextCursor != cursor) ||
+                    (eventCount > 0 && nextCursor <= cursor) ||
+                    (hasMore && eventCount == 0)) return true
                 val pending = pendingRequests[origin] ?: return true
                 if (pending.storeId != remoteStoreId || pending.cursor != cursor ||
                     store.syncCursor(origin, remoteStoreId) != cursor) return true
@@ -160,7 +162,7 @@ internal class MeshMembershipSyncProtocol(
                 finishPageIfComplete(origin, key)
             }
             "C" -> {
-                if (fields.size != 8) return true
+                if (fields.size != 9) return true
                 acceptChunk(origin, fields, now)
             }
             else -> Unit
@@ -195,7 +197,8 @@ internal class MeshMembershipSyncProtocol(
         page.events.forEach { sendEvent(it, peer, cursor) }
     }
 
-    private fun sendEvent(event: MeshMembershipEvent, destination: String, pageCursor: Long): Int {
+    private fun sendEvent(record: MeshMembershipSyncRecord, destination: String, pageCursor: Long): Int {
+        val event = record.event
         val eventBytes = event.encode().toByteArray(Charsets.UTF_8)
         if (eventBytes.size !in 1..MAX_EVENT_BYTES) {
             onEvent("Membership event ${event.eventId.take(8)} exceeds the bounded sync record size")
@@ -210,7 +213,7 @@ internal class MeshMembershipSyncProtocol(
         val token = eventToken(event.eventId)
         var accepted = 0
         chunks.forEachIndexed { index, chunk ->
-            val payload = "$PREFIX|C|$groupTag|${pageCursor.toString(36)}|$token|$index|${chunks.size}|$chunk"
+            val payload = "$PREFIX|C|$groupTag|${pageCursor.toString(36)}|${record.cursor.toString(36)}|$token|$index|${chunks.size}|$chunk"
             if (payload.toByteArray(Charsets.UTF_8).size <= MAX_PAYLOAD_BYTES && send(destination, payload)) accepted++
         }
         if (accepted != chunks.size) onEvent("Membership event ${event.eventId.take(8)} was partially queued; the page will retry")
@@ -221,15 +224,18 @@ internal class MeshMembershipSyncProtocol(
         val cursor = parseCursor(fields[3]) ?: return
         // Only accept chunks for the exact page currently requested from this peer.
         if (pendingRequests[origin]?.cursor != cursor) return
-        val token = fields[4]
+        val eventCursor = parseCursor(fields[4]) ?: return
+        val token = fields[5]
         if (!token.matches(Regex("[a-f0-9]{24}"))) return
-        val index = fields[5].toIntOrNull() ?: return
-        val count = fields[6].toIntOrNull() ?: return
-        val chunk = fields[7]
+        val index = fields[6].toIntOrNull() ?: return
+        val count = fields[7].toIntOrNull() ?: return
+        val chunk = fields[8]
         if (count !in 1..MAX_CHUNKS || index !in 0 until count ||
             chunk.isEmpty() || chunk.length > CHUNK_CHARS ||
             !chunk.matches(Regex("[A-Za-z0-9_-]+"))) return
 
+        val pageState = pages[pageKey(origin, cursor)] ?: return
+        if (eventCursor <= pageState.cursor || eventCursor > pageState.nextCursor) return
         val key = assemblyKey(origin, cursor, token)
         var assembly = assemblies[key]
         if (assembly == null) {
@@ -263,11 +269,26 @@ internal class MeshMembershipSyncProtocol(
         }
 
         val page = pageKey(origin, cursor)
+        val currentPage = pages[page] ?: return
+        if (eventCursor <= currentPage.cursor || eventCursor > currentPage.nextCursor) return
         runCatching { store.append(event) }
             .onSuccess { inserted ->
                 if (inserted) onEvent("Verified membership event stored: ${event.type} · ${event.memberId.take(8)}")
                 val completed = completedSet(page, now)
-                completed.add(token)
+                val priorCursor = completed[token]
+                if (priorCursor != null && priorCursor != eventCursor) {
+                    pages.remove(page)
+                    completed.clear()
+                    onEvent("Rejected conflicting row cursor for membership event token $token")
+                    return@onSuccess
+                }
+                if (completed.any { (otherToken, otherCursor) -> otherToken != token && otherCursor == eventCursor }) {
+                    pages.remove(page)
+                    completed.clear()
+                    onEvent("Rejected duplicate membership row cursor from ${origin.take(8)}")
+                    return@onSuccess
+                }
+                completed[token] = eventCursor
                 val pageState = pages[page]
                 if (pageState != null && completed.size > pageState.expectedEvents) {
                     pages.remove(page)
@@ -282,7 +303,7 @@ internal class MeshMembershipSyncProtocol(
 
     private fun finishPageIfComplete(origin: String, key: String) {
         val page = pages[key] ?: return
-        if (page.completedTokens.size != page.expectedEvents) return
+        if (page.completedTokens.size != page.expectedEvents || page.completedTokens.values.toSet().size != page.expectedEvents) return
         store.advanceSyncCursor(origin, page.storeId, page.nextCursor)
         pages.remove(key)
         completedEventsByPage.remove(key)
@@ -296,7 +317,7 @@ internal class MeshMembershipSyncProtocol(
         }
     }
 
-    private fun completedSet(key: String, now: Long): MutableSet<String> {
+    private fun completedSet(key: String, now: Long): MutableMap<String, Long> {
         val existing = completedEventsByPage[key]
         if (existing != null) {
             completedAtByPage[key] = now
@@ -307,7 +328,7 @@ internal class MeshMembershipSyncProtocol(
             completedEventsByPage.remove(oldest)
             completedAtByPage.remove(oldest)
         }
-        return linkedSetOf<String>().also {
+        return linkedMapOf<String, Long>().also {
             completedEventsByPage[key] = it
             completedAtByPage[key] = now
         }
@@ -335,7 +356,7 @@ internal class MeshMembershipSyncProtocol(
     private fun assemblyKey(origin: String, cursor: Long, token: String) = "$origin|$cursor|$token"
     private fun parseCursor(value: String): Long? =
         value.takeIf { it.matches(Regex("[0-9a-z]{1,13}")) }?.toLongOrNull(36)
-    private fun isStoreId(value: String) = value.matches(Regex("[a-f0-9]{32}"))
+    private fun isStoreId(value: String) = value.matches(Regex("[a-f0-9]{24}"))
 
     private fun eventToken(eventId: String): String =
         MessageDigest.getInstance("SHA-256").digest(eventId.toByteArray(Charsets.UTF_8))
