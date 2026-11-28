@@ -117,7 +117,9 @@ internal class MeshMembershipSyncProtocol(
                 val hasMore = when (fields[7]) { "0" -> false; "1" -> true; else -> return true }
                 if (eventCount !in 0..MAX_SYNC_EVENTS || nextCursor < cursor ||
                     (hasMore && (eventCount == 0 || nextCursor <= cursor))) return true
-                if (store.syncCursor(origin, remoteStoreId) != cursor) return true
+                val pending = pendingRequests[origin] ?: return true
+                if (pending.storeId != remoteStoreId || pending.cursor != cursor ||
+                    store.syncCursor(origin, remoteStoreId) != cursor) return true
 
                 val key = pageKey(origin, cursor)
                 val existing = pages[key]
@@ -201,7 +203,7 @@ internal class MeshMembershipSyncProtocol(
         // Only accept chunks for the exact page currently requested from this peer.
         if (pendingRequests[origin]?.cursor != cursor) return
         val token = fields[4]
-        if (!token.matches(Regex("[a-f0-9]{16}"))) return
+        if (!token.matches(Regex("[a-f0-9]{24}"))) return
         val index = fields[5].toIntOrNull() ?: return
         val count = fields[6].toIntOrNull() ?: return
         val chunk = fields[7]
@@ -310,7 +312,7 @@ internal class MeshMembershipSyncProtocol(
 
     private fun eventToken(eventId: String): String =
         MessageDigest.getInstance("SHA-256").digest(eventId.toByteArray(Charsets.UTF_8))
-            .take(8).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            .take(12).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private fun <T> rememberBounded(map: LinkedHashMap<String, T>, key: String, value: T, limit: Int) {
         if (key !in map && map.size >= limit) map.remove(map.keys.first())
