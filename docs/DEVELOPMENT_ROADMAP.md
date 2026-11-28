@@ -76,6 +76,7 @@ This document is the working source of truth for the completion branch. It disti
 - [x] Derive a stable domain-separated group ID from the derived group encryption key (without exposing the passphrase); append signed local JOIN on service startup and signed LEAVE on graceful stop; republish JOIN and exchange signed membership events in bounded chunks over v6 ephemeral frames when peers connect.
 - [x] Replace best-effort latest-64 event sync with paged, crash-resumable reconciliation: stable per-install store identity, durable per-peer remote rowid cursor, rowid-bound page events, bounded chunk assembly, idempotent event persistence, and foreground-service retry after packet loss/restart. Merged in PR #46; exact-head run #294 passed Node 22, Android debug APK assembly/signature verification and focused API 36 instrumentation. Full Android instrumentation was skipped; physical-device convergence remains required.
 - [ ] Bind membership events, immutable delivery snapshots and per-member receipts into protocol-v7 frames; integrate delivery snapshots/receipts with router/outbox/UI and atomically persist the original message with its snapshot. The local databases are not encrypted at rest and do not provide a globally authoritative roster.
+- [x] Trace the current MSG-01 send/receipt path and persistence boundaries before runtime changes; the findings and safe MSG-01a–e sequence are recorded in [GROUP_DELIVERY_PROTOCOL.md §9](GROUP_DELIVERY_PROTOCOL.md#9-msg-01-implementation-preflight--2026-11-29). The audit confirms that the local delivery ledger is not yet wired into production and that outbox, membership and delivery currently use separate SQLite databases.
 - [ ] Design and implement explicit onboarding, fingerprint verification, device approval and revocation.
 - [ ] Integrate an audited session protocol (vodozemac is a candidate only; it is not integrated).
 - [ ] Add per-device ratchets, forward secrecy, secure group key distribution and rotation.
@@ -275,3 +276,23 @@ Proceed with **crash-resumable membership synchronization** before integrating g
 - Full Android instrumentation was skipped by the workflow. Physical multi-device packet-loss, process-death, reconnect and partition-convergence validation remains Pending / Not Run.
 - Membership sync is still an observed local replica protocol over authenticated v6 ephemeral frames, not global membership consensus or final protocol-v7 group delivery. Per-device ratchets/forward secrecy, owner-authorized enrollment/revocation, encrypted-at-rest membership/delivery databases and router/outbox/UI receipt integration remain open.
 - Main was reported unprotected at merge time. Configure and verify a main ruleset requiring exact CI checks and preventing force-push/deletion; do not interpret lack of protection as permission for direct or unsafe changes.
+
+
+## Execution update — continuation after PR #47 (2026-11-29)
+
+- Current main baseline: `0c93cfc0500fe751efc52c12d642c9c051f1c74b` (PR #47 merged). The workflow now runs the full Android instrumentation suite on pushes to main; PR checks still run the focused API 36 instrumentation path.
+- PR #29 / `work/offline-mesh-completion` remains Draft and non-mergeable; it is 130 commits ahead and 12 behind main. Its 32-file diff is not approved for wholesale integration. Reuse only individually reviewed changes that are absent from main and pass current tests.
+- The existing `MeshGroupDeliveryLedger`, signed recipient snapshots, receipt validation and focused tests are already present in main. Do not recreate them.
+- Next code priority remains MSG-01: define and implement the transaction boundary that binds message creation, immutable recipient snapshot and durable outbox state; then integrate signed per-member receipt frames through router/service and expose delivery progress in UI.
+- Before implementation, inspect message construction call sites, membership freshness guarantees, outbox schema/versioning and the existing ledger API. Tests must cover transaction rollback/crash recovery, duplicate/conflicting receipts, recipients outside the snapshot, late membership changes, queue saturation and migration.
+- The exact-head PR #47 run `46187307143` succeeded before merge. This does not prove the post-merge full Android suite passed; the merge commit's push workflow must be checked separately.
+- Physical-device BLE/Wi-Fi/VPN tests, independent cryptographic review, production signing, wallet/escrow audit and release/legal gates remain open.
+
+
+## MSG-01a — unified SQLite persistence (2026-11-29)
+
+- Implemented on `docs/record-membership-sync-verification`: the existing `MeshQueueStore` is the sole SQLite transaction owner for outbox frames, immutable group snapshots, recipient rows and receipt evidence.
+- `enqueueGroupMessage` commits the encoded frame, signed snapshot and all recipient rows in one SQLite transaction; recipient-write failure rolls the entire operation back.
+- `MeshGroupDeliveryLedger` now delegates to that same helper/database. The initial schema creates delivery tables directly; the project has no previously shipped app release or legacy delivery-database contract, so no old-install database copy migration is included. Future schema evolution uses normal forward SQLite upgrades.
+- Instrumentation coverage added for atomic commit, injected rollback, clean first-run schema and restart recovery. Existing v6 message/ACK behavior is unchanged; protocol/router/UI integration remains a later MSG-01 slice.
+- Android exact-head CI is pending; this item is implemented but not marked verified until that run succeeds.

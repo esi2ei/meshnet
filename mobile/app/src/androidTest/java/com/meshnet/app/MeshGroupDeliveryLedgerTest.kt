@@ -21,6 +21,7 @@ class MeshGroupDeliveryLedgerTest {
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase("meshnet-outbox.db")
         context.deleteDatabase("meshnet-group-delivery.db")
         ledger = MeshGroupDeliveryLedger(context)
         sender = MeshDeviceIdentity.generateEphemeral()
@@ -43,8 +44,9 @@ class MeshGroupDeliveryLedgerTest {
     @After
     fun tearDown() {
         ledger.close()
-        ApplicationProvider.getApplicationContext<Context>()
-            .deleteDatabase("meshnet-group-delivery.db")
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase("meshnet-outbox.db")
+        context.deleteDatabase("meshnet-group-delivery.db")
     }
 
     @Test
@@ -178,4 +180,81 @@ class MeshGroupDeliveryLedgerTest {
         }
         assertTrue(result.isFailure)
     }
+
+    private fun freshSnapshot(messageId: String): MeshGroupDeliverySnapshot =
+        MeshGroupDeliverySnapshot.create(
+            sender, messageId, group,
+            listOf(
+                MeshMembershipEvent.create(memberA, group, 1, MeshMembershipEvent.JOIN),
+                MeshMembershipEvent.create(memberB, group, 1, MeshMembershipEvent.JOIN),
+                MeshMembershipEvent.create(sender, group, 1, MeshMembershipEvent.JOIN)
+            )
+        )
+
+    private fun groupFrame(messageId: String) = MeshFrame(
+        id = messageId,
+        origin = sender.nodeId,
+        ttl = MeshFrame.MAX_TTL,
+        hops = listOf(sender.nodeId),
+        nonce = "nonce",
+        ciphertext = "ciphertext",
+        kind = MeshFrame.KIND_MESSAGE
+    ).encode()
+
+    @Test
+    fun messageSnapshotAndRecipientsCommitAtomicallyAndSurviveRestart() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        val pendingSnapshot = freshSnapshot("atomic_message_01")
+
+        assertTrue(queue.enqueueGroupMessage(groupFrame(pendingSnapshot.messageId), pendingSnapshot))
+        assertEquals(1, queue.pending().size)
+        assertNotNull(ledger.snapshot(pendingSnapshot.messageId))
+        assertEquals(0 to 2, ledger.progress(pendingSnapshot.messageId))
+
+        queue.close()
+        ledger.close()
+        ledger = MeshGroupDeliveryLedger(context)
+        assertNotNull(ledger.snapshot(pendingSnapshot.messageId))
+        assertEquals(0 to 2, ledger.progress(pendingSnapshot.messageId))
+    }
+
+    @Test
+    fun recipientInsertFailureRollsBackOutboxSnapshotAndAllRecipients() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        val pendingSnapshot = freshSnapshot("atomic_rollback_01")
+        queue.writableDatabase.execSQL(
+            """CREATE TRIGGER fail_delivery_recipient BEFORE INSERT ON delivery_recipients
+               BEGIN SELECT RAISE(ABORT, 'injected recipient write failure'); END"""
+        )
+
+        val result = runCatching {
+            queue.enqueueGroupMessage(groupFrame(pendingSnapshot.messageId), pendingSnapshot)
+        }
+        assertTrue("Injected failure must abort the transaction", result.isFailure)
+        queue.writableDatabase.execSQL("DROP TRIGGER fail_delivery_recipient")
+        assertTrue(queue.pending().isEmpty())
+        assertTrue(ledger.snapshot(pendingSnapshot.messageId) == null)
+        assertEquals(0 to 0, ledger.progress(pendingSnapshot.messageId))
+        queue.close()
+    }
+
+    @Test
+    fun firstRunCreatesUnifiedSchemaAndRestartPreservesDeliveryState() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        val pendingSnapshot = freshSnapshot("first_run_atomic_01")
+        assertTrue(queue.enqueueGroupMessage(groupFrame(pendingSnapshot.messageId), pendingSnapshot))
+        assertTrue(context.getDatabasePath("meshnet-outbox.db").isFile)
+        assertFalse("No separate delivery database is part of the initial schema",
+            context.getDatabasePath("meshnet-group-delivery.db").exists())
+
+        queue.close()
+        ledger.close()
+        ledger = MeshGroupDeliveryLedger(context)
+        assertNotNull(ledger.snapshot(pendingSnapshot.messageId))
+        assertEquals(0 to 2, ledger.progress(pendingSnapshot.messageId))
+    }
+
 }
