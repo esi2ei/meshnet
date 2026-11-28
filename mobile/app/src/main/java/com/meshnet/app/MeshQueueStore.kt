@@ -30,8 +30,6 @@ data class QuarantinedReplayId(
 class MeshQueueStore(context: Context) : SQLiteOpenHelper(
     context.applicationContext, "meshnet-outbox.db", null, 11
 ) {
-    private val appContext = context.applicationContext
-
     override fun onCreate(db: SQLiteDatabase) {
         createOutbox(db)
         createReceived(db)
