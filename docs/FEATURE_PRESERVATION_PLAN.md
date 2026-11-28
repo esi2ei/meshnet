@@ -6,6 +6,8 @@ Restructure MeshNet's internals without reducing the product. Existing working c
 
 This document is a binding engineering rule for work on the completion branch. It does not claim that every listed capability is production-ready. It distinguishes implemented behavior from prototypes, partial implementations and planned work so that preservation is not confused with advertising an unfinished feature as complete.
 
+**User-approved architecture authority (2026-11-28):** The user has explicitly authorized unrestricted source-code and architecture rewrites, confirmed that every capability in the MeshNet requirements remains in final scope, and confirmed that the app has not been released. Therefore, preserve product requirements, user data, security properties and accepted behavior—not weak or obsolete implementation details. The characterization/adapter/rollback rules below are engineering defaults, not a prohibition on replacing architecture. A migration may remove an implementation path when the replacement satisfies the same or stronger acceptance criteria and has tests; any temporary capability gap must be documented and must not be marketed as complete.
+
 **Baseline boundary for this revision:** PR #36 is based on `main` at `0fe421254c8b8e60ec0b03f064d5309bea278079`. The code refactor is being developed separately in Draft PR #29; files and checks that exist only on PR #29 are not part of `main` and must not be described as merged or enforced on the default branch.
 
 ## Non-negotiable rules
@@ -193,3 +195,27 @@ A slice is accepted only when all applicable items are true:
 - Physical-device and external-audit requirements are marked pending until evidence exists.
 
 **Merge rule:** no feature-preserving refactor slice is complete merely because it compiles. Keep PRs in Draft while any required code-level acceptance check is missing; keep physical-device, independent-audit and release gates explicitly open until evidence is recorded.
+
+
+## Current blocker register — Android completion audit (2026-11-28)
+
+This register supersedes older baseline statements above when they conflict with the current main/PR state. It records known product blockers, not a claim that they are fixed.
+
+| Priority | Area | Confirmed problem | Required resolution / acceptance |
+|---|---|---|---|
+| P0 | Group messaging | Broadcast recipient snapshots and per-member receipts are not integrated end-to-end with router/outbox retirement; fail-closed receipts can leave messages queued until capacity pressure. | Atomic recipient snapshot + outbox creation; authenticated per-member terminal receipts; crash/retry tests; 3+ device validation. |
+| P0 | Cryptography | Shared group AES-GCM is not per-device authenticated E2EE and lacks a ratchet, forward secrecy and robust group-key rotation/revocation. | Audited per-device sessions/ratchet, secure group key lifecycle, downgrade/replay protection and independent cryptographic review. |
+| P1 | Membership | Membership synchronization is bounded/best-effort and not fully crash-resumable or globally reconciled. | Paged durable reconciliation, version/conflict handling, stale-roster UX and process-death tests. |
+| P1 | Private files/search | Current library visibility/ACL model is incomplete; private metadata, revocation, backup/export and multi-hop search privacy are not fully implemented. | End-to-end ACL enforcement, encrypted metadata/content, revocation/expiry, owner-controlled backup/export and adversarial search tests. |
+| P1 | Network/VPN | Physical transport interoperability, relay recovery, packet backpressure/retry and OEM background behavior are not established by emulator CI. | Complete hardware matrix, loss/reconnect stress tests, bounded retry/backpressure and measured battery/performance evidence. |
+| P1 | Build/release | PR #45 toolchain migration is not yet validated at the Android job on its exact head (Node check passed; Android check was in progress at this update). Main branch is reported unprotected. | Exact-head Android build/signature/focused instrumentation success; recheck base and mergeability; owner-configured branch rules. |
+| P1 | Source exposure | An in-app source browser previously bundled repository files into the APK. PR #38 removed that browser/source maps; this does not prevent APK reverse engineering or access to the public repository. | Keep source/debug surfaces excluded from release builds; inspect release APK/AAB and document the limits of obfuscation. |
+| P1 | Economy/settlement | Devnet SOL and offline vouchers are prototypes, not real-money settlement; escrow is not production deployed/audited. | Contract-linked byte accounting, idempotent ledger/reconciliation, provider integration, audited deployed escrow and legal/payment approval. |
+| P2 | Product UX | UI controls, onboarding, permission errors, accessibility, and capability labels require a full product audit. | Every control has a tested action/state; clear disclosures for offline intranet vs Internet, Devnet vs fiat, queued vs delivered. |
+| P2 | Release readiness | No production signing/AAB, physical-device qualification, independent security audit or store/legal approval is evidenced. | Signed release pipeline, hardware matrix, external audits, privacy/store/legal artifacts and explicit release approval. |
+
+### Live PR disposition at this audit
+
+- PR #45 is open/non-draft and based on current main at head 17ae04b32e24b75413b32560c9c74328cd67be1f. Node 22 typecheck and production build passed; Android APK/instrumentation was still running. The generated assets path fix is included. Do not merge until the Android check is successful and head/base/mergeability are revalidated.
+- PR #29 remains Draft, mergeable=false and based on stale main 0fe421.... Do not merge wholesale; extract and validate independent fixes only after their dependencies and exact-head tests are clear.
+- Android is the only current client target. Evaluate native Kotlin/Compose versus the existing WebView dashboard on explicit product criteria; web/desktop/iOS clients are deferred.
