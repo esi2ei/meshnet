@@ -1,6 +1,6 @@
 # Roadmap implementation source index
 
-This workspace contains **221 populated work products** (plus `STATUS_REGISTER.csv`): 150 Kotlin files (96 implementation/support sources and 54 test sources), 65 Markdown specifications/runbooks, 3 work-product CSVs plus `STATUS_REGISTER.csv` (4 CSV files total), 2 Rust files and 1 TypeScript files. Zero-byte files: 0.
+This workspace contains **222 populated work products** (plus `STATUS_REGISTER.csv`): 151 Kotlin files (96 implementation/support sources and 55 test sources), 65 Markdown specifications/runbooks, 3 work-product CSVs plus `STATUS_REGISTER.csv` (4 CSV files total), 2 Rust files and 1 TypeScript files. Zero-byte files: 0.
 
 The original **151 roadmap roles** were compared against the original `meshnet-roadmap-scaffold.zip`: that archive contained exactly 151 zero-byte work slots, and all 151 exact relative paths are present and non-empty now. `ORIGINAL_151_SLOT_BASELINE.csv` records the baseline paths and the workspace verifier rejects a missing, empty or unregistered original slot. These are implementation work locations, not display placeholders. Code-bearing roles contain role-specific source/adapters/tests; protocol and design roles contain specifications; external-proof roles contain evidence forms and remain open until genuine evidence is recorded. Source presence is not product acceptance.
 
