@@ -1324,7 +1324,10 @@ class Handler(BaseHTTPRequestHandler):
                 if old["tx_signature"]==tx and old["order_pda"]==order and old["status"]==status and int(old["amount_base_units"])==amount:
                     return {"accepted":True,"idempotent":True,"status":status,"orderPda":order}
                 raise ApiError(409,"order or transaction already has a different terminal settlement")
-            agreement=self.db.fetchone(conn,"SELECT * FROM settlement_agreements WHERE order_id=?",(order,))
+            matches=self.db.fetchall(conn,"SELECT * FROM settlement_agreements WHERE order_id=?",(order,))
+            if len(matches)>1:
+                raise ApiError(409,"settlement order is ambiguous across multiple group agreements")
+            agreement=matches[0] if matches else None
             if agreement:
                 if agreement["state"]!="BILATERALLY_CONSENTED" or int(agreement["amount_base_units"])!=amount:
                     raise ApiError(409,"chain settlement does not match an active bilateral agreement")
@@ -1341,8 +1344,8 @@ class Handler(BaseHTTPRequestHandler):
                 if changed.rowcount!=2:
                     raise ApiError(409,"pending bilateral wallet ledger rows are incomplete or already transitioned")
                 agreement_state="FINALIZED" if status=="RELEASED" else "REVERSED"
-                self.db.execute(conn,"UPDATE settlement_agreements SET state=?,updated_at=? WHERE order_id=?",
-                    (agreement_state,now_s(),order))
+                self.db.execute(conn,"UPDATE settlement_agreements SET state=?,updated_at=? WHERE group_id=? AND order_id=?",
+                    (agreement_state,now_s(),agreement["group_id"],order))
         return {"accepted":True,"idempotent":False,"status":status,"orderPda":order,"txSignature":tx}
 
     def _settlement_status(self, actor, order_pda):
@@ -1540,8 +1543,8 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400,"invalid revocation generation/timestamp")
         if not isinstance(recipients,list) or len(recipients)>256 or len(set(recipients))!=len(recipients):
             raise ApiError(400,"invalid required revocation recipient list")
-        current=now_s()
-        if abs(current-created_at)>CLOCK_SKEW_SECONDS:
+        current=now_ms()
+        if abs(current-created_at)>CLOCK_SKEW_SECONDS * 1000:
             raise ApiError(400,"revocation timestamp outside allowed window")
         with self.db.session(write=True) as conn:
             approval=self.db.fetchone(conn,
@@ -1620,9 +1623,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400,"legalPolicyVersion is required")
         if not isinstance(receipt,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",receipt):
             raise ApiError(400,"invalid consent receipt ID")
-        if type(expires_at) is not int or type(consented_at) is not int or consented_at <= 0 or expires_at <= now_s():
+        if type(expires_at) is not int or type(consented_at) is not int or consented_at <= 0 or expires_at <= now_ms():
             raise ApiError(400,"invalid relay offer consent timestamps")
-        if consented_at > now_s()+CLOCK_SKEW_SECONDS or now_s()-consented_at > 24*3600:
+        if consented_at > now_ms()+CLOCK_SKEW_SECONDS*1000 or now_ms()-consented_at > 24*3600*1000:
             raise ApiError(400,"relay consent timestamp outside policy window")
         canonical="|".join(("meshnet.relay.consent.v1",offer_id,actor,str(max_bytes),str(expires_at),policy,receipt,str(consented_at))).encode()
         with self.db.session(write=True) as conn:
@@ -1632,7 +1635,7 @@ class Handler(BaseHTTPRequestHandler):
             self.db.execute(conn,
                 "INSERT INTO relay_offers(offer_id,group_id,provider_device_id,max_bytes,expires_at,legal_policy_version,consent_receipt_id,consented_at,consent_signature_b64,state,created_at) "
                 "VALUES(?,?,?,?,?,?,?,?,?,'ACTIVE',?)",
-                (offer_id,group_id,actor,max_bytes,expires_at,policy,receipt,consented_at,consent_signature,now_s()))
+                (offer_id,group_id,actor,max_bytes,expires_at,policy,receipt,consented_at,consent_signature,now_ms()))
             audit(self.db,conn,group_id,actor,"RELAY_OFFER_CREATE",offer_id,signature)
         return {"offerId":offer_id,"providerDeviceId":actor,"maxBytes":max_bytes,"expiresAt":expires_at,
                 "legalPolicyVersion":policy,"consentReceiptId":receipt,"state":"ACTIVE",
@@ -1644,7 +1647,7 @@ class Handler(BaseHTTPRequestHandler):
             rows=self.db.fetchall(conn,
                 "SELECT offer_id,provider_device_id,max_bytes,expires_at,legal_policy_version,consent_receipt_id,consented_at,state,withdrawn_at "
                 "FROM relay_offers WHERE group_id=? AND state='ACTIVE' AND expires_at>? ORDER BY created_at DESC LIMIT 200",
-                (group_id,now_s()))
+                (group_id,now_ms()))
         return [{"offerId":r["offer_id"],"providerDeviceId":r["provider_device_id"],"maxBytes":int(r["max_bytes"]),
                  "expiresAt":int(r["expires_at"]),"legalPolicyVersion":r["legal_policy_version"],
                  "consentReceiptId":r["consent_receipt_id"],"consentedAt":int(r["consented_at"]),
@@ -1654,7 +1657,7 @@ class Handler(BaseHTTPRequestHandler):
         withdrawn_at=data.get("withdrawnAt"); receipt=data.get("consentReceiptId"); signature=data.get("signature")
         if type(withdrawn_at) is not int or withdrawn_at <= 0:
             raise ApiError(400,"invalid consent withdrawal timestamp")
-        if abs(now_s()-withdrawn_at)>24*3600:
+        if abs(now_ms()-withdrawn_at)>24*3600*1000:
             raise ApiError(400,"consent withdrawal timestamp outside policy window")
         with self.db.session(write=True) as conn:
             require_member(self.db,conn,group_id,actor)
@@ -1679,9 +1682,9 @@ class Handler(BaseHTTPRequestHandler):
         issued=data.get("issuedAt"); expires=data.get("expiresAt"); signature=data.get("signature")
         if type(quota) is not int or type(assigned) is not int or quota<=0 or assigned<0 or assigned>quota:
             raise ApiError(400,"invalid gateway capacity values")
-        if type(issued) is not int or type(expires) is not int or issued<=0 or expires<=now_s() or expires-issued>600000:
+        if type(issued) is not int or type(expires) is not int or issued<=0 or expires<=now_ms() or expires-issued>600000:
             raise ApiError(400,"gateway capacity lease must expire within ten minutes")
-        if issued>now_s()+CLOCK_SKEW_SECONDS or now_s()-issued>600000:
+        if issued>now_ms()+CLOCK_SKEW_SECONDS or now_ms()-issued>600000:
             raise ApiError(400,"gateway capacity lease timestamp outside policy")
         canonical="|".join(("meshnet.relay.gateway-capacity.v1",actor,str(quota),str(assigned),str(issued),str(expires))).encode()
         with self.db.session(write=True) as conn:
@@ -1709,7 +1712,7 @@ class Handler(BaseHTTPRequestHandler):
             rows=self.db.fetchall(conn,
                 "SELECT gateway_device_id,quota_bytes,assigned_bytes,issued_at,expires_at,signature_b64 "
                 "FROM gateway_capacity_leases WHERE group_id=? AND expires_at>? AND issued_at>=? ORDER BY gateway_device_id",
-                (group_id,now_s(),now_s()-600))
+                (group_id,now_ms(),now_ms()-600000))
         return [{"gatewayId":r["gateway_device_id"],"quotaBytes":int(r["quota_bytes"]),
                  "assignedBytes":int(r["assigned_bytes"]),"issuedAt":int(r["issued_at"]),
                  "expiresAt":int(r["expires_at"]),"signature":r["signature_b64"]} for r in rows]
@@ -1775,7 +1778,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400,"settlement evidence digest and timestamp are required")
         if actor not in (buyer,provider):
             raise ApiError(403,"only a settlement counterparty may consent")
-        if abs(now_s()-created)>CLOCK_SKEW_SECONDS:
+        if abs(now_ms()-created)>CLOCK_SKEW_SECONDS*1000:
             raise ApiError(400,"settlement consent timestamp outside allowed window")
         canonical="|".join(("meshnet.settlement.consent.v1",order_id,actor,str(amount),evidence,str(created))).encode()
         with self.db.session(write=True) as conn:
@@ -1797,7 +1800,7 @@ class Handler(BaseHTTPRequestHandler):
                 column="buyer_signature_b64" if slot=="buyer" else "provider_signature_b64"
                 time_column="buyer_created_at" if slot=="buyer" else "provider_created_at"
                 self.db.execute(conn,f"UPDATE settlement_agreements SET {column}=?,{time_column}=?,updated_at=? WHERE group_id=? AND order_id=?",
-                    (signature,created,now_s(),group_id,order_id))
+                    (signature,created,now_ms(),group_id,order_id))
             else:
                 slot="buyer" if actor==buyer else "provider"
                 buyer_sig=signature if slot=="buyer" else None
@@ -1807,16 +1810,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.db.execute(conn,
                     "INSERT INTO settlement_agreements(order_id,group_id,buyer_device_id,provider_device_id,amount_base_units,evidence_hash,buyer_signature_b64,buyer_created_at,provider_signature_b64,provider_created_at,state,created_at,updated_at) "
                     "VALUES(?,?,?,?,?,?,?,?,?,?,'AWAITING_COUNTERPARTY',?,?)",
-                    (order_id,group_id,buyer,provider,amount,evidence,buyer_sig,buyer_time,provider_sig,provider_time,now_s(),now_s()))
+                    (order_id,group_id,buyer,provider,amount,evidence,buyer_sig,buyer_time,provider_sig,provider_time,now_ms(),now_ms()))
             row=self.db.fetchone(conn,"SELECT * FROM settlement_agreements WHERE group_id=? AND order_id=?",(group_id,order_id))
             both=bool(row["buyer_signature_b64"] and row["provider_signature_b64"])
             if both:
                 self.db.execute(conn,"UPDATE settlement_agreements SET state='BILATERALLY_CONSENTED',updated_at=? WHERE group_id=? AND order_id=? AND state='AWAITING_COUNTERPARTY'",
-                    (now_s(),group_id,order_id))
+                    (now_ms(),group_id,order_id))
                 for owner,side in ((buyer,"DEBIT"),(provider,"CREDIT")):
                     self.db.execute(conn,
                         "INSERT OR IGNORE INTO wallet_ledger_entries(entry_id,owner_device_id,order_id,side,amount_base_units,state,sequence,chain_signature,confirmed_at,created_at) VALUES(?,?,?,?,?,'PENDING',1,NULL,NULL,?)",
-                        (b64u(secrets.token_bytes(18)),owner,order_id,side,amount,now_s()))
+                        (b64u(secrets.token_bytes(18)),owner,order_id,side,amount,now_ms()))
                 audit(self.db,conn,group_id,actor,"SETTLEMENT_BILATERAL_CONSENT",order_id,signature)
             else:
                 audit(self.db,conn,group_id,actor,"SETTLEMENT_PARTY_CONSENT",order_id,signature)
@@ -1944,7 +1947,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _access_dispute_evidence(self, actor, group_id, case_id, evidence_id, data):
         viewer=data.get("viewerId"); expires=data.get("expiresAt"); signature=data.get("signature")
-        if viewer!=actor or type(expires) is not int or not now_s()<expires<=now_s()+86400:
+        if viewer!=actor or type(expires) is not int or not now_ms()<expires<=now_ms()+86400000:
             raise ApiError(400,"evidence access grant must bind this viewer and expire within 24 hours")
         canonical="|".join(("meshnet.dispute.evidence-acl.v1",evidence_id,actor,str(expires),case_id)).encode()
         with self.db.session() as conn:
@@ -1968,7 +1971,7 @@ class Handler(BaseHTTPRequestHandler):
         digest=data.get("digest"); created=data.get("createdAt"); signature=data.get("signature")
         if not isinstance(appeal_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",appeal_id):
             raise ApiError(400,"invalid appeal ID")
-        if type(created) is not int or created<=0 or abs(now_s()-created)>CLOCK_SKEW_SECONDS:
+        if type(created) is not int or created<=0 or abs(now_ms()-created)>CLOCK_SKEW_SECONDS*1000:
             raise ApiError(400,"appeal timestamp outside allowed window")
         canonical="|".join(("meshnet.dispute.appeal.v1",case_id,evidence_id,digest,actor,str(created))).encode()
         with self.db.session(write=True) as conn:
@@ -1977,7 +1980,7 @@ class Handler(BaseHTTPRequestHandler):
             evidence=self.db.fetchone(conn,"SELECT digest FROM dispute_evidence WHERE evidence_id=? AND case_id=?",(evidence_id,case_id))
             if not case or not evidence or actor not in json.loads(case["case_parties_json"]):
                 raise ApiError(403,"only a named case party may appeal its evidence")
-            if digest!=evidence["digest"] or now_s()>int(case["appeal_deadline"]):
+            if digest!=evidence["digest"] or now_ms()>int(case["appeal_deadline"]):
                 raise ApiError(409,"appeal evidence or deadline is invalid")
             if not verify_detached_device_signature(self.db,conn,actor,"meshnet.dispute.appeal.v1",canonical,signature):
                 raise ApiError(403,"appeal is not signed by the named case party")
