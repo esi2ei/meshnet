@@ -1,0 +1,36 @@
+name: MeshNet native E2EE
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'release/**']
+
+permissions:
+  contents: read
+
+jobs:
+  vodozemac-host-and-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.89.0
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Install Android NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ndk;27.2.12479018
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Run Olm and Megolm cryptographic tests
+        working-directory: mobile/native/meshnet-e2ee
+        run: cargo test --all-targets
+      - name: Build Android native libraries
+        run: bash mobile/native/scripts/build-android.sh "$RUNNER_TEMP/meshnet-jniLibs"
+      - name: Verify Android ABI artifacts
+        run: |
+          test -s "$RUNNER_TEMP/meshnet-jniLibs/arm64-v8a/libmeshnet_e2ee.so"
+          test -s "$RUNNER_TEMP/meshnet-jniLibs/x86_64/libmeshnet_e2ee.so"
