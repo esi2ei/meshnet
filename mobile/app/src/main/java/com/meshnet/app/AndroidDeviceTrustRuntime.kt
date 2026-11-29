@@ -76,9 +76,9 @@ internal class AndroidDeviceTrustRuntime(
             isApprovedMember(deviceId, encodedPublicKey)
     }
 
-    /** Mirrors a successful owner-authorized control-plane member removal in the local cache. */
-    fun mirrorControlPlaneRevocation(deviceId: String, ownerAuthorityConfirmed: Boolean, now: Long = System.currentTimeMillis()): Boolean =
-        ownerAuthorityConfirmed && approvals.applyExternallyVerifiedRevocation(deviceId, now)
+    /** Removes the local approval cache only after owner-authorized group membership removal. */
+    fun forgetAfterControlPlaneRemoval(deviceId: String, ownerAuthorityConfirmed: Boolean): Boolean =
+        ownerAuthorityConfirmed && approvals.forgetAfterGroupRemoval(deviceId)
 
     fun approval(deviceId: String): DeviceApproval? = approvals.get(deviceId)
 
