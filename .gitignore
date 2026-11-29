@@ -24,3 +24,11 @@ local.properties
 /mobile/*.keystore
 /mobile/*.p12
 /mobile/*.pfx
+
+# Locally collected offline dependency/toolchain caches (may be very large)
+/offline-cache-bundle/
+
+# Local Python verification artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/

@@ -56,12 +56,17 @@ internal class MeshDeviceIdentity private constructor(
         return encode(signer.sign())
     }
 
+    /** Internal typed adapter for roadmap protocols; the Keystore private key remains non-exportable. */
+    internal fun signDetachedBytes(domain: String, payload: ByteArray): ByteArray =
+        decodeCanonicalBase64(signDetached(domain, payload))
+            ?: throw IllegalStateException("Could not encode detached identity signature")
+
     companion object {
         private const val KEY_ALIAS = "meshnet-device-identity-p256-v1"
         private const val IDENTITY_STATE_PREFERENCES = "meshnet-device-identity-state"
         private const val IDENTITY_INITIALIZED_KEY = "identity_initialized"
         private const val IDENTITY_NODE_ID_KEY = "node_id"
-        private const val MAX_DETACHED_PAYLOAD_BYTES = 16 * 1024
+        private const val MAX_DETACHED_PAYLOAD_BYTES = 128 * 1024
 
         /**
          * Reuses the installation's existing identity. A missing alias is only treated as
@@ -191,6 +196,14 @@ internal class MeshDeviceIdentity private constructor(
         }.getOrDefault(false)
 
         /** Verifies detached application records against the same P-256 device identity. */
+        internal fun verifyDetachedBytes(
+            publicKey: String,
+            expectedNodeId: String,
+            domain: String,
+            payload: ByteArray,
+            signature: ByteArray
+        ): Boolean = runCatching { verifyDetached(publicKey, expectedNodeId, domain, payload, encode(signature)) }.getOrDefault(false)
+
         internal fun verifyDetached(
             publicKey: String,
             expectedNodeId: String,

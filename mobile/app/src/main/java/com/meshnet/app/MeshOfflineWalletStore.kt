@@ -12,6 +12,8 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.UUID
 import java.security.KeyStore
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * Offline signed payment-request/receipt envelope.
@@ -115,15 +117,90 @@ class MeshOfflineWalletStore(context: Context, walletId: String = "primary") {
 
     data class PendingVoucher(val id: String, val payload: String)
 
+    data class BudgetStatus(
+        val enabled: Boolean,
+        val dailyCap: Long,
+        val spentToday: Long,
+        val remaining: Long,
+        val alertPercent: Int,
+        val alertDue: Boolean,
+        val day: String,
+        val clockRollbackDetected: Boolean
+    )
+
+    /** Persist the user's local daily cap. A cap is a device-local guard, not a global balance. */
+    @Synchronized
+    fun configureDailyBudget(enabled: Boolean, dailyCap: Long, alertPercent: Int): BudgetStatus =
+        synchronized(BUDGET_LOCK) {
+            require(dailyCap in 0..MAX_AMOUNT_MINOR) { "Daily cap is outside the supported local-unit range" }
+            require(alertPercent in 1..100) { "Budget alert must be between 1 and 100 percent" }
+            require(!enabled || dailyCap > 0) { "Set a positive daily cap before enabling the budget guard" }
+            check(preferences.edit()
+                .putBoolean(KEY_BUDGET_ENABLED, enabled)
+                .putLong(KEY_DAILY_CAP, dailyCap)
+                .putInt(KEY_ALERT_PERCENT, alertPercent)
+                .commit()) { "Could not persist offline wallet budget settings" }
+            budgetStatus()
+        }
+
+    @Synchronized
+    fun budgetStatus(now: Long = System.currentTimeMillis()): BudgetStatus = synchronized(BUDGET_LOCK) {
+        require(now > 0L) { "Invalid budget clock" }
+        val today = localDay(now)
+        val storedDay = preferences.getString(KEY_SPEND_DAY, null)
+        var effectiveDay = storedDay ?: today
+        var spent = preferences.getLong(KEY_SPENT_TODAY, 0L).coerceAtLeast(0L)
+        var rollback = false
+        if (storedDay == null) {
+            check(preferences.edit().putString(KEY_SPEND_DAY, today).putLong(KEY_SPENT_TODAY, 0L).commit()) {
+                "Could not initialize offline wallet daily budget journal"
+            }
+            effectiveDay = today
+            spent = 0L
+        } else if (today > storedDay) {
+            check(preferences.edit().putString(KEY_SPEND_DAY, today).putLong(KEY_SPENT_TODAY, 0L).commit()) {
+                "Could not roll over offline wallet daily budget journal"
+            }
+            effectiveDay = today
+            spent = 0L
+        } else if (today < storedDay) {
+            // A device clock rollback must not reset or bypass the persisted local spending cap.
+            rollback = true
+        }
+        val enabled = preferences.getBoolean(KEY_BUDGET_ENABLED, false)
+        val cap = preferences.getLong(KEY_DAILY_CAP, 0L).coerceAtLeast(0L)
+        val alertPercent = preferences.getInt(KEY_ALERT_PERCENT, 80).coerceIn(1, 100)
+        val budget = com.meshnet.app.roadmap.WalletBudget(walletId, cap, spent, alertPercent)
+        BudgetStatus(
+            enabled = enabled, dailyCap = cap, spentToday = spent,
+            remaining = if (enabled && cap >= spent) cap - spent else 0L,
+            alertPercent = alertPercent,
+            alertDue = enabled && com.meshnet.app.roadmap.BudgetCapsAlertsAndRecovery.shouldAlert(budget),
+            day = effectiveDay, clockRollbackDetected = rollback
+        )
+    }
+
+    private fun localDay(epochMillis: Long): String =
+        Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+
     /** Persist the signed voucher before any radio send is attempted. */
     @Synchronized
-    fun recordOutgoing(payload: String) {
+    fun recordOutgoing(payload: String) = synchronized(BUDGET_LOCK) {
         val json = verifyPaymentPayload(payload)
         require(json.getString("sender") == address()) { "Outgoing voucher belongs to another wallet" }
         val id = json.getString("id")
         val recipient = json.getString("recipient")
         val amount = json.getLong("amountMinor")
         val createdAt = json.getLong("createdAt")
+        val budget = budgetStatus(createdAt)
+        require(!budget.clockRollbackDetected) { "Device clock moved backwards; offline wallet spending is locked until the local day catches up" }
+        if (budget.enabled) {
+            val policyBudget = com.meshnet.app.roadmap.WalletBudget(walletId, budget.dailyCap, budget.spentToday, budget.alertPercent)
+            require(com.meshnet.app.roadmap.BudgetCapsAlertsAndRecovery.maySpend(policyBudget, amount)) {
+                "Daily offline wallet cap exceeded (${budget.spentToday}/${budget.dailyCap} local units)"
+            }
+        }
+        val nextSpent = Math.addExact(budget.spentToday, amount)
         val entries = readOutgoing()
         require((0 until entries.length()).none { entries.optJSONObject(it)?.optString("id") == id }) {
             "Outgoing voucher is already recorded"
@@ -138,8 +215,12 @@ class MeshOfflineWalletStore(context: Context, walletId: String = "primary") {
             .put("createdAt", createdAt)
             .put("payload", payload)
             .put("status", "QUEUED"))
-        check(preferences.edit().putString(KEY_OUTGOING, entries.toString()).commit()) {
-            "Could not persist outgoing offline transfer"
+        check(preferences.edit()
+            .putString(KEY_OUTGOING, entries.toString())
+            .putString(KEY_SPEND_DAY, budget.day)
+            .putLong(KEY_SPENT_TODAY, nextSpent)
+            .commit()) {
+            "Could not atomically persist outgoing transfer and daily budget usage"
         }
     }
 
@@ -338,11 +419,19 @@ class MeshOfflineWalletStore(context: Context, walletId: String = "primary") {
         Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
     companion object {
+        // MainActivity and MeshForegroundService hold separate store instances over the same
+        // SharedPreferences file; one process-wide lock prevents lost updates between them.
+        private val BUDGET_LOCK = Any()
         const val ASSET_CODE = "MESH-LOCAL-UNIT"
         private const val PREFERENCES = "meshnet-offline-wallet-v1"
         private const val KEY_RECEIVED_IDS = "received_payment_ids"
         private const val KEY_HISTORY = "received_payment_history"
         private const val KEY_OUTGOING = "outgoing_payment_history"
+        private const val KEY_BUDGET_ENABLED = "daily_budget_enabled"
+        private const val KEY_DAILY_CAP = "daily_budget_cap_minor"
+        private const val KEY_ALERT_PERCENT = "daily_budget_alert_percent"
+        private const val KEY_SPEND_DAY = "daily_budget_spend_day"
+        private const val KEY_SPENT_TODAY = "daily_budget_spent_minor"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALGORITHM = "EC"
         private const val SIGNATURE_ALGORITHM = "SHA256withECDSA"

@@ -1,6 +1,15 @@
 package com.meshnet.app
 
 import android.util.Base64
+import com.meshnet.app.roadmap.DurableIpRetryStore
+import com.meshnet.app.roadmap.IpRetryQueueLoadResult
+import com.meshnet.app.roadmap.IpRetryQueuePolicy
+import com.meshnet.app.roadmap.PacketBounds
+import com.meshnet.app.roadmap.AuthenticatedAddressClaim
+import com.meshnet.app.roadmap.AddressConflictResolver
+import com.meshnet.app.roadmap.FragmentRecord
+import com.meshnet.app.roadmap.FragmentAssemblyPolicy
+import com.meshnet.app.roadmap.PersistedIpRetryPacket
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -19,6 +28,45 @@ internal object MeshIpAddress {
         val bytes = parse(address) ?: return false
         return (bytes[0].toInt() and 0xff) == 100 && (bytes[1].toInt() and 0xff) in 64..127
     }
+
+    fun toIpv4Long(address: String): Long? {
+        val bytes = parse(address) ?: return null
+        if (!isOverlayAddress(address)) return null
+        return bytes.fold(0L) { value, byte -> (value shl 8) or (byte.toLong() and 0xffL) }
+    }
+
+    fun fromIpv4Long(value: Long): String? {
+        if (value !in 0x64400001L..0x647ffffeL) return null
+        return listOf(24, 16, 8, 0).joinToString(".") { shift -> ((value ushr shift) and 0xff).toString() }
+    }
+
+    /**
+     * Selects a stable first candidate in CGNAT space and probes around active leases.
+     * The selected lease is persisted and authenticated by the owner; peers never infer
+     * another device's assignment from its node ID.
+     */
+    fun selectAvailableGroupAddress(groupId: String, nodeId: String, occupied: Set<Long>): String? {
+        if (!groupId.matches(Regex("[a-f0-9]{64}")) ||
+            !nodeId.matches(Regex("[A-Za-z0-9_-]{16,32}"))) return null
+        val material = "meshnet-ipv4-lease-v1\n$groupId\n$nodeId".toByteArray(Charsets.UTF_8)
+        val digest = MessageDigest.getInstance("SHA-256").digest(material)
+        val start = (((digest[0].toLong() and 0xff) shl 14) or
+            ((digest[1].toLong() and 0xff) shl 6) or
+            ((digest[2].toLong() and 0xff) ushr 2)) % MAX_CGNAT_USABLE_HOSTS
+        // With N occupied addresses, at most N+1 consecutive probes are required
+        // to find a free one (unless the whole /10 space is exhausted). This avoids a
+        // multi-million iteration worst case on a crowded or corrupted lease view.
+        if (occupied.size.toLong() >= MAX_CGNAT_USABLE_HOSTS) return null
+        for (probe in 0L..occupied.size.toLong()) {
+            val host = ((start + probe) % MAX_CGNAT_USABLE_HOSTS) + 1L
+            val candidate = CGNAT_BASE + host
+            if (candidate !in occupied) return fromIpv4Long(candidate)
+        }
+        return null
+    }
+
+    private const val CGNAT_BASE = 0x64400000L // 100.64.0.0/10
+    private const val MAX_CGNAT_USABLE_HOSTS = 0x3ffffeL // Skip network and final edge addresses.
 
     fun dnsNameForNodeId(nodeId: String): String {
         val bytes = Base64.decode(nodeId, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
@@ -39,6 +87,13 @@ internal object MeshIpAddress {
     fun parse(address: String): ByteArray? {
         val parts = address.split('.')
         if (parts.size != 4) return null
+        // Accept only canonical dotted-decimal octets. Signs, whitespace and leading
+        // zeroes create alternate textual forms that are interpreted inconsistently by
+        // some network APIs and must not be accepted at trust boundaries.
+        if (parts.any { part ->
+                part.isEmpty() || part.length > 3 || !part.all { it in '0'..'9' } ||
+                    (part.length > 1 && part[0] == '0')
+            }) return null
         val values = parts.map { it.toIntOrNull()?.takeIf { n -> n in 0..255 } ?: return null }
         return ByteArray(4) { values[it].toByte() }
     }
@@ -60,30 +115,152 @@ internal class MeshIpPacketRouter(
     private val resolveName: (String) -> String? = { null },
     private val forwardDnsQuery: (ByteArray) -> ByteArray? = { null },
     private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val onTransportStatus: (String) -> Unit = {},
+    private val retryQueueStore: DurableIpRetryStore? = null,
+    private val wallClockMillis: () -> Long = System::currentTimeMillis,
+    private val localAddressAnnouncement: (() -> String)? = null,
+    private val verifyRemoteAddressClaim: (claimedGroupId: String, origin: String, address: String, generation: Long, issuedAt: Long, expiresAt: Long, keyFingerprint: String, signature: String) -> Boolean = { _, _, _, _, _, _, _, _ -> false },
+    private val onRemoteAddressClaim: (origin: String, address: String, generation: Long, expiresAt: Long) -> Boolean = { _, _, _, _ -> true },
+    /** Counts one logical overlay packet after durable queue acceptance or successful TUN delivery. */
+    private val recordOverlayTraffic: (peerId: String, direction: String, payloadBytes: Long) -> Unit = { _, _, _ -> },
     private val deliverPacket: (ByteArray) -> Unit
 ) {
-    private data class Assembly(val count: Int, val parts: Array<ByteArray?>, var bytes: Int, val createdAt: Long)
-    private data class NodeAddressRecord(val nodeId: String, val lastSeenAt: Long)
+    private data class Assembly(
+        val count: Int,
+        val parts: Array<ByteArray?>,
+        var bytes: Int,
+        val createdAt: Long,
+        val expiresAt: Long
+    )
+    private data class NodeAddressRecord(
+        val nodeId: String,
+        val lastSeenAt: Long,
+        val generation: Long,
+        val authenticatedClaim: AuthenticatedAddressClaim?
+    )
+    private data class PendingPacket(
+        val id: String,
+        val targetNodeId: String,
+        val fragments: List<String>,
+        val createdAt: Long, // monotonic clock, reconstructed from persisted wall-clock age
+        val createdAtWallMillis: Long,
+        val attempts: Int,
+        val nextAttemptAt: Long // monotonic deadline
+    )
     private val nodesByIp = linkedMapOf<String, NodeAddressRecord>()
     // Remote collisions expire with their claims; our own address conflict remains fail-closed.
     private val conflicts = linkedMapOf<String, Long>()
     private val assemblies = linkedMapOf<String, Assembly>()
+    // Outbound packets are kept in a bounded retry window. The production Android composition
+    // persists this map through the current group's encrypted SQLite blob; tests may opt into memory-only mode.
+    private val pendingPackets = linkedMapOf<String, PendingPacket>()
+    private val completedPackets = linkedMapOf<String, Long>()
     private val random = SecureRandom()
 
     init {
         require(localNodeId.matches(Regex("[A-Za-z0-9_-]{16,32}")))
-        require(MeshIpAddress.isOverlayAddress(localIp))
-        require(localIp == MeshIpAddress.forNodeId(localNodeId)) { "Mesh IP does not match the device identity" }
+        require(MeshIpAddress.isOverlayAddress(localIp)) { "Mesh IP must be inside the CGNAT overlay range" }
+        retryQueueStore?.let { durableStore ->
+            val wallNow = wallClockMillis()
+            val monotonicNow = nowMillis()
+            require(wallNow > 0L) { "Wall clock unavailable for durable VPN retry recovery" }
+            when (val loaded = durableStore.load(wallNow)) {
+                is IpRetryQueueLoadResult.Corrupt -> throw IllegalStateException(
+                    "Encrypted VPN retry queue rejected (${loaded.reasonCode}); refusing to resume stale packets"
+                )
+                is IpRetryQueueLoadResult.Loaded -> {
+                    require(loaded.packets.size <= MAX_PENDING_PACKETS)
+                    loaded.packets.forEach { saved ->
+                        val age = wallNow - saved.createdAtWallMillis
+                        require(age in 0L..MAX_PENDING_AGE_MS) { "Persisted VPN retry packet has invalid age" }
+                        val remainingDelay = (saved.nextAttemptAtWallMillis - wallNow).coerceAtLeast(0L)
+                        pendingPackets[saved.id] = PendingPacket(
+                            id = saved.id, targetNodeId = saved.targetNodeId, fragments = saved.fragments,
+                            createdAt = monotonicNow - age, createdAtWallMillis = saved.createdAtWallMillis,
+                            attempts = saved.attempts, nextAttemptAt = monotonicNow + remainingDelay
+                        )
+                    }
+                    if (loaded.expiredPackets > 0) onTransportStatus(
+                        "Discarded ${loaded.expiredPackets} expired encrypted VPN retry packet(s) during recovery"
+                    )
+                    if (loaded.packets.isNotEmpty()) onTransportStatus(
+                        "Restored ${loaded.packets.size} encrypted pending VPN packet(s); retry only after authenticated mesh routes are available"
+                    )
+                }
+            }
+        }
     }
 
-    fun announcement(): String = "~IP1A|$localIp"
+    fun announcement(): String = localAddressAnnouncement?.invoke() ?: "~IP1A|$localIp"
 
     @Synchronized
     fun accept(origin: String, message: String): Boolean {
-        pruneKnownNodes()
+        val now = nowMillis()
+        pruneKnownNodes(now)
+        pruneCompletedPackets(now)
+        if (message.startsWith("~IP1A2|")) {
+            val fields = message.split('|')
+            if (fields.size == 8) {
+                val address = fields[2]
+                val generation = fields[3].toLongOrNull() ?: return true
+                val issuedAt = fields[4].toLongOrNull() ?: return true
+                val expiresAt = fields[5].toLongOrNull() ?: return true
+                val verified = runCatching {
+                    fields[1].matches(Regex("[a-f0-9]{64}")) && MeshIpAddress.isOverlayAddress(address) &&
+                        verifyRemoteAddressClaim(fields[1], origin, address, generation, issuedAt, expiresAt, fields[6], fields[7])
+                }.getOrDefault(false)
+                if (verified) {
+                    val ipv4 = MeshIpAddress.toIpv4Long(address)
+                    val signature = runCatching {
+                        Base64.decode(fields[7], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+                    }.getOrNull()
+                    val claim = if (ipv4 != null && signature != null) AuthenticatedAddressClaim(
+                        peerId = origin,
+                        publicKeyFingerprint = fields[6],
+                        ipv4 = ipv4,
+                        generation = generation,
+                        issuedAt = issuedAt,
+                        expiresAt = expiresAt,
+                        signature = signature
+                    ) else null
+                    if (claim == null) {
+                        onTransportStatus("Rejected VPN address claim from ${origin.take(8)}: verified claim metadata is incomplete")
+                    } else {
+                        val persisted = runCatching {
+                            onRemoteAddressClaim(origin, address, generation, expiresAt)
+                        }.getOrDefault(false)
+                        if (persisted) {
+                            observeNode(origin, address, generation, claim)
+                        } else {
+                            markAddressConflictIfPresent(origin, address)
+                            onTransportStatus("Rejected VPN address claim from ${origin.take(8)}: durable lease could not be committed")
+                        }
+                    }
+                }
+            }
+            return true
+        }
         if (message.startsWith("~IP1A|")) {
             val fields = message.split('|')
-            if (fields.size == 2 && MeshIpAddress.isOverlayAddress(fields[1])) observeNode(origin, fields[1])
+            // Legacy address claims remain supported only for the historical deterministic
+            // address. Production leases use a signed, expiring v2 claim.
+            if (fields.size == 2 && MeshIpAddress.isOverlayAddress(fields[1]) &&
+                fields[1] == MeshIpAddress.forNodeId(origin)) observeNode(origin, fields[1], 0L, null)
+            return true
+        }
+        if (message.startsWith("~IP1K|")) {
+            val fields = message.split('|')
+            if (fields.size != 2 || !fields[1].matches(Regex("[A-Za-z0-9_-]{12,20}"))) return true
+            val pending = pendingPackets[fields[1]]
+            if (pending != null && pending.targetNodeId == origin) {
+                val remaining = pendingPackets.values.filterNot { it.id == pending.id }
+                if (persistPendingPackets(remaining)) {
+                    pendingPackets.remove(fields[1])
+                    onTransportStatus("VPN packet ${fields[1]} acknowledged by ${origin.take(8)}")
+                } else {
+                    onTransportStatus("VPN packet ${fields[1]} ACK received but retry-queue removal could not be committed; duplicate-safe retry retained")
+                }
+            }
             return true
         }
         if (!message.startsWith("~IP1P|")) return false
@@ -95,23 +272,42 @@ internal class MeshIpPacketRouter(
         if (!packetId.matches(Regex("[A-Za-z0-9_-]{12,20}")) ||
             index == null || count == null || count !in 1..MAX_CHUNKS || index !in 0 until count
         ) return true
+        val key = "$origin:$packetId"
+        // A repeated fragment for a recently completed packet is an implicit request to
+        // repeat its ACK; it must not deliver the IP packet to the TUN stack a second time.
+        val completedAt = completedPackets[key]
+        if (completedAt != null) {
+            if (now - completedAt >= ACK_REPEAT_INTERVAL_MS) {
+                completedPackets[key] = now
+                sendPacketAck(origin, packetId)
+            }
+            return true
+        }
         val chunk = runCatching {
             Base64.decode(fields[4], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         }.getOrNull() ?: return true
         if (chunk.isEmpty() || chunk.size > FRAGMENT_BYTES) return true
-        pruneAssemblies()
-        val key = "$origin:$packetId"
+        pruneAssemblies(now)
         var assembly = assemblies[key]
         if (assembly == null) {
             if (assemblies.size >= MAX_ASSEMBLIES) {
                 assemblies.minByOrNull { it.value.createdAt }?.key?.let(assemblies::remove)
             }
-            assembly = Assembly(count, arrayOfNulls(count), 0, nowMillis())
+            assembly = Assembly(count, arrayOfNulls(count), 0, now, now + ASSEMBLY_TTL_MS)
             assemblies[key] = assembly
         }
         if (assembly.count != count) { assemblies.remove(key); return true }
+        if (assembly.expiresAt <= now) { assemblies.remove(key); return true }
         val existing = assembly.parts[index]
-        if (existing != null && !existing.contentEquals(chunk)) { assemblies.remove(key); return true }
+        if (existing != null) {
+            val oldRecord = FragmentRecord(packetId, index, count, sha256Hex(existing), assembly.expiresAt)
+            val incomingRecord = FragmentRecord(packetId, index, count, sha256Hex(chunk), assembly.expiresAt)
+            if (!FragmentAssemblyPolicy.acceptDuplicate(oldRecord, incomingRecord)) {
+                assemblies.remove(key)
+                onTransportStatus("Rejected conflicting duplicate VPN fragment $packetId/$index")
+                return true
+            }
+        }
         if (existing == null) {
             assembly.parts[index] = chunk
             assembly.bytes += chunk.size
@@ -131,7 +327,15 @@ internal class MeshIpPacketRouter(
                 nodesByIp[header.source]?.nodeId == origin
             ) {
                 refreshKnownNode(origin)
-                deliverPacket(packet)
+                val delivered = runCatching { deliverPacket(packet) }.isSuccess
+                if (delivered) {
+                    runCatching { recordOverlayTraffic(origin, "DOWNLOAD", packet.size.toLong()) }
+                    completedPackets[key] = now
+                    trimCompletedPackets()
+                    sendPacketAck(origin, packetId)
+                } else {
+                    onTransportStatus("VPN packet $packetId was reassembled but could not be delivered to the local TUN stack")
+                }
             }
         }
         return true
@@ -139,7 +343,9 @@ internal class MeshIpPacketRouter(
 
     @Synchronized
     fun send(packet: ByteArray): Boolean {
-        pruneKnownNodes()
+        val now = nowMillis()
+        pruneKnownNodes(now)
+        pruneCompletedPackets(now)
         val header = parseHeader(packet) ?: return false
         if (header.source != localIp || !MeshIpAddress.isOverlayAddress(header.destination) || localIp in conflicts) return false
         if (header.destination == DNS_SERVICE_IP && header.protocol == IP_PROTOCOL_UDP && isDnsQuery(packet, header)) {
@@ -156,20 +362,147 @@ internal class MeshIpPacketRouter(
         }
         if (header.destination in conflicts) return false
         val target = nodesByIp[header.destination]?.nodeId ?: return false
-        val id = Base64.encodeToString(ByteArray(9).also(random::nextBytes), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        if (pendingPackets.size >= MAX_PENDING_PACKETS) {
+            onTransportStatus("VPN retry queue is full; packet to ${target.take(8)} was rejected")
+            return false
+        }
         val count = (packet.size + FRAGMENT_BYTES - 1) / FRAGMENT_BYTES
         if (count !in 1..MAX_CHUNKS) return false
-        var accepted = true
-        for (index in 0 until count) {
+        val id = newPacketId()
+        val fragments = (0 until count).map { index ->
             val start = index * FRAGMENT_BYTES
             val end = minOf(packet.size, start + FRAGMENT_BYTES)
             val chunk = Base64.encodeToString(
                 packet.copyOfRange(start, end), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
             )
-            val message = "~IP1P|$id|$index|$count|$chunk"
-            if (message.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES || !sendToNode(target, message)) accepted = false
+            "~IP1P|$id|$index|$count|$chunk"
         }
-        return accepted
+        if (fragments.any { it.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES }) return false
+        val createdAtWall = wallClockMillis()
+        if (createdAtWall <= 0L) return false
+        val pending = PendingPacket(
+            id = id,
+            targetNodeId = target,
+            fragments = fragments,
+            createdAt = now,
+            createdAtWallMillis = createdAtWall,
+            attempts = 1,
+            nextAttemptAt = now + RETRY_DELAYS_MS.first()
+        )
+        // Commit the bounded retry row before network I/O so a process death cannot lose an accepted packet.
+        if (!persistPendingPackets(pendingPackets.values + pending, now)) {
+            onTransportStatus("VPN packet $id was not sent because its encrypted retry state could not be committed")
+            return false
+        }
+        // Enqueue before dispatch so a fast response cannot race an absent pending entry.
+        pendingPackets[id] = pending
+        // Record the logical packet exactly once. Fragment retries are not counted again.
+        runCatching { recordOverlayTraffic(target, "UPLOAD", packet.size.toLong()) }
+        dispatchFragments(pending)
+        return true
+    }
+
+    /** Retry due packets with bounded attempts, age and queue size. Call from the service ticker. */
+    @Synchronized
+    fun tick(now: Long = nowMillis()): Int {
+        pruneKnownNodes(now)
+        pruneAssemblies(now)
+        pruneCompletedPackets(now)
+        var actions = 0
+        // The service invokes tick on its handler thread. Limit work per tick so a full
+        // retry queue cannot enqueue hundreds of fragments in one main-thread callback.
+        for (pending in pendingPackets.values.toList()) {
+            if (actions >= MAX_RETRY_ACTIONS_PER_TICK) break
+            if (now - pending.createdAt > MAX_PENDING_AGE_MS) {
+                val remaining = pendingPackets.values.filterNot { it.id == pending.id }
+                if (persistPendingPackets(remaining, now)) {
+                    pendingPackets.remove(pending.id)
+                    onTransportStatus("VPN packet ${pending.id} expired before receiver acknowledgement")
+                } else {
+                    onTransportStatus("VPN packet ${pending.id} expiry could not be committed; it remains quarantined from retry")
+                }
+                actions++
+            } else if (now >= pending.nextAttemptAt) {
+                if (pending.attempts >= MAX_ATTEMPTS) {
+                    val remaining = pendingPackets.values.filterNot { it.id == pending.id }
+                    if (persistPendingPackets(remaining, now)) {
+                        pendingPackets.remove(pending.id)
+                        onTransportStatus("VPN packet ${pending.id} failed after $MAX_ATTEMPTS bounded attempts")
+                    } else {
+                        onTransportStatus("VPN packet ${pending.id} terminal state could not be committed; retry remains paused")
+                    }
+                } else {
+                    val nextAttempts = pending.attempts + 1
+                    val delayIndex = (nextAttempts - 1).coerceAtMost(RETRY_DELAYS_MS.lastIndex)
+                    val updated = pending.copy(
+                        attempts = nextAttempts,
+                        nextAttemptAt = now + RETRY_DELAYS_MS[delayIndex]
+                    )
+                    val staged = pendingPackets.values.map { if (it.id == pending.id) updated else it }
+                    if (persistPendingPackets(staged, now)) {
+                        pendingPackets[pending.id] = updated
+                        dispatchFragments(updated)
+                    } else {
+                        onTransportStatus("VPN packet ${pending.id} retry paused because the encrypted attempt update could not be committed")
+                    }
+                }
+                actions++
+            }
+        }
+        return actions
+    }
+
+    @Synchronized
+    fun pendingPacketCount(): Int = pendingPackets.size
+
+    fun hasDurableRetryQueue(): Boolean = retryQueueStore != null
+
+    private fun persistPendingPackets(
+        packets: Collection<PendingPacket>,
+        monotonicNow: Long = nowMillis()
+    ): Boolean {
+        val store = retryQueueStore ?: return true // explicit test-only/in-memory mode
+        val wallNow = wallClockMillis()
+        if (wallNow <= 0L) return false
+        val persisted = packets.map { packet ->
+            PersistedIpRetryPacket(
+                id = packet.id,
+                targetNodeId = packet.targetNodeId,
+                fragments = packet.fragments,
+                createdAtWallMillis = packet.createdAtWallMillis,
+                attempts = packet.attempts,
+                nextAttemptAtWallMillis = wallNow + (packet.nextAttemptAt - monotonicNow).coerceAtLeast(0L)
+            )
+        }
+        return store.save(persisted, wallNow)
+    }
+
+    private fun dispatchFragments(packet: PendingPacket) {
+        var accepted = 0
+        packet.fragments.forEach { fragment -> if (sendToNode(packet.targetNodeId, fragment)) accepted++ }
+        if (accepted != packet.fragments.size) {
+            onTransportStatus(
+                "VPN packet ${packet.id} queued for retry: accepted $accepted/${packet.fragments.size} fragments on attempt ${packet.attempts}"
+            )
+        } else if (packet.attempts == 1) {
+            onTransportStatus("VPN packet ${packet.id} fragments queued; waiting for receiver acknowledgement")
+        }
+    }
+
+    private fun sendPacketAck(destination: String, packetId: String) {
+        if (!sendToNode(destination, "~IP1K|$packetId")) {
+            onTransportStatus("VPN packet acknowledgement $packetId could not be queued; duplicate fragments will request it again")
+        }
+    }
+
+    private fun newPacketId(): String {
+        repeat(MAX_ID_ATTEMPTS) {
+            val id = Base64.encodeToString(
+                ByteArray(9).also(random::nextBytes), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+            )
+            if (id !in pendingPackets) return id
+        }
+        throw IllegalStateException("Unable to allocate a unique VPN packet ID")
     }
 
     @Synchronized
@@ -186,23 +519,68 @@ internal class MeshIpPacketRouter(
         return nodesByIp.entries.firstOrNull { it.value.nodeId == nodeId }?.key
     }
 
-    private fun observeNode(origin: String, address: String) {
-        if (!origin.matches(Regex("[A-Za-z0-9_-]{16,32}")) || origin == localNodeId ||
-            address != MeshIpAddress.forNodeId(origin)
-        ) return
-        if (address == localIp) { conflicts[localIp] = Long.MAX_VALUE; nodesByIp.remove(localIp); return }
+    private fun markAddressConflictIfPresent(origin: String, address: String) {
+        if (address == localIp) {
+            conflicts[localIp] = Long.MAX_VALUE
+            nodesByIp.remove(localIp)
+            onTransportStatus("VPN address conflict detected for the local lease; overlay traffic is paused")
+            return
+        }
         val existing = nodesByIp[address]
         if (existing != null && existing.nodeId != origin) {
             nodesByIp.remove(address)
             conflicts[address] = nowMillis()
-            return
+            onTransportStatus("VPN address conflict detected between ${existing.nodeId.take(8)} and ${origin.take(8)}")
         }
-        if (address in conflicts) return
+    }
+
+    private fun observeNode(
+        origin: String,
+        address: String,
+        generation: Long,
+        authenticatedClaim: AuthenticatedAddressClaim?
+    ): Boolean {
+        if (!origin.matches(Regex("[A-Za-z0-9_-]{16,32}")) || origin == localNodeId ||
+            !MeshIpAddress.isOverlayAddress(address) || generation < 0L
+        ) return false
+        val previousForPeer = nodesByIp.entries.firstOrNull { it.value.nodeId == origin }
+        if (previousForPeer != null) {
+            if (generation > 0L && previousForPeer.value.generation > generation) return false
+            if (generation > 0L && generation == previousForPeer.value.generation && previousForPeer.key != address) {
+                nodesByIp.remove(previousForPeer.key)
+                conflicts[previousForPeer.key] = nowMillis()
+                return false
+            }
+        }
+        if (address == localIp) { conflicts[localIp] = Long.MAX_VALUE; nodesByIp.remove(localIp); return false }
+        val existing = nodesByIp[address]
+        if (existing != null && existing.nodeId != origin) {
+            // Generations are peer-local counters. The resolver deliberately refuses to
+            // select a winner across distinct peers; preserve the conflict and fail closed.
+            val winner = existing.authenticatedClaim?.let { previous ->
+                authenticatedClaim?.let { candidate -> AddressConflictResolver.winner(previous, candidate) }
+            }
+            if (winner == null) {
+                nodesByIp.remove(address)
+                conflicts[address] = nowMillis()
+                onTransportStatus("VPN address conflict detected; neither peer was selected as the winner")
+                return false
+            }
+            if (winner.peerId != origin) return false
+        }
+        if (address in conflicts) return false
         nodesByIp.entries.removeAll { it.value.nodeId == origin && it.key != address }
-        nodesByIp[address] = NodeAddressRecord(origin, nowMillis())
+        nodesByIp[address] = NodeAddressRecord(
+            origin,
+            nowMillis(),
+            maxOf(generation, previousForPeer?.value?.generation ?: 0L),
+            authenticatedClaim ?: previousForPeer?.value?.authenticatedClaim
+        )
         while (nodesByIp.size > MAX_NODES) {
-            nodesByIp.minByOrNull { it.value.lastSeenAt }?.key?.let(nodesByIp::remove)
+            val oldest = nodesByIp.minByOrNull { it.value.lastSeenAt }?.key
+            oldest?.let(nodesByIp::remove)
         }
+        return true
     }
 
     private fun refreshKnownNode(origin: String) {
@@ -218,7 +596,7 @@ internal class MeshIpPacketRouter(
     }
 
     private fun parseHeader(packet: ByteArray): Header? {
-        if (packet.size !in IPV4_HEADER_BYTES..MAX_PACKET_BYTES) return null
+        if (!PacketBounds.accepts(packet.size, TUN_MTU_BYTES) || packet.size !in IPV4_HEADER_BYTES..MAX_PACKET_BYTES) return null
         if ((packet[0].toInt() ushr 4) != 4) return null
         val headerLength = (packet[0].toInt() and 0x0f) * 4
         if (headerLength < IPV4_HEADER_BYTES || headerLength > packet.size) return null
@@ -356,15 +734,29 @@ internal class MeshIpPacketRouter(
     }
 
     private fun pruneAssemblies(now: Long = nowMillis()) {
-        assemblies.entries.removeAll { now - it.value.createdAt > ASSEMBLY_TTL_MS }
+        assemblies.entries.removeAll { it.value.expiresAt <= now }
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
+        .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun pruneCompletedPackets(now: Long) {
+        completedPackets.entries.removeAll { now - it.value > COMPLETED_PACKET_TTL_MS }
+    }
+
+    private fun trimCompletedPackets() {
+        while (completedPackets.size > MAX_COMPLETED_PACKETS) {
+            completedPackets.entries.firstOrNull()?.key?.let(completedPackets::remove) ?: return
+        }
     }
 
     private data class Header(val source: String, val destination: String, val protocol: Int, val headerLength: Int)
 
     companion object {
         const val IPV4_HEADER_BYTES = 20
-        const val MAX_PACKET_BYTES = 1500
-        const val FRAGMENT_BYTES = 64
+        const val MAX_PACKET_BYTES = IpRetryQueuePolicy.MAX_PACKET_BYTES
+        private const val TUN_MTU_BYTES = 1500
+        const val FRAGMENT_BYTES = IpRetryQueuePolicy.FRAGMENT_BYTES
         const val MAX_PAYLOAD_BYTES = 120
         const val DNS_SERVICE_IP = "100.64.0.1"
         const val MAX_DNS_PAYLOAD_BYTES = 1_472
@@ -386,7 +778,16 @@ internal class MeshIpPacketRouter(
         private const val MAX_CHUNKS = (MAX_PACKET_BYTES + FRAGMENT_BYTES - 1) / FRAGMENT_BYTES
         private const val MAX_ASSEMBLIES = 64
         private const val MAX_NODES = 1024
+        private const val MAX_PENDING_PACKETS = IpRetryQueuePolicy.MAX_PENDING_PACKETS
+        private const val MAX_RETRY_ACTIONS_PER_TICK = 1
+        private const val MAX_ATTEMPTS = IpRetryQueuePolicy.MAX_ATTEMPTS // one initial dispatch plus three retries
+        private const val MAX_ID_ATTEMPTS = 8
+        private const val MAX_COMPLETED_PACKETS = 256
         private const val NODE_ADDRESS_TTL_MS = 180_000L
         private const val ASSEMBLY_TTL_MS = 15_000L
+        private const val COMPLETED_PACKET_TTL_MS = 60_000L
+        private const val ACK_REPEAT_INTERVAL_MS = 300L
+        private const val MAX_PENDING_AGE_MS = IpRetryQueuePolicy.MAX_PENDING_AGE_MS
+        private val RETRY_DELAYS_MS = longArrayOf(400L, 800L, IpRetryQueuePolicy.MAX_RETRY_DELAY_MS)
     }
 }

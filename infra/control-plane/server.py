@@ -1,0 +1,1281 @@
+#!/usr/bin/env python3
+"""MeshNet signed control plane: encrypted-message relay, membership, prekeys, governance, TURN and gateway accounting."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import socket
+import socketserver
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from db import Database
+
+DB = Database()
+MAX_BODY = 2 * 1024 * 1024
+CLOCK_SKEW_SECONDS = 300
+MAX_MESSAGE_CIPHERTEXT = 256 * 1024
+MAX_SIGNAL_BYTES = 128 * 1024
+ROOMS: dict[tuple[str, str], set["WebSocketPeer"]] = {}
+ROOMS_LOCK = threading.RLock()
+
+
+def now_s() -> int:
+    return int(time.time())
+
+
+def b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
+
+
+def b64u_decode(value: str) -> bytes:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200000}", value):
+        raise ValueError("invalid base64url")
+    return base64.urlsafe_b64decode(value + "=" * ((4 - len(value) % 4) % 4))
+
+
+def p256_public_key(public_key_b64: str):
+    raw = b64u_decode(public_key_b64)
+    key = serialization.load_der_public_key(raw)
+    if not isinstance(key, ec.EllipticCurvePublicKey) or key.curve.name != "secp256r1":
+        raise ValueError("device identity must be a P-256 public key")
+    derived_id = b64u(hashlib.sha256(raw).digest()[:16])
+    return key, derived_id
+
+
+def request_signing_payload(timestamp: str, nonce: str, method: str, path: str, body: bytes) -> bytes:
+    digest = hashlib.sha256(body).hexdigest()
+    return f"v1\n{timestamp}\n{nonce}\n{method.upper()}\n{path}\n{digest}".encode("utf-8")
+
+
+def verify_request_signature(public_key_b64: str, signature_b64: str, payload: bytes) -> bool:
+    try:
+        key, _ = p256_public_key(public_key_b64)
+        signature = b64u_decode(signature_b64)
+        signed_bytes = b"meshnet-detached-v1|meshnet.api.request.v1|" + payload
+        key.verify(signature, signed_bytes, ec.ECDSA(hashes.SHA256()))
+        return True
+    except (ValueError, InvalidSignature, TypeError):
+        return False
+
+
+def json_bytes(value) -> bytes:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def audit(db: Database, conn, group_id: str, actor: str, action: str, object_id: str, signature: str):
+    db.execute(conn,
+        "INSERT INTO audit_events(group_id,actor_device_id,action,object_id,request_signature_b64,created_at) VALUES(?,?,?,?,?,?)",
+        (group_id, actor, action, object_id, signature, now_s()))
+
+
+def require_member(db: Database, conn, group_id: str, device_id: str):
+    member = db.fetchone(conn,
+        "SELECT role,state FROM group_members WHERE group_id=? AND device_id=?",
+        (group_id, device_id))
+    if not member or member["state"] != "ACTIVE":
+        raise ApiError(403, "active group membership required")
+    return member
+
+
+def require_owner(member):
+    if member["role"] != "owner":
+        raise ApiError(403, "group owner authority required")
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str, extra=None):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+        self.extra = extra or {}
+
+
+def finalize_proposal(db: Database, conn, proposal_id: str, current: int):
+    proposal = db.fetchone(conn, "SELECT * FROM proposals WHERE proposal_id=?", (proposal_id,))
+    if not proposal or proposal["status"] != "OPEN":
+        return proposal
+    eligible = json.loads(proposal["eligible_json"])
+    votes = db.fetchall(conn, "SELECT choice FROM votes WHERE proposal_id=?", (proposal_id,))
+    # A decision is deterministic and is never made before all snapshot voters have voted or the deadline.
+    if current < proposal["ends_at"] and len(votes) < len(eligible):
+        return proposal
+    yes = sum(1 for v in votes if v["choice"] == "YES")
+    no = sum(1 for v in votes if v["choice"] == "NO")
+    abstain = sum(1 for v in votes if v["choice"] == "ABSTAIN")
+    required = max(1, (len(eligible) * proposal["quorum_percent"] + 99) // 100)
+    cast = yes + no + abstain
+    status = "NO_QUORUM" if cast < required else ("APPROVED" if yes > no else "REJECTED")
+    db.execute(conn,
+        "UPDATE proposals SET status=?,yes_count=?,no_count=?,abstain_count=?,decided_at=? WHERE proposal_id=? AND status='OPEN'",
+        (status, yes, no, abstain, current, proposal_id))
+    return db.fetchone(conn, "SELECT * FROM proposals WHERE proposal_id=?", (proposal_id,))
+
+
+class WebSocketPeer:
+    def __init__(self, handler, group_id: str, room_id: str, device_id: str):
+        self.handler = handler
+        self.group_id = group_id
+        self.room_id = room_id
+        self.device_id = device_id
+        self.lock = threading.Lock()
+        self.closed = False
+
+    def send(self, payload: dict):
+        raw = json_bytes(payload)
+        if len(raw) > MAX_SIGNAL_BYTES:
+            return
+        frame = bytearray([0x81])
+        if len(raw) < 126:
+            frame.append(len(raw))
+        elif len(raw) <= 65535:
+            frame.append(126)
+            frame.extend(len(raw).to_bytes(2, "big"))
+        else:
+            frame.append(127)
+            frame.extend(len(raw).to_bytes(8, "big"))
+        frame.extend(raw)
+        with self.lock:
+            if self.closed:
+                return
+            try:
+                self.handler.wfile.write(frame)
+                self.handler.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                self.closed = True
+
+
+def read_ws_frame(stream):
+    first = stream.read(2)
+    if len(first) != 2:
+        return None, None
+    b1, b2 = first
+    if b1 & 0x70 or not (b2 & 0x80):
+        return None, None  # RSV bits forbidden; all client frames must be masked.
+    opcode = b1 & 0x0F
+    length = b2 & 0x7F
+    if length == 126:
+        ext = stream.read(2)
+        if len(ext) != 2: return None, None
+        length = int.from_bytes(ext, "big")
+    elif length == 127:
+        ext = stream.read(8)
+        if len(ext) != 8: return None, None
+        length = int.from_bytes(ext, "big")
+    if length > MAX_SIGNAL_BYTES:
+        return None, None
+    mask = stream.read(4)
+    payload = stream.read(length)
+    if len(mask) != 4 or len(payload) != length:
+        return None, None
+    return opcode, bytes(value ^ mask[i % 4] for i, value in enumerate(payload))
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "MeshNetControlPlane/1"
+    sys_version = ""
+
+    @property
+    def db(self):
+        return self.server.db
+
+    def log_message(self, fmt, *args):
+        # Avoid leaking request bodies, signatures or message metadata into access logs.
+        if os.environ.get("MESHNET_ACCESS_LOG", "0") == "1":
+            super().log_message(fmt, *args)
+
+    def _respond(self, status: int, value: dict):
+        raw = json_bytes(value)
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _body(self) -> bytes:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            raise ApiError(400, "invalid Content-Length")
+        if length < 0 or length > MAX_BODY:
+            raise ApiError(413, "request body too large")
+        body = self.rfile.read(length) if length else b""
+        if len(body) != length:
+            raise ApiError(400, "incomplete request body")
+        return body
+
+    def _json(self, body: bytes) -> dict:
+        if not body:
+            return {}
+        try:
+            value = json.loads(body.decode("utf-8"))
+            if not isinstance(value, dict): raise ValueError("object required")
+            return value
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            raise ApiError(400, "invalid JSON object")
+
+    def _auth(self, body: bytes = b"") -> tuple[str, str]:
+        device_id = self.headers.get("X-Mesh-Device", "")
+        timestamp = self.headers.get("X-Mesh-Timestamp", "")
+        nonce = self.headers.get("X-Mesh-Nonce", "")
+        signature = self.headers.get("X-Mesh-Signature", "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", device_id):
+            raise ApiError(401, "missing/invalid device identity")
+        if not timestamp.isdigit() or abs(now_s() - int(timestamp)) > CLOCK_SKEW_SECONDS:
+            raise ApiError(401, "request timestamp outside allowed window")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,96}", nonce):
+            raise ApiError(401, "missing/invalid request nonce")
+        with self.db.session() as conn:
+            device = self.db.fetchone(conn,
+                "SELECT public_key_b64,state FROM devices WHERE device_id=?", (device_id,))
+        if not device or device["state"] != "ACTIVE":
+            raise ApiError(401, "device is not enrolled/active")
+        payload = request_signing_payload(timestamp, nonce, self.command, self.path, body)
+        if not verify_request_signature(device["public_key_b64"], signature, payload):
+            raise ApiError(401, "invalid device request signature")
+        with self.db.session(write=True) as conn:
+            inserted = self.db.execute(conn,
+                "INSERT INTO request_nonces(device_id,nonce,created_at) VALUES(?,?,?) ON CONFLICT(device_id,nonce) DO NOTHING",
+                (device_id, nonce, now_s()))
+            if inserted.rowcount != 1:
+                raise ApiError(409, "request nonce was already used")
+            self.db.execute(conn, "DELETE FROM request_nonces WHERE created_at<?", (now_s() - 86400,))
+        return device_id, signature
+
+    def _route(self, method: str, body: bytes):
+        path = urllib.parse.urlsplit(self.path).path
+        actor, signature = self._auth(body)
+        data = self._json(body)
+        try:
+            if method == "POST" and path == "/v1/groups":
+                return 201, self._create_group(actor, signature, data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/members(?:/([A-Za-z0-9_-]{16,64}))?", path)
+            if method == "POST" and match and match.group(2):
+                return 200, self._add_member(actor, signature, match.group(1), match.group(2), data)
+            if method == "DELETE" and match and match.group(2):
+                return 200, self._remove_member(actor, signature, match.group(1), match.group(2))
+            match = re.fullmatch(r"/v1/devices/([A-Za-z0-9_-]{16,64})/prekeys", path)
+            if method == "PUT" and match:
+                return 200, self._publish_prekeys(actor, match.group(1), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/devices/([A-Za-z0-9_-]{16,64})/identity-bundle", path)
+            if method == "GET" and match:
+                return 200, self._identity_bundle(actor, match.group(1), match.group(2))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/devices/([A-Za-z0-9_-]{16,64})/prekey-bundle", path)
+            if method == "GET" and match:
+                return 200, self._consume_prekey_bundle(actor, match.group(1), match.group(2))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/messages", path)
+            if method == "POST" and match:
+                return 201, self._create_message(actor, signature, match.group(1), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/messages/([A-Za-z0-9_-]{8,96})/mutations", path)
+            if method == "POST" and match:
+                return 200, self._mutate_message(actor, signature, match.group(1), match.group(2), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/managers/([A-Za-z0-9_-]{16,64})/transition", path)
+            if method == "PUT" and match:
+                return 200, self._transition_manager(actor, signature, match.group(1), match.group(2), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/proposals", path)
+            if method == "POST" and match:
+                return 201, self._create_proposal(actor, signature, match.group(1), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/proposals/([A-Za-z0-9_-]{8,96})/votes", path)
+            if method == "POST" and match:
+                return 200, self._cast_vote(actor, signature, match.group(1), match.group(2), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/gateway/config", path)
+            if method == "POST" and match:
+                return 200, self._configure_gateway(actor, signature, match.group(1), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/gateway/credentials", path)
+            if method == "POST" and match:
+                return 200, self._gateway_credentials(actor, match.group(1))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/turn-credentials", path)
+            if method == "POST" and match:
+                return 200, self._turn_credentials(actor, match.group(1))
+            raise ApiError(404, "route not found")
+        except ApiError:
+            raise
+        except Exception as exc:
+            print(f"control-plane internal error: {type(exc).__name__}", flush=True)
+            raise ApiError(500, "internal error")
+
+    def do_GET(self):
+        self.command = "GET"
+        try:
+            if self.path == "/healthz":
+                with self.db.session() as conn:
+                    self.db.execute(conn, "SELECT 1")
+                return self._respond(200, {"status": "ok", "service": "meshnet-control-plane"})
+            if self._maybe_websocket():
+                return
+            path = urllib.parse.urlsplit(self.path).path
+            actor, _ = self._auth(b"")
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/members", path)
+            if match:
+                return self._respond(200, {"members":self._group_members(actor, match.group(1))})
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/managers", path)
+            if match:
+                return self._respond(200, self._manager_records(actor, match.group(1)))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/e2ee-readiness", path)
+            if match:
+                return self._respond(200, self._e2ee_readiness(actor, match.group(1)))
+            match = re.fullmatch(r"/v1/devices/([A-Za-z0-9_-]{16,64})/prekey-status", path)
+            if match:
+                if match.group(1) != actor:
+                    raise ApiError(403, "devices may inspect only their own prekey status")
+                with self.db.session() as conn:
+                    signed = self.db.fetchone(conn, "SELECT key_id FROM signed_prekeys WHERE device_id=?", (actor,))
+                    count = self.db.fetchone(conn,
+                        "SELECT COUNT(*) AS count FROM one_time_prekeys WHERE device_id=? AND consumed_at IS NULL AND signature_b64 IS NOT NULL", (actor,))["count"]
+                return self._respond(200, {"deviceId":actor,"signedPreKeyPublished":signed is not None,
+                                           "unconsumedOneTimePrekeys":int(count)})
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/devices/([A-Za-z0-9_-]{16,64})/identity-bundle", path)
+            if match:
+                return self._respond(200, self._identity_bundle(actor, match.group(1), match.group(2)))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/devices/([A-Za-z0-9_-]{16,64})/prekey-bundle", path)
+            if match:
+                return self._respond(200, self._consume_prekey_bundle(actor, match.group(1), match.group(2)))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/messages/([A-Za-z0-9_-]{8,96})", path)
+            if match:
+                return self._respond(200, self._message_status(actor, match.group(1), match.group(2)))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/events", path)
+            if match:
+                after = int(urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("after", ["0"])[0])
+                if after < 0: raise ApiError(400, "invalid event cursor")
+                return self._respond(200, {"events": self._group_events(actor, match.group(1), after)})
+            match = re.fullmatch(r"/v1/settlements/([1-9A-HJ-NP-Za-km-z]{32,100})", path)
+            if match:
+                return self._respond(200, self._settlement_status(actor, match.group(1)))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/proposals", path)
+            if match:
+                return self._respond(200, {"proposals": self._list_proposals(actor, match.group(1))})
+            raise ApiError(404, "route not found")
+        except ApiError as exc:
+            self._respond(exc.status, {"error": exc.message, **exc.extra})
+        except Exception as exc:
+            print(f"GET error: {type(exc).__name__}", flush=True)
+            self._respond(500, {"error": "internal error"})
+
+    def do_POST(self):
+        self.command = "POST"
+        try:
+            body = self._body()
+            if self.path == "/v1/devices/enroll":
+                return self._respond(201, self._enroll(body))
+            if self.path == "/internal/enrollment-tokens":
+                return self._respond(201, self._create_enrollment_token(body))
+            if self.path == "/internal/gateway/claim":
+                return self._respond(200, self._gateway_claim(body))
+            if self.path == "/internal/solana/settlement":
+                return self._respond(200, self._ingest_settlement(body))
+            if self.path == "/internal/gateway/usage":
+                return self._respond(200, self._gateway_usage(body))
+            status, result = self._route("POST", body)
+            self._respond(status, result)
+        except ApiError as exc:
+            self._respond(exc.status, {"error": exc.message, **exc.extra})
+        except Exception as exc:
+            print(f"POST error: {type(exc).__name__}", flush=True)
+            self._respond(500, {"error": "internal error"})
+
+    def do_PUT(self):
+        self.command = "PUT"
+        try:
+            status, result = self._route("PUT", self._body())
+            self._respond(status, result)
+        except ApiError as exc:
+            self._respond(exc.status, {"error": exc.message, **exc.extra})
+        except Exception as exc:
+            print(f"PUT error: {type(exc).__name__}", flush=True)
+            self._respond(500, {"error": "internal error"})
+
+    def do_DELETE(self):
+        self.command = "DELETE"
+        try:
+            status, result = self._route("DELETE", self._body())
+            self._respond(status, result)
+        except ApiError as exc:
+            self._respond(exc.status, {"error": exc.message, **exc.extra})
+        except Exception as exc:
+            print(f"DELETE error: {type(exc).__name__}", flush=True)
+            self._respond(500, {"error": "internal error"})
+
+    def _create_enrollment_token(self, raw: bytes):
+        supplied = self.headers.get("Authorization", "")
+        secret = os.environ.get("MESHNET_ENROLLMENT_SECRET", "")
+        expected = "Bearer " + secret
+        if len(secret) < 32 or not hmac.compare_digest(supplied, expected):
+            raise ApiError(401, "invalid operator enrollment authorization")
+        data = self._json(raw)
+        try:
+            ttl = int(data.get("ttlSeconds", 900))
+        except Exception:
+            raise ApiError(400, "ttlSeconds must be an integer")
+        if ttl < 60 or ttl > 86400:
+            raise ApiError(400, "enrollment token lifetime must be 60..86400 seconds")
+        token = b64u(secrets.token_bytes(32))
+        token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+        created = now_s()
+        expires = created + ttl
+        with self.db.session(write=True) as conn:
+            self.db.execute(conn,
+                "DELETE FROM enrollment_tokens WHERE expires_at<? OR used_at<?",
+                (created - 86400, created - 86400))
+            self.db.execute(conn,
+                "INSERT INTO enrollment_tokens(token_hash,created_at,expires_at) VALUES(?,?,?)",
+                (token_hash, created, expires))
+        # Raw invite is returned once. Only its SHA-256 digest is persisted.
+        return {"token": token, "expiresAt": expires, "singleUse": True}
+
+    def _enroll(self, raw: bytes):
+        supplied = self.headers.get("Authorization", "")
+        if not supplied.startswith("Bearer "):
+            raise ApiError(401, "single-use enrollment token required")
+        token = supplied[7:]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{32,96}", token):
+            raise ApiError(401, "invalid enrollment token")
+        token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
+        data = self._json(raw)
+        key_b64 = data.get("publicKey")
+        if not isinstance(key_b64, str): raise ApiError(400, "publicKey required")
+        try:
+            _, device_id = p256_public_key(key_b64)
+        except Exception:
+            raise ApiError(400, "invalid P-256 device key")
+        if data.get("deviceId") not in (None, device_id):
+            raise ApiError(400, "device ID does not match public key")
+        with self.db.session(write=True) as conn:
+            invite = self.db.fetchone(conn,
+                "SELECT expires_at,used_at FROM enrollment_tokens WHERE token_hash=?" + (" FOR UPDATE" if self.db.postgres else ""),
+                (token_hash,))
+            if not invite or invite["used_at"] is not None or invite["expires_at"] < now_s():
+                raise ApiError(401, "enrollment token is invalid, expired or already used")
+            existing = self.db.fetchone(conn, "SELECT public_key_b64,state FROM devices WHERE device_id=?", (device_id,))
+            if existing and existing["public_key_b64"] != key_b64:
+                raise ApiError(409, "device identity collision")
+            if existing and existing["state"] == "REVOKED":
+                raise ApiError(403, "revoked device cannot self re-enroll")
+            self.db.execute(conn,
+                "INSERT INTO devices(device_id,public_key_b64,state,created_at) VALUES(?,?,?,?) ON CONFLICT(device_id) DO NOTHING",
+                (device_id, key_b64, "ACTIVE", now_s()))
+            updated = self.db.execute(conn,
+                "UPDATE enrollment_tokens SET used_at=?,used_by_device_id=? WHERE token_hash=? AND used_at IS NULL AND expires_at>=?",
+                (now_s(), device_id, token_hash, now_s()))
+            if updated.rowcount != 1:
+                raise ApiError(409, "enrollment token was consumed concurrently")
+        return {"deviceId": device_id, "state": "ACTIVE", "signatureScheme": "P-256/SHA-256"}
+
+    def _lock_group_event_stream(self, conn, group_id):
+        """Serialize membership barriers against every message-event append on PostgreSQL."""
+        if self.db.postgres:
+            row = self.db.fetchone(conn,
+                "SELECT group_id FROM mesh_groups WHERE group_id=? FOR UPDATE", (group_id,))
+            if not row:
+                raise ApiError(404, "group not found")
+
+    def _create_group(self, actor, signature, data):
+        group_id = data.get("groupId")
+        if not isinstance(group_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}", group_id):
+            raise ApiError(400, "groupId must be 8-96 URL-safe characters")
+        quorum = int(data.get("quorumPercent", 50))
+        if quorum < 1 or quorum > 100: raise ApiError(400, "quorumPercent must be 1..100")
+        with self.db.session(write=True) as conn:
+            self.db.execute(conn,
+                "INSERT INTO mesh_groups(group_id,owner_device_id,quorum_percent,created_at) VALUES(?,?,?,?)",
+                (group_id, actor, quorum, now_s()))
+            self.db.execute(conn,
+                "INSERT INTO group_members(group_id,device_id,role,state,joined_at,joined_after_seq) VALUES(?,?,?,?,?,?)",
+                (group_id, actor, "owner", "ACTIVE", now_s(), 0))
+            audit(self.db, conn, group_id, actor, "GROUP_CREATE", group_id, signature)
+        return {"groupId": group_id, "owner": actor, "quorumPercent": quorum}
+
+    def _add_member(self, actor, signature, group_id, target_id, data):
+        role = data.get("role", "member")
+        if role not in ("member", "manager", "arbitrator"): raise ApiError(400, "invalid member role")
+        with self.db.session(write=True) as conn:
+            self._lock_group_event_stream(conn, group_id)
+            owner = require_member(self.db, conn, group_id, actor); require_owner(owner)
+            target = self.db.fetchone(conn, "SELECT state FROM devices WHERE device_id=?", (target_id,))
+            if not target or target["state"] != "ACTIVE": raise ApiError(404, "target device not active")
+            prior = self.db.fetchone(conn, "SELECT role,state FROM group_members WHERE group_id=? AND device_id=?", (group_id,target_id))
+            if prior and prior["state"] == "ACTIVE": raise ApiError(409, "device is already a member")
+            latest_event = self.db.fetchone(conn,
+                "SELECT COALESCE(MAX(seq),0) AS seq FROM message_events WHERE group_id=?", (group_id,))
+            joined_after_seq = int(latest_event["seq"] or 0)
+            current = now_s()
+            self.db.execute(conn,
+                "INSERT INTO group_members(group_id,device_id,role,state,joined_at,joined_after_seq,revoked_at) VALUES(?,?,?,?,?,?,NULL) ON CONFLICT(group_id,device_id) DO UPDATE SET role=excluded.role,state='ACTIVE',joined_at=excluded.joined_at,joined_after_seq=excluded.joined_after_seq,revoked_at=NULL",
+                (group_id,target_id,role,"ACTIVE",current,joined_after_seq))
+            if role == "manager":
+                self.db.execute(conn,
+                    "INSERT INTO group_manager_records(group_id,manager_device_id,generation,state,suspended_at,updated_at) VALUES(?,?,0,'ACTIVE',NULL,?) "
+                    "ON CONFLICT(group_id,manager_device_id) DO UPDATE SET generation=group_manager_records.generation+1,state='ACTIVE',suspended_at=NULL,updated_at=excluded.updated_at",
+                    (group_id,target_id,current))
+            audit(self.db, conn, group_id, actor, "MEMBER_ADD", target_id, signature)
+        return {"groupId":group_id,"deviceId":target_id,"role":role,"state":"ACTIVE"}
+
+    def _remove_member(self, actor, signature, group_id, target_id):
+        with self.db.session(write=True) as conn:
+            self._lock_group_event_stream(conn, group_id)
+            owner = require_member(self.db, conn, group_id, actor); require_owner(owner)
+            if target_id == actor: raise ApiError(400, "owner cannot remove itself")
+            prior = self.db.fetchone(conn,
+                "SELECT role FROM group_members WHERE group_id=? AND device_id=? AND state='ACTIVE'",
+                (group_id,target_id))
+            if not prior: raise ApiError(404, "active member not found")
+            current = now_s()
+            cur = self.db.execute(conn,
+                "UPDATE group_members SET state='REVOKED',revoked_at=? WHERE group_id=? AND device_id=? AND state='ACTIVE'",
+                (current,group_id,target_id))
+            if cur.rowcount != 1: raise ApiError(404, "active member not found")
+            if prior["role"] == "manager":
+                self.db.execute(conn,
+                    "UPDATE group_manager_records SET state='REVOKED',generation=generation+1,updated_at=? "
+                    "WHERE group_id=? AND manager_device_id=? AND state='ACTIVE'",
+                    (current,group_id,target_id))
+            audit(self.db, conn, group_id, actor, "MEMBER_REVOKE", target_id, signature)
+        return {"groupId":group_id,"deviceId":target_id,"state":"REVOKED"}
+
+    def _manager_records(self, actor, group_id):
+        with self.db.session() as conn:
+            require_member(self.db, conn, group_id, actor)
+            group = self.db.fetchone(conn, "SELECT owner_device_id FROM mesh_groups WHERE group_id=?", (group_id,))
+            rows = self.db.fetchall(conn,
+                "SELECT r.manager_device_id,r.generation,r.state,r.suspended_at,r.updated_at,gm.state AS membership_state "
+                "FROM group_manager_records r LEFT JOIN group_members gm "
+                "ON gm.group_id=r.group_id AND gm.device_id=r.manager_device_id "
+                "WHERE r.group_id=? ORDER BY r.updated_at DESC,r.manager_device_id",
+                (group_id,))
+        return {"groupId":group_id,"ownerDeviceId":group["owner_device_id"],"isOwner":actor == group["owner_device_id"],
+                "managers":[{"managerDeviceId":row["manager_device_id"],"generation":int(row["generation"]),
+                    "state":row["state"],"membershipState":row["membership_state"],
+                    "suspendedAt":int(row["suspended_at"]) if row["suspended_at"] is not None else None,
+                    "updatedAt":int(row["updated_at"])} for row in rows]}
+
+    def _transition_manager(self, actor, signature, group_id, target_id, data):
+        expected_generation = data.get("expectedGeneration")
+        created_at_ms = data.get("createdAtMs")
+        if type(expected_generation) is not int or type(created_at_ms) is not int:
+            raise ApiError(400, "manager generation and timestamp must be JSON integers")
+        action = data.get("action")
+        if expected_generation < 0 or expected_generation >= 9_223_372_036_854_775_807:
+            raise ApiError(400, "manager generation is outside the supported range")
+        replacement_id = None
+        if action == "SUSPEND":
+            pass
+        elif isinstance(action, str) and re.fullmatch(r"REPLACE:[A-Za-z0-9_-]{16,64}", action):
+            replacement_id = action.split(":", 1)[1]
+            if replacement_id == target_id:
+                raise ApiError(400, "replacement manager must be a different device")
+        else:
+            raise ApiError(400, "action must be SUSPEND or REPLACE:<deviceId>")
+        mutation_signature = data.get("authorizationSignature")
+        if not isinstance(mutation_signature, str):
+            raise ApiError(400, "owner-signed manager authorization is required")
+        now_ms = now_s() * 1000
+        if created_at_ms <= 0 or created_at_ms > now_ms + 300_000 or now_ms - created_at_ms > 24 * 60 * 60 * 1000:
+            raise ApiError(400, "manager authorization timestamp outside allowed window")
+        canonical = "|".join(("meshnet.manager.transition.v1", actor, target_id,
+                              str(expected_generation), action, str(created_at_ms))).encode("utf-8")
+        with self.db.session() as conn:
+            signer = self.db.fetchone(conn, "SELECT public_key_b64,state FROM devices WHERE device_id=?", (actor,))
+        if not signer or signer["state"] != "ACTIVE": raise ApiError(401, "manager authorization signer is not active")
+        try:
+            public_key, derived_id = p256_public_key(signer["public_key_b64"])
+            if derived_id != actor: raise ValueError("owner identity binding mismatch")
+            encoded_signature = b64u_decode(mutation_signature)
+            if not 8 <= len(encoded_signature) <= 80 or b64u(encoded_signature) != mutation_signature:
+                raise ValueError("non-canonical manager authorization signature")
+            public_key.verify(encoded_signature,
+                b"meshnet-detached-v1|meshnet.manager.transition.v1|" + canonical,
+                ec.ECDSA(hashes.SHA256()))
+        except (ValueError, InvalidSignature, TypeError):
+            raise ApiError(401, "invalid owner manager-transition signature")
+        current = now_s()
+        with self.db.session(write=True) as conn:
+            self._lock_group_event_stream(conn, group_id)
+            owner = require_member(self.db, conn, group_id, actor); require_owner(owner)
+            manager = self.db.fetchone(conn,
+                "SELECT generation,state FROM group_manager_records WHERE group_id=? AND manager_device_id=?",
+                (group_id,target_id))
+            member = self.db.fetchone(conn,
+                "SELECT role,state FROM group_members WHERE group_id=? AND device_id=?",
+                (group_id,target_id))
+            if not manager or not member or member["state"] != "ACTIVE":
+                raise ApiError(404, "manager record or active membership not found")
+            if int(manager["generation"]) != expected_generation:
+                raise ApiError(409, "stale manager generation", {"currentGeneration":int(manager["generation"])})
+            next_generation = expected_generation + 1
+            if action == "SUSPEND":
+                if manager["state"] != "ACTIVE" or member["role"] != "manager":
+                    raise ApiError(409, "only an active manager can be suspended")
+                self.db.execute(conn,
+                    "UPDATE group_members SET role='member' WHERE group_id=? AND device_id=? AND role='manager' AND state='ACTIVE'",
+                    (group_id,target_id))
+                self.db.execute(conn,
+                    "UPDATE group_manager_records SET generation=?,state='SUSPENDED',suspended_at=?,updated_at=? "
+                    "WHERE group_id=? AND manager_device_id=? AND generation=? AND state='ACTIVE'",
+                    (next_generation,current,current,group_id,target_id,expected_generation))
+                audit(self.db, conn, group_id, actor, "MANAGER_SUSPEND", target_id, signature)
+                return {"groupId":group_id,"managerDeviceId":target_id,"generation":next_generation,"state":"SUSPENDED"}
+            if manager["state"] != "SUSPENDED" or member["role"] != "member":
+                raise ApiError(409, "manager must be suspended before replacement")
+            candidate = self.db.fetchone(conn,
+                "SELECT role,state FROM group_members WHERE group_id=? AND device_id=?",
+                (group_id,replacement_id))
+            if not candidate or candidate["state"] != "ACTIVE" or candidate["role"] not in ("member","arbitrator"):
+                raise ApiError(409, "replacement must be an active member or arbitrator")
+            active_candidate = self.db.fetchone(conn,
+                "SELECT state FROM group_manager_records WHERE group_id=? AND manager_device_id=?",
+                (group_id,replacement_id))
+            if active_candidate and active_candidate["state"] == "ACTIVE":
+                raise ApiError(409, "replacement is already an active manager")
+            self.db.execute(conn,
+                "UPDATE group_manager_records SET generation=?,state='REPLACED',updated_at=? "
+                "WHERE group_id=? AND manager_device_id=? AND generation=? AND state='SUSPENDED'",
+                (next_generation,current,group_id,target_id,expected_generation))
+            self.db.execute(conn,
+                "UPDATE group_members SET role='manager' WHERE group_id=? AND device_id=? AND state='ACTIVE'",
+                (group_id,replacement_id))
+            self.db.execute(conn,
+                "INSERT INTO group_manager_records(group_id,manager_device_id,generation,state,suspended_at,updated_at) VALUES(?,?,1,'ACTIVE',NULL,?) "
+                "ON CONFLICT(group_id,manager_device_id) DO UPDATE SET generation=group_manager_records.generation+1,state='ACTIVE',suspended_at=NULL,updated_at=excluded.updated_at",
+                (group_id,replacement_id,current))
+            audit(self.db, conn, group_id, actor, "MANAGER_REPLACE", target_id + "->" + replacement_id, signature)
+            replacement_record = self.db.fetchone(conn,
+                "SELECT generation FROM group_manager_records WHERE group_id=? AND manager_device_id=?",
+                (group_id,replacement_id))
+        return {"groupId":group_id,"previousManagerDeviceId":target_id,"managerDeviceId":replacement_id,
+                "generation":int(replacement_record["generation"]),"state":"ACTIVE"}
+
+    def _publish_prekeys(self, actor, target_id, data):
+        if actor != target_id: raise ApiError(403, "devices may publish only their own prekeys")
+        signed = data.get("signedPreKey")
+        one_time = data.get("oneTimePreKeys", [])
+        if not isinstance(signed, dict) or not isinstance(one_time, list) or len(one_time) > 100:
+            raise ApiError(400, "invalid prekey payload")
+        key_id = signed.get("keyId"); pub = signed.get("publicKey"); ed_pub = signed.get("ed25519PublicKey"); sig = signed.get("signature")
+        try:
+            if type(key_id) is not int or key_id < 1 or key_id > 2_147_483_647:
+                raise ValueError("invalid signed prekey ID")
+            signed_raw = b64u_decode(pub)
+            ed_raw = b64u_decode(ed_pub)
+            signature_raw = b64u_decode(sig)
+            if (len(signed_raw) != 32 or b64u(signed_raw) != pub or
+                    len(ed_raw) != 32 or b64u(ed_raw) != ed_pub or
+                    not 8 <= len(signature_raw) <= 80 or b64u(signature_raw) != sig):
+                raise ValueError("invalid signed prekey encoding")
+        except Exception:
+            raise ApiError(400, "signed prekey requires canonical 32-byte Curve25519 and Ed25519 keys plus canonical ECDSA signature")
+        # Bind both Olm identity keys to the already-enrolled P-256 device identity.
+        signed_payload = (b"meshnet-prekey-v1\n" + actor.encode("ascii") + b"\n" +
+                          str(key_id).encode("ascii") + b"\n" + signed_raw + b"\n" + ed_raw)
+        with self.db.session() as conn:
+            identity_row = self.db.fetchone(conn,
+                "SELECT public_key_b64,state FROM devices WHERE device_id=?", (actor,))
+        if not identity_row or identity_row["state"] != "ACTIVE":
+            raise ApiError(403, "device identity is not active")
+        try:
+            identity_key, derived_id = p256_public_key(identity_row["public_key_b64"])
+            if derived_id != actor:
+                raise ValueError("device identity mismatch")
+            identity_key.verify(signature_raw,
+                b"meshnet-detached-v1|meshnet.signed-prekey.v1|" + signed_payload,
+                ec.ECDSA(hashes.SHA256()))
+        except (ValueError, InvalidSignature, TypeError):
+            raise ApiError(403, "signed prekey is not authenticated by the enrolled device identity")
+
+        parsed_one_time = []
+        seen_ids = set()
+        for item in one_time:
+            try:
+                oid = item["keyId"]
+                opub = item["publicKey"]
+                osig = item["signature"]
+                raw_key = b64u_decode(opub)
+                raw_sig = b64u_decode(osig)
+                if type(oid) is not int or oid < 1 or oid > 2_147_483_647 or len(raw_key) != 32 or b64u(raw_key) != opub:
+                    raise ValueError()
+                if not 8 <= len(raw_sig) <= 80 or b64u(raw_sig) != osig:
+                    raise ValueError()
+                if oid in seen_ids:
+                    raise ValueError()
+                seen_ids.add(oid)
+                otk_payload = (b"meshnet-otk-v1\n" + actor.encode("ascii") + b"\n" +
+                               str(oid).encode("ascii") + b"\n" + raw_key)
+                identity_key.verify(raw_sig,
+                    b"meshnet-detached-v1|meshnet.one-time-prekey.v1|" + otk_payload,
+                    ec.ECDSA(hashes.SHA256()))
+                parsed_one_time.append((oid, opub, osig))
+            except (InvalidSignature, ValueError, TypeError, KeyError):
+                raise ApiError(403, "one-time prekey is malformed or not signed by the enrolled device identity")
+            except Exception:
+                raise ApiError(400, "one-time prekeys require unique positive IDs, canonical Curve25519 keys and P-256 signatures")
+        now = now_s()
+        with self.db.session(write=True) as conn:
+            previous = self.db.fetchone(conn,
+                "SELECT key_id,public_key_b64,signature_b64,ed25519_public_key_b64 FROM signed_prekeys WHERE device_id=?", (actor,))
+            if previous and key_id < int(previous["key_id"]):
+                raise ApiError(409, "signed prekey ID rollback rejected")
+            if previous and key_id == int(previous["key_id"]) and (
+                    pub != previous["public_key_b64"] or ed_pub != previous["ed25519_public_key_b64"]):
+                raise ApiError(409, "signed prekey ID cannot be reused with different key material")
+            active_count = self.db.fetchone(conn,
+                "SELECT COUNT(*) AS count FROM one_time_prekeys WHERE device_id=? AND consumed_at IS NULL AND signature_b64 IS NOT NULL", (actor,))["count"]
+            existing_rows = {row["key_id"]: row for row in self.db.fetchall(conn,
+                "SELECT key_id,public_key_b64,signature_b64 FROM one_time_prekeys WHERE device_id=?", (actor,))}
+            existing_ids = set(existing_rows)
+            for oid, opub, osig in parsed_one_time:
+                previous_otk = existing_rows.get(oid)
+                if previous_otk and previous_otk["public_key_b64"] != opub:
+                    raise ApiError(409, "one-time prekey ID cannot be reused with different key material")
+            additions = sum(1 for oid, _, _ in parsed_one_time if oid not in existing_ids)
+            if int(active_count) + additions > 100:
+                raise ApiError(409, "device already has the maximum 100 unconsumed one-time prekeys")
+            self.db.execute(conn,
+                "INSERT INTO signed_prekeys(device_id,key_id,public_key_b64,signature_b64,ed25519_public_key_b64,published_at) VALUES(?,?,?,?,?,?) ON CONFLICT(device_id) DO UPDATE SET key_id=excluded.key_id,public_key_b64=excluded.public_key_b64,signature_b64=excluded.signature_b64,ed25519_public_key_b64=excluded.ed25519_public_key_b64,published_at=excluded.published_at",
+                (actor,key_id,pub,sig,ed_pub,now))
+            accepted = 0
+            for oid, opub, osig in parsed_one_time:
+                previous_otk = existing_rows.get(oid)
+                if previous_otk and previous_otk["signature_b64"] is None:
+                    self.db.execute(conn,
+                        "UPDATE one_time_prekeys SET signature_b64=? WHERE device_id=? AND key_id=? AND public_key_b64=? AND signature_b64 IS NULL",
+                        (osig,actor,oid,opub))
+                    accepted += 1
+                    continue
+                cursor = self.db.execute(conn,
+                    "INSERT INTO one_time_prekeys(device_id,key_id,public_key_b64,signature_b64,published_at) VALUES(?,?,?,?,?) ON CONFLICT(device_id,key_id) DO NOTHING",
+                    (actor,oid,opub,osig,now))
+                accepted += max(0, cursor.rowcount)
+            audit(self.db, conn, "_device_"+actor, actor, "PREKEY_PUBLISH", str(key_id), self.headers.get("X-Mesh-Signature", ""))
+        return {"deviceId":actor,"signedPreKeyId":key_id,"oneTimePreKeysAccepted":accepted}
+
+    def _group_members(self, actor, group_id):
+        with self.db.session() as conn:
+            require_member(self.db, conn, group_id, actor)
+            rows = self.db.fetchall(conn,
+                "SELECT device_id,role,joined_at,joined_after_seq FROM group_members WHERE group_id=? AND state='ACTIVE' ORDER BY device_id",
+                (group_id,))
+        return [{"deviceId":row["device_id"],"role":row["role"],"joinedAt":row["joined_at"],
+                 "joinedAfterSeq":int(row["joined_after_seq"] or 0)} for row in rows]
+
+    def _e2ee_readiness(self, actor, group_id):
+        """Expose readiness booleans only; public key material and private state remain separate."""
+        with self.db.session() as conn:
+            require_member(self.db, conn, group_id, actor)
+            rows = self.db.fetchall(conn,
+                "SELECT gm.device_id,gm.role,gm.joined_after_seq,sp.key_id,sp.ed25519_public_key_b64,\n"
+                "(SELECT COUNT(*) FROM one_time_prekeys ot WHERE ot.device_id=gm.device_id AND ot.consumed_at IS NULL AND ot.signature_b64 IS NOT NULL) AS otk_count\n"
+                "FROM group_members gm LEFT JOIN signed_prekeys sp ON sp.device_id=gm.device_id\n"
+                "WHERE gm.group_id=? AND gm.state='ACTIVE' ORDER BY gm.device_id", (group_id,))
+        members = []
+        for row in rows:
+            published = row["key_id"] is not None and bool(row["ed25519_public_key_b64"])
+            otk_count = int(row["otk_count"] or 0)
+            members.append({"deviceId":row["device_id"],"role":row["role"],
+                            "joinedAfterSeq":int(row["joined_after_seq"] or 0),
+                            "identityPublished":published,"availableOneTimePrekeys":otk_count,
+                            "ready":published and otk_count > 0})
+        return {"groupId":group_id,"memberCount":len(members),
+                "readyCount":sum(1 for member in members if member["ready"]),
+                "allReady":bool(members) and all(member["ready"] for member in members),
+                "members":members}
+
+    def _identity_bundle(self, actor, group_id, target_id):
+        """Return authenticated public identity keys without consuming a one-time prekey."""
+        with self.db.session() as conn:
+            require_member(self.db, conn, group_id, actor)
+            require_member(self.db, conn, group_id, target_id)
+            signed = self.db.fetchone(conn,
+                "SELECT key_id,public_key_b64,signature_b64,ed25519_public_key_b64,published_at FROM signed_prekeys WHERE device_id=?",
+                (target_id,))
+            identity = self.db.fetchone(conn,
+                "SELECT public_key_b64 FROM devices WHERE device_id=? AND state='ACTIVE'", (target_id,))
+        if not signed or not identity or not signed["ed25519_public_key_b64"]:
+            raise ApiError(404, "recipient has no complete authenticated E2EE identity bundle")
+        return {"deviceId":target_id,"signedPreKey":{
+            "keyId":signed["key_id"],"publicKey":signed["public_key_b64"],
+            "signature":signed["signature_b64"],"ed25519PublicKey":signed["ed25519_public_key_b64"],
+            "devicePublicKey":identity["public_key_b64"],"publishedAt":signed["published_at"]}}
+
+    def _consume_prekey_bundle(self, actor, group_id, target_id):
+        with self.db.session(write=True) as conn:
+            require_member(self.db, conn, group_id, actor)
+            target_member = require_member(self.db, conn, group_id, target_id)
+            signed = self.db.fetchone(conn, "SELECT key_id,public_key_b64,signature_b64,ed25519_public_key_b64,published_at FROM signed_prekeys WHERE device_id=?", (target_id,))
+            identity = self.db.fetchone(conn, "SELECT public_key_b64 FROM devices WHERE device_id=? AND state='ACTIVE'", (target_id,))
+            if not signed: raise ApiError(404, "recipient has no signed prekey")
+            if not identity: raise ApiError(404, "recipient device identity is not active")
+            one = self.db.fetchone(conn,
+                "SELECT key_id,public_key_b64,signature_b64 FROM one_time_prekeys WHERE device_id=? AND consumed_at IS NULL AND signature_b64 IS NOT NULL ORDER BY key_id LIMIT 1" + (" FOR UPDATE" if self.db.postgres else ""),
+                (target_id,))
+            if one:
+                self.db.execute(conn,
+                    "UPDATE one_time_prekeys SET consumed_at=? WHERE device_id=? AND key_id=? AND consumed_at IS NULL",
+                    (now_s(),target_id,one["key_id"]))
+            return {"deviceId":target_id,"signedPreKey":{
+                "keyId":signed["key_id"],"publicKey":signed["public_key_b64"],
+                "signature":signed["signature_b64"],"ed25519PublicKey":signed["ed25519_public_key_b64"],"devicePublicKey":identity["public_key_b64"],"publishedAt":signed["published_at"]},
+                "oneTimePreKey":({"keyId":one["key_id"],"publicKey":one["public_key_b64"],"signature":one["signature_b64"]} if one else None),
+                "oneTimePreKeyAvailable":one is not None}
+
+    def _create_message(self, actor, signature, group_id, data):
+        message_id = data.get("messageId"); ciphertext = data.get("ciphertext")
+        if not isinstance(message_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",message_id): raise ApiError(400,"invalid messageId")
+        try:
+            raw = b64u_decode(ciphertext)
+            if not raw or len(raw) > MAX_MESSAGE_CIPHERTEXT: raise ValueError()
+        except Exception:
+            raise ApiError(400,"ciphertext must be non-empty base64url and <=256KiB")
+        expiry = data.get("expiresAt")
+        if expiry is not None:
+            try: expiry = int(expiry)
+            except Exception: raise ApiError(400,"invalid expiresAt")
+            if expiry <= now_s() or expiry > now_s()+30*86400: raise ApiError(400,"expiry must be within 30 days")
+        current = now_s()
+        with self.db.session(write=True) as conn:
+            self._lock_group_event_stream(conn, group_id)
+            require_member(self.db, conn, group_id, actor)
+            old = self.db.fetchone(conn,"SELECT author_device_id,ciphertext_b64,revision FROM messages WHERE group_id=? AND message_id=?",(group_id,message_id))
+            if old:
+                if old["author_device_id"] == actor and old["ciphertext_b64"] == ciphertext:
+                    return {"messageId":message_id,"revision":old["revision"],"idempotent":True}
+                raise ApiError(409,"messageId already exists")
+            self.db.execute(conn,
+                "INSERT INTO messages(group_id,message_id,author_device_id,ciphertext_b64,revision,created_at,updated_at,expires_at) VALUES(?,?,?,?,1,?,?,?)",
+                (group_id,message_id,actor,ciphertext,current,current,expiry))
+            self.db.execute(conn,
+                "INSERT INTO message_events(group_id,message_id,event_type,actor_device_id,revision,ciphertext_b64,request_signature_b64,created_at) VALUES(?,?,?,?,1,?,?,?)",
+                (group_id,message_id,"CREATE",actor,ciphertext,signature,current))
+            audit(self.db, conn, group_id, actor, "MESSAGE_CREATE", message_id, signature)
+        return {"messageId":message_id,"revision":1,"createdAt":current,"idempotent":False}
+
+    def _message_status(self, actor, group_id, message_id):
+        with self.db.session(write=True) as conn:
+            self._lock_group_event_stream(conn, group_id)
+            require_member(self.db, conn, group_id, actor)
+            self._expire_messages(conn, group_id)
+            row = self.db.fetchone(conn,
+                "SELECT author_device_id,revision,created_at,updated_at,expires_at,deleted_at FROM messages WHERE group_id=? AND message_id=?",
+                (group_id, message_id))
+        if not row: raise ApiError(404, "message not found")
+        return {
+            "messageId": message_id, "authorDeviceId": row["author_device_id"],
+            "revision": int(row["revision"]), "createdAt": int(row["created_at"]),
+            "updatedAt": int(row["updated_at"]),
+            "expiresAt": int(row["expires_at"]) if row["expires_at"] is not None else None,
+            "deletedAt": int(row["deleted_at"]) if row["deleted_at"] is not None else None,
+        }
+
+    def _mutate_message(self, actor, signature, group_id, message_id, data):
+        kind = data.get("kind"); expected = data.get("expectedRevision")
+        if kind not in ("EDIT","DELETE"): raise ApiError(400,"kind must be EDIT or DELETE")
+        try: expected = int(expected)
+        except Exception: raise ApiError(400,"expectedRevision required")
+        # An application-level detached signature binds the actor, group, message, next revision,
+        # mutation kind and creation time. The enclosing HTTPS request is independently signed.
+        mutation_actor = data.get("actorId")
+        try:
+            next_revision = int(data.get("revision"))
+            created_at_ms = int(data.get("createdAtMs"))
+            mutation_signature = data.get("mutationSignature")
+        except Exception:
+            raise ApiError(400,"signed mutation metadata required")
+        if mutation_actor != actor or next_revision != expected + 1 or not isinstance(mutation_signature, str):
+            raise ApiError(400,"signed mutation metadata mismatch")
+        now_ms = now_s() * 1000
+        if created_at_ms <= 0 or created_at_ms > now_ms + 300_000 or now_ms - created_at_ms > 30 * 86400 * 1000:
+            raise ApiError(400,"mutation timestamp outside allowed window")
+        canonical = "|".join(("meshnet.message.mutation.v1", group_id, message_id, actor,
+                              str(next_revision), kind, str(created_at_ms))).encode("utf-8")
+        signed_bytes = b"meshnet-detached-v1|meshnet.message.mutation.v1|" + canonical
+        with self.db.session() as conn:
+            signer = self.db.fetchone(conn, "SELECT public_key_b64,state FROM devices WHERE device_id=?", (actor,))
+        if not signer or signer["state"] != "ACTIVE": raise ApiError(401,"mutation signer is not active")
+        try:
+            public_key, derived_id = p256_public_key(signer["public_key_b64"])
+            if derived_id != actor: raise ValueError("device key binding mismatch")
+            public_key.verify(b64u_decode(mutation_signature), signed_bytes, ec.ECDSA(hashes.SHA256()))
+        except (ValueError, InvalidSignature, TypeError):
+            raise ApiError(401,"invalid message mutation signature")
+        ciphertext = data.get("ciphertext")
+        if kind == "EDIT":
+            try:
+                raw=b64u_decode(ciphertext)
+                if not raw or len(raw)>MAX_MESSAGE_CIPHERTEXT: raise ValueError()
+            except Exception: raise ApiError(400,"edit ciphertext invalid")
+        else: ciphertext = None
+        with self.db.session(write=True) as conn:
+            self._lock_group_event_stream(conn, group_id)
+            member = require_member(self.db, conn, group_id, actor)
+            message = self.db.fetchone(conn,"SELECT * FROM messages WHERE group_id=? AND message_id=?",(group_id,message_id))
+            if not message: raise ApiError(404,"message not found")
+            if message["deleted_at"] is not None: raise ApiError(410,"message already deleted")
+            if message["expires_at"] and message["expires_at"] <= now_s(): raise ApiError(410,"message expired")
+            if expected != message["revision"]: raise ApiError(409,"stale message revision",{"currentRevision":message["revision"]})
+            if kind == "EDIT" and actor != message["author_device_id"]: raise ApiError(403,"only the author may edit")
+            if kind == "DELETE" and actor != message["author_device_id"] and member["role"] not in ("owner","manager"):
+                raise ApiError(403,"author or moderator authority required")
+            revision = expected + 1; current = now_s()
+            if kind == "EDIT":
+                cur = self.db.execute(conn,"UPDATE messages SET ciphertext_b64=?,revision=?,updated_at=? WHERE group_id=? AND message_id=? AND revision=? AND deleted_at IS NULL",
+                    (ciphertext,revision,current,group_id,message_id,expected))
+            else:
+                cur = self.db.execute(conn,"UPDATE messages SET ciphertext_b64='',deleted_at=?,revision=?,updated_at=? WHERE group_id=? AND message_id=? AND revision=? AND deleted_at IS NULL",
+                    (current,revision,current,group_id,message_id,expected))
+            if cur.rowcount != 1: raise ApiError(409,"concurrent message mutation")
+            self.db.execute(conn,
+                "INSERT INTO message_events(group_id,message_id,event_type,actor_device_id,revision,ciphertext_b64,request_signature_b64,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                (group_id,message_id,kind,actor,revision,ciphertext,signature,current))
+            audit(self.db,conn,group_id,actor,"MESSAGE_"+kind,message_id,signature)
+        return {"messageId":message_id,"revision":revision,"kind":kind}
+
+    def _expire_messages(self, conn, group_id):
+        current=now_s()
+        due=self.db.fetchall(conn,"SELECT message_id,revision FROM messages WHERE group_id=? AND deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at<=?",(group_id,current))
+        for item in due:
+            revision=item["revision"]+1
+            self.db.execute(conn,"UPDATE messages SET ciphertext_b64='',deleted_at=?,revision=?,updated_at=? WHERE group_id=? AND message_id=? AND deleted_at IS NULL",
+                (current,revision,current,group_id,item["message_id"]))
+            self.db.execute(conn,"INSERT INTO message_events(group_id,message_id,event_type,actor_device_id,revision,created_at) VALUES(?,?,?,?,?,?)",
+                (group_id,item["message_id"],"EXPIRE","_system",revision,current))
+
+    def _group_events(self, actor, group_id, after):
+        with self.db.session(write=True) as conn:
+            self._lock_group_event_stream(conn, group_id)
+            require_member(self.db,conn,group_id,actor)
+            membership = self.db.fetchone(conn,
+                "SELECT joined_after_seq FROM group_members WHERE group_id=? AND device_id=? AND state='ACTIVE'",
+                (group_id,actor))
+            if not membership:
+                raise ApiError(403, "active group membership required")
+            visible_after = max(int(after), int(membership["joined_after_seq"] or 0))
+            self._expire_messages(conn,group_id)
+            rows=self.db.fetchall(conn,
+                "SELECT e.seq,e.message_id,e.event_type,e.actor_device_id,e.revision,e.ciphertext_b64,e.created_at "
+                "FROM message_events e WHERE e.group_id=? AND e.seq>? ORDER BY e.seq LIMIT 1000",
+                (group_id,visible_after))
+        return rows
+
+    def _create_proposal(self, actor, signature, group_id, data):
+        proposal_id=data.get("proposalId"); kind=data.get("kind","GOVERNANCE"); title=data.get("title"); payload_hash=data.get("payloadHash")
+        if not isinstance(proposal_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",proposal_id): raise ApiError(400,"invalid proposalId")
+        if kind not in ("GOVERNANCE","ARBITRATION"): raise ApiError(400,"invalid proposal kind")
+        if not isinstance(title,str) or not 1<=len(title)<=180: raise ApiError(400,"title required (max 180)")
+        if not isinstance(payload_hash,str) or not re.fullmatch(r"[a-f0-9]{64}",payload_hash): raise ApiError(400,"payloadHash must be SHA-256 hex")
+        try: ends_at=int(data.get("endsAt"))
+        except Exception: raise ApiError(400,"endsAt required")
+        if ends_at <= now_s()+30 or ends_at > now_s()+30*86400: raise ApiError(400,"proposal deadline must be 30 seconds to 30 days")
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            group=self.db.fetchone(conn,"SELECT quorum_percent FROM mesh_groups WHERE group_id=?",(group_id,))
+            if kind == "ARBITRATION":
+                eligible=data.get("arbitrators")
+                if not isinstance(eligible,list) or len(set(eligible))!=len(eligible) or len(eligible)<3 or len(eligible)>21 or len(eligible)%2==0:
+                    raise ApiError(400,"arbitration requires an odd panel of 3..21 devices")
+                for did in eligible:
+                    member=require_member(self.db,conn,group_id,did)
+                    if member["role"] not in ("owner","manager","arbitrator"):
+                        raise ApiError(403,"arbitration panel includes an ineligible member")
+            else:
+                eligible=[r["device_id"] for r in self.db.fetchall(conn,"SELECT device_id FROM group_members WHERE group_id=? AND state='ACTIVE' ORDER BY device_id",(group_id,))]
+            if actor not in eligible: raise ApiError(403,"proposer is not eligible in the voter snapshot")
+            self.db.execute(conn,
+                "INSERT INTO proposals(proposal_id,group_id,kind,author_device_id,title,payload_hash,eligible_json,quorum_percent,ends_at,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,'OPEN',?)",
+                (proposal_id,group_id,kind,actor,title,payload_hash,json.dumps(eligible,separators=(",",":")),group["quorum_percent"],ends_at,now_s()))
+            audit(self.db,conn,group_id,actor,"PROPOSAL_CREATE",proposal_id,signature)
+        return {"proposalId":proposal_id,"kind":kind,"eligible":eligible,"quorumPercent":group["quorum_percent"],"endsAt":ends_at,"status":"OPEN"}
+
+    def _cast_vote(self, actor, signature, group_id, proposal_id, data):
+        choice=data.get("choice")
+        if choice not in ("YES","NO","ABSTAIN"): raise ApiError(400,"choice must be YES, NO or ABSTAIN")
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            proposal=self.db.fetchone(conn,"SELECT * FROM proposals WHERE proposal_id=? AND group_id=?",(proposal_id,group_id))
+            if not proposal: raise ApiError(404,"proposal not found")
+            if proposal["status"]!="OPEN" or now_s()>proposal["ends_at"]: raise ApiError(409,"proposal is not open")
+            if actor not in json.loads(proposal["eligible_json"]): raise ApiError(403,"device not in frozen voter snapshot")
+            try:
+                self.db.execute(conn,"INSERT INTO votes(proposal_id,device_id,choice,signature_b64,created_at) VALUES(?,?,?,?,?)",
+                    (proposal_id,actor,choice,signature,now_s()))
+            except Exception:
+                raise ApiError(409,"device already voted; votes are immutable")
+            audit(self.db,conn,group_id,actor,"PROPOSAL_VOTE",proposal_id,signature)
+            updated=finalize_proposal(self.db,conn,proposal_id,now_s())
+        return {"proposalId":proposal_id,"choice":choice,"status":updated["status"],"yes":updated["yes_count"],"no":updated["no_count"],"abstain":updated["abstain_count"],"decidedAt":updated["decided_at"]}
+
+    def _list_proposals(self, actor, group_id):
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            items=self.db.fetchall(conn,"SELECT proposal_id FROM proposals WHERE group_id=? ORDER BY created_at DESC LIMIT 200",(group_id,))
+            result=[]
+            for item in items:
+                proposal=finalize_proposal(self.db,conn,item["proposal_id"],now_s())
+                # Expose only the requesting member's own immutable choice, not other voters' identities.
+                own_vote=self.db.fetchone(conn,"SELECT choice FROM votes WHERE proposal_id=? AND device_id=?",
+                    (item["proposal_id"],actor))
+                row=dict(proposal)
+                row["my_vote"]=own_vote["choice"] if own_vote else None
+                result.append(row)
+            return result
+
+    def _configure_gateway(self, actor, signature, group_id, data):
+        enabled=data.get("enabled"); quota=data.get("dailyQuotaBytes",0)
+        if not isinstance(enabled,bool): raise ApiError(400,"enabled boolean required")
+        # Accept only a JSON integer. Python bool is an int subclass and float/string
+        # coercion would silently turn malformed policy input into a different quota.
+        if type(quota) is not int: raise ApiError(400,"dailyQuotaBytes must be a JSON integer")
+        if quota<0 or quota>1_000_000_000_000: raise ApiError(400,"invalid daily quota")
+        if enabled and quota<1_048_576: raise ApiError(400,"minimum enabled group quota is 1 MiB")
+        with self.db.session(write=True) as conn:
+            member=require_member(self.db,conn,group_id,actor); require_owner(member)
+            # Serialize quota changes with credential issuance, which takes the same group row lock.
+            group=self.db.fetchone(conn,"SELECT group_id FROM mesh_groups WHERE group_id=?" + (" FOR UPDATE" if self.db.postgres else ""),(group_id,))
+            if not group: raise ApiError(404,"group not found")
+            current=now_s(); day_start=current-(current%86400)
+            committed=self.db.fetchone(conn,
+                "SELECT COALESCE(SUM(bytes_up+bytes_down),0) AS total FROM gateway_sessions WHERE group_id=? AND created_at>=?",
+                (group_id,day_start))["total"]
+            reserved=self.db.fetchone(conn,
+                "SELECT COALESCE(SUM(max_bytes-bytes_up-bytes_down),0) AS total FROM gateway_sessions WHERE group_id=? AND state IN ('ACTIVE','IN_USE') AND expires_at>?",
+                (group_id,current))["total"]
+            committed_bytes=int(committed or 0); reserved_bytes=int(reserved or 0)
+            if enabled and quota < committed_bytes + reserved_bytes:
+                raise ApiError(409,"new quota cannot be lower than today's committed usage plus outstanding session reservations",
+                    {"committedBytes":committed_bytes,"reservedBytes":reserved_bytes,
+                     "minimumQuotaBytes":committed_bytes+reserved_bytes})
+            self.db.execute(conn,"UPDATE mesh_groups SET gateway_enabled=?,gateway_quota_bytes=? WHERE group_id=?",
+                (enabled,quota,group_id))
+            # Unclaimed tokens are revoked whenever the owner changes gateway policy. Already
+            # claimed sessions keep their original byte reservation and are allowed to drain;
+            # their reservation remains included in the quota floor above.
+            revoked=self.db.execute(conn,
+                "UPDATE gateway_sessions SET state='EXPIRED' WHERE group_id=? AND state='ACTIVE'",
+                (group_id,)).rowcount
+            audit(self.db,conn,group_id,actor,"GATEWAY_CONFIG",str(quota),signature)
+        return {"groupId":group_id,"enabled":enabled,"dailyQuotaBytes":quota,
+                "committedBytes":committed_bytes,"reservedBytes":reserved_bytes,
+                "revokedUnclaimedSessions":max(0,int(revoked or 0)),
+                "inUseSessionsDrain":True}
+
+    def _gateway_credentials(self, actor, group_id):
+        if os.environ.get("MESHNET_GATEWAY_ENABLED","false").lower()!="true": raise ApiError(503,"internet gateway is disabled by operator")
+        secret=os.environ.get("MESHNET_GATEWAY_TOKEN_SECRET","")
+        if len(secret)<32: raise ApiError(503,"gateway token secret is not configured")
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            group=self.db.fetchone(conn,"SELECT gateway_enabled,gateway_quota_bytes FROM mesh_groups WHERE group_id=?" + (" FOR UPDATE" if self.db.postgres else ""),(group_id,))
+            if not group or not group["gateway_enabled"]: raise ApiError(403,"group internet gateway is not enabled")
+            current=now_s(); day_start=current-(current%86400)
+            committed=self.db.fetchone(conn,"SELECT COALESCE(SUM(bytes_up+bytes_down),0) AS total FROM gateway_sessions WHERE group_id=? AND created_at>=?",(group_id,day_start))["total"]
+            reserved=self.db.fetchone(conn,"SELECT COALESCE(SUM(max_bytes-bytes_up-bytes_down),0) AS total FROM gateway_sessions WHERE group_id=? AND state IN ('ACTIVE','IN_USE') AND expires_at>?",(group_id,current))["total"]
+            remaining=int(group["gateway_quota_bytes"])-int(committed)-int(reserved)
+            if remaining<=0: raise ApiError(429,"daily group gateway quota exhausted")
+            cap=min(remaining,int(os.environ.get("MESHNET_GATEWAY_SESSION_MAX_BYTES","104857600")))
+            expires=current+int(os.environ.get("MESHNET_GATEWAY_TOKEN_TTL","300"))
+            session_id=b64u(secrets.token_bytes(18))
+            self.db.execute(conn,"INSERT INTO gateway_sessions(session_id,group_id,device_id,max_bytes,expires_at,created_at,state) VALUES(?,?,?,?,?,?,'ACTIVE')",
+                (session_id,group_id,actor,cap,expires,current))
+        payload=json_bytes({"v":1,"sid":session_id,"sub":actor,"gid":group_id,"exp":expires,"maxBytes":cap})
+        token=b64u(payload)+"."+b64u(hmac.new(secret.encode(),payload,hashlib.sha256).digest())
+        tls_enabled=os.environ.get("MESHNET_GATEWAY_TLS_ENABLED","false").lower()=="true"
+        return {"proxy":os.environ.get("MESHNET_GATEWAY_HOST","localhost")+":"+os.environ.get("MESHNET_GATEWAY_PORT","3128"),"token":token,"expiresAt":expires,"maxBytes":cap,"protocol":"HTTP CONNECT over TLS (TCP 80/443 only)" if tls_enabled else "HTTP CONNECT (TCP 80/443 only; private interface only)"}
+
+    def _gateway_claim(self, raw: bytes):
+        secret=os.environ.get("MESHNET_GATEWAY_INGEST_SECRET","")
+        supplied=self.headers.get("X-Gateway-Signature","")
+        expected=hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest() if len(secret)>=32 else ""
+        if not expected or not hmac.compare_digest(supplied,expected): raise ApiError(401,"invalid gateway claim signature")
+        data=self._json(raw)
+        sid=str(data.get("sessionId",""))
+        with self.db.session(write=True) as conn:
+            sess=self.db.fetchone(conn,"SELECT * FROM gateway_sessions WHERE session_id=?" + (" FOR UPDATE" if self.db.postgres else ""),(sid,))
+            if not sess or sess["state"]!="ACTIVE" or sess["expires_at"]<now_s():
+                raise ApiError(409,"gateway session is unavailable")
+            if data.get("groupId")!=sess["group_id"] or data.get("deviceId")!=sess["device_id"]:
+                raise ApiError(403,"gateway claim binding mismatch")
+            cur=self.db.execute(conn,"UPDATE gateway_sessions SET state='IN_USE' WHERE session_id=? AND state='ACTIVE'",(sid,))
+            if cur.rowcount!=1: raise ApiError(409,"gateway token already claimed")
+        return {"claimed":True,"sessionId":sid}
+
+    def _gateway_usage(self, raw: bytes):
+        secret=os.environ.get("MESHNET_GATEWAY_INGEST_SECRET","")
+        supplied=self.headers.get("X-Gateway-Signature","")
+        expected=hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest() if len(secret)>=32 else ""
+        if not expected or not hmac.compare_digest(supplied,expected): raise ApiError(401,"invalid gateway report signature")
+        data=self._json(raw)
+        sid=data.get("sessionId")
+        seq=data.get("sequence")
+        up=data.get("bytesUp")
+        down=data.get("bytesDown")
+        finished=data.get("finished",False)
+        # Do not coerce JSON strings/floats/bools into counters. In particular,
+        # bool("false") is True in Python and could prematurely close a quota session.
+        if (not isinstance(sid,str) or type(seq) is not int or type(up) is not int
+                or type(down) is not int or type(finished) is not bool):
+            raise ApiError(400,"invalid gateway usage report types")
+        event_id=f"{sid}:{seq}"
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,64}",sid) or seq<1 or up<0 or down<0:
+            raise ApiError(400,"invalid usage counters")
+        with self.db.session(write=True) as conn:
+            sess=self.db.fetchone(conn,"SELECT * FROM gateway_sessions WHERE session_id=?" + (" FOR UPDATE" if self.db.postgres else ""),(sid,))
+            if not sess: raise ApiError(404,"gateway session not found")
+            if data.get("groupId")!=sess["group_id"] or data.get("deviceId")!=sess["device_id"]: raise ApiError(403,"usage report session binding mismatch")
+            if seq==sess["last_sequence"] and up==sess["bytes_up"] and down==sess["bytes_down"]:
+                return {"accepted":True,"idempotent":True,"totalBytes":up+down,"finished":sess["state"]=="FINISHED"}
+            if sess["state"]!="IN_USE" or sess["expires_at"]<now_s(): raise ApiError(409,"gateway session is not claimed, expired or closed")
+            if seq<=sess["last_sequence"]: raise ApiError(409,"usage sequence replay")
+            if up<int(sess["bytes_up"]) or down<int(sess["bytes_down"]): raise ApiError(409,"usage counters cannot decrease")
+            total=up+down
+            if total>int(sess["max_bytes"]): raise ApiError(429,"reported usage exceeds reserved quota")
+            self.db.execute(conn,"INSERT INTO gateway_usage_events(event_id,session_id,group_id,device_id,bytes_up,bytes_down,sequence,signature_b64,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                (event_id,sid,sess["group_id"],sess["device_id"],up,down,seq,supplied,now_s()))
+            self.db.execute(conn,"UPDATE gateway_sessions SET bytes_up=?,bytes_down=?,last_sequence=?,state=? WHERE session_id=?",
+                (up,down,seq,"FINISHED" if finished else "IN_USE",sid))
+        return {"accepted":True,"idempotent":False,"totalBytes":total,"finished":finished}
+
+    def _ingest_settlement(self, raw: bytes):
+        secret=os.environ.get("MESHNET_SETTLEMENT_INGEST_SECRET","")
+        supplied=self.headers.get("X-Settlement-Signature","")
+        expected=hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest() if len(secret)>=32 else ""
+        if not expected or not hmac.compare_digest(supplied,expected): raise ApiError(401,"invalid settlement worker signature")
+        data=self._json(raw)
+        program_id=os.environ.get("MESHNET_ESCROW_PROGRAM_ID","")
+        mint_expected=os.environ.get("MESHNET_ESCROW_USDC_MINT","")
+        if not program_id or data.get("programId")!=program_id: raise ApiError(403,"settlement program ID mismatch")
+        if not mint_expected or data.get("mint")!=mint_expected: raise ApiError(403,"settlement mint mismatch")
+        order=str(data.get("orderPda","")); tx=str(data.get("txSignature","")); status=data.get("status")
+        amount=data.get("amountBaseUnits")
+        slot=data.get("slot")
+        block_time=data.get("blockTime",0)
+        if type(amount) is not int or type(slot) is not int or type(block_time) is not int:
+            raise ApiError(400,"settlement amounts, slot and blockTime must be JSON integers")
+        if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}",order) or not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,100}",tx):
+            raise ApiError(400,"invalid Solana order/signature")
+        if status not in ("RELEASED","REFUNDED") or amount<=0 or slot<=0:
+            raise ApiError(400,"invalid terminal settlement event")
+        with self.db.session(write=True) as conn:
+            old=self.db.fetchone(conn,"SELECT * FROM settlement_events WHERE tx_signature=? OR order_pda=?",(tx,order))
+            if old:
+                if old["tx_signature"]==tx and old["order_pda"]==order and old["status"]==status and int(old["amount_base_units"])==amount:
+                    return {"accepted":True,"idempotent":True,"status":status,"orderPda":order}
+                raise ApiError(409,"order or transaction already has a different terminal settlement")
+            self.db.execute(conn,"INSERT INTO settlement_events(tx_signature,order_pda,program_id,status,amount_base_units,slot,block_time,mint,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                (tx,order,program_id,status,amount,slot,block_time,mint_expected,now_s()))
+        return {"accepted":True,"idempotent":False,"status":status,"orderPda":order,"txSignature":tx}
+
+    def _settlement_status(self, actor, order_pda):
+        with self.db.session() as conn:
+            row=self.db.fetchone(conn,"SELECT tx_signature,order_pda,program_id,status,amount_base_units,slot,block_time,mint,created_at FROM settlement_events WHERE order_pda=?",(order_pda,))
+        if not row: raise ApiError(404,"no finalized escrow settlement indexed for this order")
+        # BIGINT token amounts must cross JSON as decimal text to avoid JavaScript IEEE-754 rounding.
+        result=dict(row)
+        result["amount_base_units"]=str(result["amount_base_units"])
+        return result
+
+    def _turn_credentials(self, actor, group_id):
+        with self.db.session() as conn: require_member(self.db,conn,group_id,actor)
+        secret=os.environ.get("MESHNET_TURN_SHARED_SECRET","")
+        host=os.environ.get("MESHNET_TURN_HOST","")
+        if len(secret)<32 or not host: raise ApiError(503,"TURN service is not configured")
+        ttl=min(3600,max(60,int(os.environ.get("MESHNET_TURN_CREDENTIAL_TTL","600"))))
+        expiry=now_s()+ttl
+        username=f"{expiry}:{actor}"
+        password=base64.b64encode(hmac.new(secret.encode(),username.encode(),hashlib.sha1).digest()).decode("ascii")
+        urls=[f"turn:{host}:3478?transport=udp",f"turn:{host}:3478?transport=tcp"]
+        if os.environ.get("MESHNET_TURN_TLS_ENABLED","false").lower()=="true": urls.append(f"turns:{host}:5349?transport=tcp")
+        return {"iceServers":[{"urls":urls,"username":username,"credential":password}],"expiresAt":expiry}
+
+    def _maybe_websocket(self):
+        parts=urllib.parse.urlsplit(self.path)
+        match=re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/calls/([A-Za-z0-9_-]{8,96})/signal",parts.path)
+        if not match or self.headers.get("Upgrade","").lower()!="websocket": return False
+        device, _=self._auth(b"")
+        with self.db.session() as conn: require_member(self.db,conn,match.group(1),device)
+        key=self.headers.get("Sec-WebSocket-Key","")
+        if not key or self.headers.get("Sec-WebSocket-Version")!="13":
+            self._respond(400,{"error":"invalid websocket handshake"}); return True
+        try: decoded=base64.b64decode(key,validate=True)
+        except Exception: self._respond(400,{"error":"invalid websocket key"}); return True
+        if len(decoded)!=16: self._respond(400,{"error":"invalid websocket key"}); return True
+        accept=base64.b64encode(hashlib.sha1((key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.send_response(101,"Switching Protocols")
+        self.send_header("Upgrade","websocket"); self.send_header("Connection","Upgrade"); self.send_header("Sec-WebSocket-Accept",accept)
+        self.end_headers()
+        self.wfile.flush()
+        self._websocket_loop(match.group(1),match.group(2),device)
+        return True
+
+    def _websocket_loop(self, group_id, room_id, device_id):
+        peer=WebSocketPeer(self,group_id,room_id,device_id); key=(group_id,room_id)
+        with ROOMS_LOCK: ROOMS.setdefault(key,set()).add(peer)
+        try:
+            while True:
+                opcode,payload=read_ws_frame(self.rfile)
+                if opcode is None: break
+                if opcode==8: break
+                if opcode==9:
+                    # Respond to pings to keep idle mobile networks alive.
+                    frame=bytes([0x8A,len(payload)])+payload
+                    self.wfile.write(frame); self.wfile.flush(); continue
+                if opcode!=1: continue
+                try:
+                    with self.db.session() as conn:
+                        require_member(self.db, conn, group_id, device_id)
+                except ApiError:
+                    break
+                try:
+                    data=json.loads(payload.decode("utf-8"))
+                    kind=data.get("type"); target=data.get("to"); content=data.get("payload")
+                    if kind not in ("offer","answer","ice","hangup") or not isinstance(content,(dict,str,type(None))): continue
+                    if len(payload)>MAX_SIGNAL_BYTES: continue
+                    outgoing={"type":kind,"from":device_id,"payload":content,"at":now_s()}
+                    if target is not None and not isinstance(target,str): continue
+                except Exception: continue
+                with ROOMS_LOCK:
+                    peers=list(ROOMS.get(key,set()))
+                for other in peers:
+                    if other is peer or (target and target!=other.device_id): continue
+                    other.send(outgoing)
+        finally:
+            peer.closed=True
+            with ROOMS_LOCK:
+                peers=ROOMS.get(key)
+                if peers:
+                    peers.discard(peer)
+                    if not peers: ROOMS.pop(key,None)
+
+    def _send_error(self, exc: ApiError):
+        try: self._respond(exc.status,{"error":exc.message,**exc.extra})
+        except OSError: pass
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads=True
+    allow_reuse_address=True
+    def __init__(self,address,handler):
+        self.db=DB
+        super().__init__(address,handler)
+
+
+def main():
+    DB.initialize()
+    host=os.environ.get("MESHNET_BIND_HOST","0.0.0.0")
+    port=int(os.environ.get("MESHNET_CONTROL_PLANE_PORT","8080"))
+    print(f"MeshNet control plane listening on {host}:{port} ({'postgres' if DB.postgres else 'sqlite'})",flush=True)
+    Server((host,port),Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

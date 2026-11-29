@@ -22,7 +22,16 @@ class MeshFileTransfer(
     private val sendMessage: (String) -> Boolean,
     private val onEvent: (String) -> Unit,
     private val canQueueBatch: (Int) -> Boolean = { true },
-    private val onCompleted: (File) -> Unit = {}
+    private val onCompleted: (File) -> Unit = {},
+    /** Directed transport used for requested library downloads; default is fail-closed. */
+    private val sendMessageTo: (String, String) -> Boolean = { _, _ -> false },
+    private val localNodeId: String? = null,
+    /** Called at manifest, chunk, completion and read/export boundaries; unknown public transfers may pass. */
+    private val authorizeIncoming: (origin: String?, digest: String, permission: String) -> Boolean = { _, _, _ -> true },
+    /** Private transfers are authorized against the immutable plaintext content ID, not the envelope digest. */
+    private val authorizePrivateIncoming: (origin: String?, fileId: String, permission: String) -> Boolean = { _, _, _ -> false },
+    /** Converts a validated recipient envelope into plaintext only after the current READ/DOWNLOAD grant is checked. */
+    private val decryptPrivateEnvelope: (fileId: String, origin: String?, envelope: ByteArray) -> ByteArray? = { _, _, _ -> null }
 ) {
     private data class Incoming(
         val name: String,
@@ -33,11 +42,13 @@ class MeshFileTransfer(
         val meta: File,
         val received: BitSet,
         var handle: RandomAccessFile?,
+        val sourceNodeId: String? = null,
+        val privateFileId: String? = null,
         var lastAckNext: Int = 0,
         var unackedChunks: Int = 0
     )
 
-    private class SenderAck {
+    private class SenderAck(val expectedOrigin: String?) {
         val lock = java.lang.Object()
         var hasAck = false
         var nextChunk = 0
@@ -48,12 +59,13 @@ class MeshFileTransfer(
     private val activeSends = ConcurrentHashMap.newKeySet<String>()
     private val activeSendThreads = ConcurrentHashMap<String, Thread>()
     private val activeTransferIdFiles = ConcurrentHashMap<String, File>()
+    private val activeSendDestinations = ConcurrentHashMap<String, String>()
     private val root = File(context.filesDir, "meshnet-received").apply {
         mkdirs()
         listFiles()?.filter {
             (it.name.endsWith(".part") || it.name.endsWith(".meta") ||
-                it.name.endsWith(".meta.tmp") || it.name.endsWith(".cancelled") ||
-                it.name.endsWith(".cancelled.tmp")) &&
+                it.name.endsWith(".meta.tmp") || it.name.endsWith(".plain.tmp") ||
+                it.name.endsWith(".cancelled") || it.name.endsWith(".cancelled.tmp")) &&
                 System.currentTimeMillis() - it.lastModified() > PARTIAL_TTL_MS
         }?.forEach { it.delete() }
     }
@@ -65,8 +77,53 @@ class MeshFileTransfer(
         }?.forEach { it.delete() }
     }
 
-    fun send(uri: Uri): Boolean {
-        val name = compactName(queryName(uri).replace(Regex("[^A-Za-z0-9._-]"), "_"))
+    init {
+        require(localNodeId == null || localNodeId.matches(Regex("[A-Za-z0-9_-]{16,32}"))) {
+            "Invalid local MeshNet node identity for file transfer"
+        }
+    }
+
+    fun send(uri: Uri): Boolean = sendInternal(null, uri)
+
+    /** Send a file to exactly one mesh node. This is routed unicast, not E2E confidentiality. */
+    fun sendTo(destination: String, uri: Uri): Boolean {
+        require(destination.matches(Regex("[A-Za-z0-9_-]{16,32}"))) { "Invalid file-transfer destination" }
+        return sendInternal(destination, uri)
+    }
+
+    /**
+     * Sends an already-encrypted recipient envelope. The receiver authorizes the transfer
+     * against [fileId] (the plaintext SHA-256), decrypts it after full integrity verification,
+     * and never publishes the envelope bytes as a received file.
+     */
+    fun sendPrivateTo(destination: String, fileId: String, uri: Uri, displayName: String): Boolean {
+        require(destination.matches(Regex("[A-Za-z0-9_-]{16,32}"))) { "Invalid file-transfer destination" }
+        require(fileId.matches(Regex("[a-f0-9]{64}"))) { "Invalid private-file content ID" }
+        require(displayName.isNotBlank() && displayName.length <= 128) { "Invalid private-file display name" }
+        // Do not let an internal caller label an arbitrary file as a private envelope.
+        // The signed direct sender identity, envelope owner, immutable file hash and recipient
+        // must agree before the first manifest is emitted.
+        val encoded = readBounded(uri, MAX_FILE_BYTES) ?: return false
+        val envelope = try {
+            com.meshnet.app.roadmap.PrivateContentEnvelopeCodec.decode(encoded)
+        } finally {
+            encoded.fill(0)
+        } ?: return false
+        if (localNodeId == null || envelope.fileId != fileId ||
+            envelope.ownerId != localNodeId || envelope.recipientId != destination
+        ) {
+            onEvent("Private file send rejected: envelope owner, recipient or content ID does not match this transfer")
+            return false
+        }
+        return sendInternal(destination, uri, fileId, displayName)
+    }
+
+    private fun sendInternal(
+        destination: String?, uri: Uri,
+        privateFileId: String? = null,
+        displayName: String? = null
+    ): Boolean {
+        val name = compactName((displayName ?: queryName(uri)).replace(Regex("[^A-Za-z0-9._-]"), "_"))
             .let { if (it.isBlank() || it == "." || it == "..") "mesh-file.bin" else it }
         val inspected = inspect(uri)
         require(inspected.first in 1..MAX_FILE_BYTES.toLong()) {
@@ -74,12 +131,13 @@ class MeshFileTransfer(
         }
         val size = inspected.first.toInt()
         val digest = inspected.second
-        val id = transferIdFor(digest, name)
+        val id = transferIdFor(digest, name, destination)
         if (!activeSends.add(id)) {
             onEvent("File transfer $id is already active on this device")
             return false
         }
-        val ackState = senderAcks.computeIfAbsent(id) { SenderAck() }
+        val ackState = senderAcks.computeIfAbsent(id) { SenderAck(destination) }
+        if (destination != null) activeSendDestinations[id] = destination
         activeSendThreads[id] = Thread.currentThread()
         try {
             val count = (size + CHUNK_BYTES - 1) / CHUNK_BYTES
@@ -97,7 +155,12 @@ class MeshFileTransfer(
                 onEvent("File not started: the durable outbox has no room for its manifest")
                 return false
             }
-            if (!sendMessage("~F2M|$id|$size|$count|$digest|$safeName")) {
+            val manifest = if (privateFileId == null) {
+                "~F2M|$id|$size|$count|$digest|$safeName"
+            } else {
+                "~F2M|$id|$size|$count|$digest|$safeName|E2EE|$privateFileId"
+            }
+            if (!sendPayload(destination, manifest)) {
                 onEvent("File manifest could not be queued")
                 return false
             }
@@ -121,7 +184,7 @@ class MeshFileTransfer(
                 var ack: Int? = null
                 var retry = 0
                 while (ack == null && retry <= MAX_WINDOW_RETRIES) {
-                    if (!sendWindow(uri, id, size, count, next, end)) {
+                    if (!sendWindow(destination, uri, id, size, count, next, end)) {
                         onEvent("File transfer $id paused at chunk $next/$count: source changed or a chunk could not be queued")
                         return false
                     }
@@ -159,6 +222,7 @@ class MeshFileTransfer(
             activeSends.remove(id)
             activeSendThreads.remove(id, Thread.currentThread())
             activeTransferIdFiles.remove(id)
+            activeSendDestinations.remove(id)
             senderAcks.remove(id, ackState)
         }
     }
@@ -171,7 +235,10 @@ class MeshFileTransfer(
             return false
         }
         active.forEach { (id, thread) ->
-            runCatching { sendMessage("~F2X|$id") }
+            runCatching {
+                val destination = activeSendDestinations[id]
+                if (destination == null) sendMessage("~F2X|$id") else sendPayload(destination, "~F2X|$id")
+            }
             activeTransferIdFiles.remove(id)?.let { mapping ->
                 if (mapping.isFile && runCatching { mapping.readText().trim() == id }.getOrDefault(false)) {
                     mapping.delete()
@@ -185,6 +252,7 @@ class MeshFileTransfer(
 
     /** Only files with a durable completion marker are exposed to the UI. */
     fun receivedFiles(): List<File> = completedRecords()
+        .filter { (marker, _) -> completedRecordAuthorized(marker) }
         .map { it.second }
         .sortedByDescending { it.lastModified() }
 
@@ -206,20 +274,29 @@ class MeshFileTransfer(
     }
 
     @Synchronized
-    fun accept(message: String): Boolean {
+    fun accept(message: String): Boolean = accept(null, message)
+
+    @Synchronized
+    fun accept(origin: String?, message: String): Boolean {
         if (!message.startsWith("~F2")) return false
+        if (origin != null && !origin.matches(Regex("[A-Za-z0-9_-]{16,32}"))) return true
         val fields = message.split('|')
         return when (fields.firstOrNull()) {
-            "~F2M" -> receiveManifest(fields)
-            "~F2C" -> receiveChunk(fields)
-            "~F2A" -> receiveAck(fields)
-            "~F2X" -> cancelIncoming(fields)
+            "~F2M" -> receiveManifest(fields, origin)
+            "~F2C" -> receiveChunk(fields, origin)
+            "~F2A" -> receiveAck(fields, origin)
+            "~F2X" -> cancelIncoming(fields, origin)
             else -> true
         }
     }
 
-    private fun receiveManifest(fields: List<String>): Boolean {
-        if (fields.size != 6) return true
+    private fun receiveManifest(fields: List<String>, origin: String?): Boolean {
+        val privateFileId = when {
+            fields.size == 6 -> null
+            fields.size == 8 && fields[6] == "E2EE" -> fields[7]
+            else -> return true
+        }
+        if (privateFileId != null && !privateFileId.matches(Regex("[a-f0-9]{64}"))) return true
         val id = fields[1]
         if (!validTransferId(id)) return true
         val cancellationMarker = File(root, "$id.cancelled")
@@ -237,6 +314,11 @@ class MeshFileTransfer(
             count != (size + CHUNK_BYTES - 1) / CHUNK_BYTES ||
             !digest.matches(Regex("[A-Za-z0-9_-]{43}"))
         ) return true
+        if (!isAuthorizedTransfer(origin, digest, "READ", privateFileId) ||
+            !isAuthorizedTransfer(origin, digest, "DOWNLOAD", privateFileId)) {
+            onEvent("Rejected private file manifest without a current owner grant and recipient approval")
+            return true
+        }
 
         val decodedName = try {
             String(Base64.decode(fields[5], Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
@@ -245,13 +327,21 @@ class MeshFileTransfer(
             .let { if (it.isBlank() || it == "." || it == "..") "mesh-file.bin" else it }
 
         incoming[id]?.let { existing ->
+            if (existing.sourceNodeId != origin) {
+                onEvent("Rejected file manifest $id from a different sender than the active transfer")
+                return true
+            }
             if (existing.name == name && existing.size == size &&
-                existing.chunks == count && existing.digest == digest
+                existing.chunks == count && existing.digest == digest && existing.privateFileId == privateFileId
             ) {
                 if (existing.received.cardinality() == existing.chunks) {
                     finishIfComplete(id, existing)
+                    if (incoming[id] === existing) {
+                        existing.lastAckNext = (existing.chunks - 1).coerceAtLeast(0)
+                        sendAck(id, existing.lastAckNext, existing.sourceNodeId)
+                    }
                 } else {
-                    sendAck(id, existing.lastAckNext)
+                    sendAck(id, existing.lastAckNext, existing.sourceNodeId)
                 }
                 return true
             }
@@ -269,20 +359,27 @@ class MeshFileTransfer(
             val completedFileIsValid = completedFile != null &&
                 completedFile.parentFile == root.canonicalFile &&
                 completedFile.isFile &&
-                completedFile.length() == size.toLong() &&
-                runCatching { digestFile(completedFile) }.getOrNull() == digest
-            if (completed?.optInt("size") == size &&
-                completed.optString("digest") == digest &&
-                completed.optString("name") == name &&
-                completedFileIsValid
-            ) {
-                sendAck(id, count)
+                completedFile.length() == completed?.optLong("size", -1L) &&
+                runCatching { digestFile(completedFile) }.getOrNull() == completed?.optString("digest")
+            if (completedFileIsValid) {
+                val completedOrigin = completed?.optString("origin")?.takeIf { it.isNotBlank() }
+                val sameTransfer = if (privateFileId != null) {
+                    completed?.optInt("transferSize", -1) == size &&
+                        completed.optString("transferDigest") == digest &&
+                        completed.optString("privateFileId") == privateFileId &&
+                        completed.optString("name") == name && completedOrigin == origin
+                } else {
+                    completed?.optInt("size") == size && completed.optString("digest") == digest &&
+                        completed.optString("name") == name && completedOrigin == origin
+                }
+                if (sameTransfer) sendAck(id, count, origin)
+                else onEvent("Rejected manifest that conflicts with completed transfer ID $id")
                 return true
             }
             // A marker is not proof of delivery if its file was removed or modified.
             done.delete()
         }
-        if (recoverPendingCompletion(id, name, size, count, digest)) return true
+        if (recoverPendingCompletion(id, name, size, count, digest, origin, privateFileId)) return true
 
         val partial = File(root, "$id.part")
         val meta = File(root, "$id.meta")
@@ -292,9 +389,15 @@ class MeshFileTransfer(
             val saved = if (partial.exists() && meta.exists()) runCatching {
                 JSONObject(meta.readText())
             }.getOrNull() else null
+            if (saved != null && saved.optString("origin").takeIf { it.isNotBlank() } != origin) {
+                onEvent("Rejected file manifest $id from a different sender than its saved checkpoint")
+                return true
+            }
+            val savedPrivateFileId = saved?.optString("privateFileId")?.takeIf { it.isNotBlank() }
             val matches = saved != null && saved.optString("name") == name &&
                 saved.optInt("size") == size && saved.optInt("chunks") == count &&
-                saved.optString("digest") == digest
+                saved.optString("digest") == digest && savedPrivateFileId == privateFileId &&
+                saved.optString("origin").takeIf { it.isNotBlank() } == origin
             val bits = if (matches) restoreReceivedBits(saved!!, count) else {
                 partial.delete()
                 meta.delete()
@@ -306,7 +409,7 @@ class MeshFileTransfer(
                 bits.clear()
             }
             if (bits.nextSetBit(count) >= 0) bits.clear(count, bits.length())
-            val state = Incoming(name, size, count, digest, partial, meta, bits, handle)
+            val state = Incoming(name, size, count, digest, partial, meta, bits, handle, origin, privateFileId)
             incoming[id] = state
             checkpoint(state)
             state.lastAckNext = nextContiguous(state)
@@ -316,8 +419,12 @@ class MeshFileTransfer(
             )
             if (state.received.cardinality() == state.chunks) {
                 finishIfComplete(id, state)
+                if (incoming[id] === state) {
+                    state.lastAckNext = (state.chunks - 1).coerceAtLeast(0)
+                    sendAck(id, state.lastAckNext, origin)
+                }
             } else {
-                sendAck(id, state.lastAckNext)
+                sendAck(id, state.lastAckNext, origin)
             }
         } catch (error: Exception) {
             incoming.remove(id)?.let(::closeHandle)
@@ -349,7 +456,7 @@ class MeshFileTransfer(
         }.getOrDefault(BitSet())
     }
 
-    private fun receiveChunk(fields: List<String>): Boolean {
+    private fun receiveChunk(fields: List<String>, origin: String?): Boolean {
         if (fields.size != 5) return true
         val id = fields[1]
         if (!validTransferId(id)) return true
@@ -359,6 +466,15 @@ class MeshFileTransfer(
             Base64.decode(fields[4], Base64.URL_SAFE or Base64.NO_WRAP)
         } catch (_: Exception) { return true }
         val state = incoming[id] ?: return true
+        if (state.sourceNodeId != origin) return true
+        if (!isAuthorizedTransfer(origin, state.digest, "DOWNLOAD", state.privateFileId)) {
+            incoming.remove(id, state)
+            closeHandle(state)
+            state.file.delete()
+            state.meta.delete()
+            onEvent("Stopped private file transfer because its download grant is no longer valid")
+            return true
+        }
         storeChunk(id, index, count, data, state)
         return true
     }
@@ -369,7 +485,7 @@ class MeshFileTransfer(
         ) return
         if (state.received[index]) {
             if (state.received.cardinality() == state.chunks) finishIfComplete(id, state)
-            else sendAck(id, state.lastAckNext)
+            else sendAck(id, state.lastAckNext, state.sourceNodeId)
             return
         }
         try {
@@ -380,9 +496,13 @@ class MeshFileTransfer(
             state.unackedChunks++
             val next = nextContiguous(state)
             if (state.received.cardinality() == state.chunks) {
-                // The terminal ACK is sent only after digest verification, file promotion,
-                // and durable completion-marker publication in finishIfComplete().
+                // The terminal ACK is sent only after digest verification, optional E2EE
+                // decryption, file promotion, and durable completion-marker publication.
                 finishIfComplete(id, state)
+                if (incoming[id] === state) {
+                    state.lastAckNext = (state.chunks - 1).coerceAtLeast(0)
+                    sendAck(id, state.lastAckNext, state.sourceNodeId)
+                }
                 return
             }
             if (next - state.lastAckNext >= ACK_EVERY_CHUNKS ||
@@ -394,7 +514,7 @@ class MeshFileTransfer(
                 state.unackedChunks = 0
                 val percentage = (next * 100 / state.chunks).coerceIn(0, 100)
                 onEvent("Incoming file progress: ${state.name} · $next/${state.chunks} chunks · $percentage%")
-                sendAck(id, next)
+                sendAck(id, next, state.sourceNodeId)
             }
         } catch (error: Exception) {
             onEvent("File chunk could not be checkpointed durably: ${error.message}")
@@ -411,6 +531,8 @@ class MeshFileTransfer(
             .put("size", state.size)
             .put("chunks", state.chunks)
             .put("digest", state.digest)
+            .put("origin", state.sourceNodeId ?: "")
+            .put("privateFileId", state.privateFileId ?: "")
             .put("contiguous", contiguous)
             .put("sparse", Base64.encodeToString(sparse.toByteArray(), Base64.NO_WRAP))
         persistMetadata(state.meta, json)
@@ -434,6 +556,16 @@ class MeshFileTransfer(
 
     private fun finishIfComplete(id: String, state: Incoming) {
         if (state.received.cardinality() != state.chunks) return
+        if (!isAuthorizedTransfer(state.sourceNodeId, state.digest, "READ", state.privateFileId) ||
+            !isAuthorizedTransfer(state.sourceNodeId, state.digest, "DOWNLOAD", state.privateFileId)) {
+            incoming.remove(id, state)
+            closeHandle(state)
+            state.file.delete()
+            state.meta.delete()
+            onEvent("Private file completion was blocked because its grant expired or was revoked")
+            return
+        }
+        var transformedFile: File? = null
         try {
             checkpoint(state)
             closeHandle(state)
@@ -444,7 +576,78 @@ class MeshFileTransfer(
                 onEvent("File integrity check failed: ${state.name}")
                 return
             }
-            if (!ensureCompletedFileCapacity(state.size.toLong())) {
+
+            val finalSource: File
+            val finalSize: Long
+            val finalDigest: String
+            if (state.privateFileId == null) {
+                finalSource = state.file
+                finalSize = state.size.toLong()
+                finalDigest = state.digest
+            } else {
+                val envelopeBytes = state.file.readBytes()
+                val envelope = com.meshnet.app.roadmap.PrivateContentEnvelopeCodec.decode(envelopeBytes)
+                if (envelope == null || envelope.fileId != state.privateFileId ||
+                    envelope.ownerId != state.sourceNodeId || envelope.recipientId != localNodeId
+                ) {
+                    envelopeBytes.fill(0)
+                    incoming.remove(id)
+                    state.file.delete()
+                    state.meta.delete()
+                    onEvent("Rejected private file: envelope identity does not match the authorized transfer")
+                    return
+                }
+                val plaintext = try {
+                    decryptPrivateEnvelope(state.privateFileId, state.sourceNodeId, envelopeBytes)
+                } finally {
+                    envelopeBytes.fill(0)
+                }
+                if (plaintext == null) {
+                    // The encrypted control message can arrive after the file chunks. Retain the
+                    // verified envelope checkpoint and withhold the terminal ACK; a sender retry
+                    // or duplicate chunk will re-enter this path after the Olm key is installed.
+                    state.handle = RandomAccessFile(state.file, "rw")
+                    onEvent("Private file envelope is verified and queued locally; waiting for its Olm content key before acknowledging delivery")
+                    return
+                }
+                if (plaintext.isEmpty() || plaintext.size > MAX_FILE_BYTES ||
+                    sha256Hex(plaintext) != state.privateFileId
+                ) {
+                    plaintext.fill(0)
+                    incoming.remove(id)
+                    state.file.delete()
+                    state.meta.delete()
+                    onEvent("Rejected private file: decrypted content does not match its immutable SHA-256 ID")
+                    return
+                }
+                val plaintextTemp = File(root, "$id.plain.tmp")
+                try {
+                    FileOutputStream(plaintextTemp).use { output ->
+                        output.write(plaintext)
+                        output.fd.sync()
+                    }
+                    transformedFile = plaintextTemp
+                    finalSource = plaintextTemp
+                    finalSize = plaintext.size.toLong()
+                    finalDigest = digestBytes(plaintext)
+                } finally {
+                    plaintext.fill(0)
+                }
+            }
+
+            // Re-check the live grant after potentially expensive decrypt/write work.
+            if (state.privateFileId != null &&
+                (!isAuthorizedTransfer(state.sourceNodeId, state.digest, "READ", state.privateFileId) ||
+                    !isAuthorizedTransfer(state.sourceNodeId, state.digest, "DOWNLOAD", state.privateFileId))) {
+                transformedFile?.delete()
+                incoming.remove(id, state)
+                state.file.delete()
+                state.meta.delete()
+                onEvent("Private file was discarded because its grant was revoked during decryption")
+                return
+            }
+            if (!ensureCompletedFileCapacity(finalSize)) {
+                transformedFile?.delete()
                 state.handle = RandomAccessFile(state.file, "rw")
                 onEvent("Received-file storage quota is full; checkpoint retained for retry")
                 return
@@ -454,19 +657,24 @@ class MeshFileTransfer(
             val doneTemp = File(root, "$id.done.tmp")
             val record = JSONObject()
                 .put("name", state.name)
-                .put("size", state.size)
+                .put("size", finalSize)
                 .put("chunks", state.chunks)
-                .put("digest", state.digest)
+                .put("digest", finalDigest)
+                .put("transferSize", state.size)
+                .put("transferDigest", state.digest)
+                .put("privateFileId", state.privateFileId ?: "")
+                .put("origin", state.sourceNodeId ?: "")
                 .put("destination", destination.name)
-            // Write and fsync the completion record before moving the verified file. The
-            // record is not published until after the final file rename succeeds.
+            // Persist both the received-envelope identity and the final plaintext identity.
+            // Recovery can then distinguish a crash before/after the plaintext rename.
             FileOutputStream(doneTemp).use { output ->
                 output.write(record.toString().toByteArray(Charsets.UTF_8))
                 output.fd.sync()
             }
 
-            if (!state.file.renameTo(destination)) {
+            if (!finalSource.renameTo(destination)) {
                 doneTemp.delete()
+                transformedFile?.delete()
                 state.handle = RandomAccessFile(state.file, "rw")
                 onEvent("Verified file could not be moved; transfer checkpoint retained for retry")
                 return
@@ -474,13 +682,13 @@ class MeshFileTransfer(
 
             if (!doneTemp.renameTo(done)) {
                 // Never ACK a completed transfer without a durable deduplication marker.
-                // Roll the final file back to its checkpoint path so the sender can safely retry.
-                val rolledBack = destination.renameTo(state.file)
+                // Roll back to the exact source representation so a retry can safely resume.
+                val rolledBack = destination.renameTo(finalSource)
                 doneTemp.delete()
                 if (rolledBack) {
+                    transformedFile?.delete()
                     state.handle = RandomAccessFile(state.file, "rw")
                 } else {
-                    // Let the next manifest recover the durable .done.tmp record and final file.
                     incoming.remove(id, state)
                     onEvent("File delivered to ${destination.name}, but completion metadata could not be committed; no ACK was sent")
                 }
@@ -488,13 +696,15 @@ class MeshFileTransfer(
                 return
             }
 
+            if (state.privateFileId != null) state.file.delete() // discard the received ciphertext after durable plaintext commit
             state.meta.delete()
-            incoming.remove(id)
-            sendAck(id, state.chunks)
+            incoming.remove(id, state)
+            sendAck(id, state.chunks, state.sourceNodeId)
             runCatching { onCompleted(destination) }
                 .onFailure { onEvent("Completed file callback failed: ${it.message}") }
-            onEvent("File received and verified: ${destination.name} (${state.size} bytes)")
+            onEvent("File received and verified: ${destination.name} ($finalSize bytes)")
         } catch (error: Exception) {
+            transformedFile?.delete()
             if (state.file.exists() && state.handle == null) {
                 state.handle = runCatching { RandomAccessFile(state.file, "rw") }.getOrNull()
             }
@@ -515,19 +725,30 @@ class MeshFileTransfer(
         name: String,
         size: Int,
         chunks: Int,
-        digest: String
+        digest: String,
+        origin: String?,
+        privateFileId: String?
     ): Boolean {
         val pendingFile = File(root, "$id.done.tmp")
         if (!pendingFile.isFile) return false
         val record = runCatching { JSONObject(pendingFile.readText()) }.getOrNull()
             ?: run { pendingFile.delete(); return false }
+        if (!isAuthorizedTransfer(origin, digest, "READ", privateFileId) ||
+            !isAuthorizedTransfer(origin, digest, "DOWNLOAD", privateFileId)) {
+            onEvent("Pending private-file completion is no longer authorized")
+            return true
+        }
+        val recordedTransferSize = record.optInt("transferSize", record.optInt("size", -1))
+        val recordedTransferDigest = record.optString("transferDigest", record.optString("digest"))
         if (record.optString("name") != name ||
-            record.optInt("size") != size ||
+            recordedTransferSize != size ||
             record.optInt("chunks") != chunks ||
-            record.optString("digest") != digest
+            recordedTransferDigest != digest ||
+            record.optString("privateFileId").takeIf { it.isNotBlank() } != privateFileId ||
+            record.optString("origin").takeIf { it.isNotBlank() } != origin
         ) {
-            pendingFile.delete()
-            return false
+            onEvent("Rejected manifest that conflicts with pending completion ID $id")
+            return true
         }
 
         val destinationName = record.optString("destination")
@@ -539,15 +760,16 @@ class MeshFileTransfer(
             ?: run { pendingFile.delete(); return false }
         if (destination.parentFile != root.canonicalFile ||
             !destination.isFile ||
-            destination.length() != size.toLong() ||
-            runCatching { digestFile(destination) }.getOrNull() != digest
+            destination.length() != record.optLong("size", -1L) ||
+            runCatching { digestFile(destination) }.getOrNull() != record.optString("digest")
         ) {
-            // The crash happened before the partial-file rename; the regular checkpoint is intact.
+            // The crash happened before the final (decrypted, for private transfers) rename.
             pendingFile.delete()
+            File(root, "$id.plain.tmp").delete()
             return false
         }
 
-        if (!ensureCompletedFileCapacity(size.toLong())) {
+        if (!ensureCompletedFileCapacity(destination.length())) {
             onEvent("Received-file storage quota is full; completion recovery will retry before acknowledging")
             return true
         }
@@ -556,12 +778,16 @@ class MeshFileTransfer(
             onEvent("Verified file ${destination.name} is present; completion recovery will retry before acknowledging")
             return true
         }
-        sendAck(id, chunks)
+        File(root, "$id.part").delete()
+        File(root, "$id.meta").delete()
+        File(root, "$id.plain.tmp").delete()
+        sendAck(id, chunks, origin)
         runCatching { onCompleted(destination) }
             .onFailure { onEvent("Recovered file callback failed: ${it.message}") }
-        onEvent("Recovered completed file: ${destination.name} ($size bytes)")
+        onEvent("Recovered completed file: ${destination.name} (${destination.length()} bytes)")
         return true
     }
+
 
     /**
      * Re-check the stored SHA-256 before exposing a completed file outside the private inbox.
@@ -573,7 +799,9 @@ class MeshFileTransfer(
         val record = runCatching { JSONObject(marker.readText()) }.getOrNull()
             ?: throw IllegalStateException("Received-file completion record is unreadable")
         val expectedDigest = record.optString("digest")
+        val sourceOrigin = record.optString("origin").takeIf { it.isNotBlank() }
         if (!expectedDigest.matches(Regex("[A-Za-z0-9_-]{43}")) ||
+            !isAuthorizedTransfer(sourceOrigin, expectedDigest, "READ", record.optString("privateFileId").takeIf { it.isNotBlank() }) ||
             runCatching { digestFile(file) }.getOrNull() != expectedDigest
         ) {
             file.delete()
@@ -582,6 +810,26 @@ class MeshFileTransfer(
             throw IllegalStateException("The received file failed its integrity check")
         }
         return file
+    }
+
+    private fun completedRecordAuthorized(marker: File): Boolean {
+        val record = runCatching { JSONObject(marker.readText()) }.getOrNull() ?: return false
+        val digest = record.optString("digest")
+        val origin = record.optString("origin").takeIf { it.isNotBlank() }
+        val privateFileId = record.optString("privateFileId").takeIf { it.isNotBlank() }
+        return digest.matches(Regex("[A-Za-z0-9_-]{43}")) &&
+            isAuthorizedTransfer(origin, digest, "READ", privateFileId)
+    }
+
+    private fun isAuthorized(origin: String?, digest: String, permission: String): Boolean =
+        runCatching { authorizeIncoming(origin, digest, permission) }.getOrDefault(false)
+
+    private fun isAuthorizedTransfer(
+        origin: String?, digest: String, permission: String, privateFileId: String?
+    ): Boolean = if (privateFileId == null) {
+        isAuthorized(origin, digest, permission)
+    } else {
+        runCatching { authorizePrivateIncoming(origin, privateFileId, permission) }.getOrDefault(false)
     }
 
     private fun completedRecords(): List<Pair<File, File>> {
@@ -634,11 +882,14 @@ class MeshFileTransfer(
             count < MAX_COMPLETED_FILES
     }
 
-    private fun receiveAck(fields: List<String>): Boolean {
+    private fun receiveAck(fields: List<String>, origin: String?): Boolean {
         if (fields.size != 3 || !validTransferId(fields[1])) return true
         val next = fields[2].toIntOrNull() ?: return true
         if (next !in 0..MAX_CHUNKS) return true
         val state = senderAcks[fields[1]] ?: return true
+        // Broadcast-mode senders accept a receipt from an authenticated group member;
+        // directed transfers require the exact expected recipient identity.
+        if (state.expectedOrigin != null && state.expectedOrigin != origin) return true
         synchronized(state.lock) {
             state.nextChunk = maxOf(state.nextChunk, next)
             state.hasAck = true
@@ -647,9 +898,20 @@ class MeshFileTransfer(
         return true
     }
 
-    private fun cancelIncoming(fields: List<String>): Boolean {
+    private fun cancelIncoming(fields: List<String>, origin: String?): Boolean {
         if (fields.size != 2 || !validTransferId(fields[1])) return true
         val id = fields[1]
+        val active = incoming[id]
+        val savedOrigin = if (active != null) active.sourceNodeId else {
+            val meta = File(root, "$id.meta")
+            if (meta.isFile) runCatching { JSONObject(meta.readText()).optString("origin").takeIf { it.isNotBlank() } }.getOrNull()
+            else null
+        }
+        if (active == null && !File(root, "$id.meta").isFile) return true
+        if (savedOrigin != origin) {
+            onEvent("Rejected cancellation for file transfer $id from a non-sender")
+            return true
+        }
         incoming.remove(id)?.let(::closeHandle)
         File(root, "$id.part").delete()
         File(root, "$id.meta").delete()
@@ -675,9 +937,12 @@ class MeshFileTransfer(
         return true
     }
 
-    private fun sendAck(id: String, next: Int) {
-        sendMessage("~F2A|$id|$next")
+    private fun sendAck(id: String, next: Int, destination: String?) {
+        sendPayload(destination, "~F2A|$id|$next")
     }
+
+    private fun sendPayload(destination: String?, payload: String): Boolean =
+        if (destination == null) sendMessage(payload) else sendMessageTo(destination, payload)
 
     private fun awaitCheckpoint(state: SenderAck, previous: Int?, timeoutMs: Long): Int? {
         synchronized(state.lock) {
@@ -702,7 +967,7 @@ class MeshFileTransfer(
         return true
     }
 
-    private fun sendWindow(uri: Uri, id: String, size: Int, count: Int, start: Int, endExclusive: Int): Boolean {
+    private fun sendWindow(destination: String?, uri: Uri, id: String, size: Int, count: Int, start: Int, endExclusive: Int): Boolean {
         val input = context.contentResolver.openInputStream(uri) ?: return false
         input.use { stream ->
             skipFully(stream, start.toLong() * CHUNK_BYTES)
@@ -714,10 +979,32 @@ class MeshFileTransfer(
                 val encoded = Base64.encodeToString(
                     data, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
                 )
-                if (!sendMessage("~F2C|$id|$index|$count|$encoded")) return false
+                if (!sendPayload(destination, "~F2C|$id|$index|$count|$encoded")) return false
             }
         }
         return true
+    }
+
+    private fun readBounded(uri: Uri, maximumBytes: Int): ByteArray? {
+        val input = context.contentResolver.openInputStream(uri) ?: return null
+        return try {
+            input.use { stream ->
+                val output = java.io.ByteArrayOutputStream(minOf(maximumBytes, 64 * 1024))
+                val buffer = ByteArray(IO_BUFFER_BYTES)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read < 0) break
+                    if (read == 0) continue
+                    total += read
+                    if (total > maximumBytes) return null
+                    output.write(buffer, 0, read)
+                }
+                output.toByteArray().takeIf { it.isNotEmpty() }
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun inspect(uri: Uri): Pair<Long, String> {
@@ -740,6 +1027,14 @@ class MeshFileTransfer(
             digest.digest(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
         )
     }
+
+    private fun digestBytes(bytes: ByteArray): String = Base64.encodeToString(
+        MessageDigest.getInstance("SHA-256").digest(bytes),
+        Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+    )
+
+    private fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
+        .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private fun digestFile(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -773,9 +1068,11 @@ class MeshFileTransfer(
     }
 
     @Synchronized
-    private fun transferIdFor(digest: String, name: String): String {
+    private fun transferIdFor(digest: String, name: String, destination: String?): String {
+        val senderScope = localNodeId?.let { "from:$it" } ?: "legacy-sender"
+        val destinationScope = if (destination == null) "broadcast" else "to:$destination"
         val key = MessageDigest.getInstance("SHA-256")
-            .digest("$digest|$name".toByteArray(Charsets.UTF_8))
+            .digest("$digest|$name|$senderScope|$destinationScope".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         val file = File(outgoingRoot, "$key.id")
         if (file.exists()) {

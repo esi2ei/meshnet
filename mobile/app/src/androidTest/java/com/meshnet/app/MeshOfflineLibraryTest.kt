@@ -8,19 +8,31 @@ import org.junit.Before
 import org.junit.Test
 import java.io.File
 import java.security.MessageDigest
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MeshOfflineLibraryTest {
     private val context=ApplicationProvider.getApplicationContext<android.content.Context>()
     private lateinit var root:File
+    private lateinit var storageRoot:File
     private lateinit var source:File
     private lateinit var library:MeshOfflineLibrary
+    private val groupId = "1".repeat(64)
 
     @Before fun setUp(){
-        root=File(context.filesDir,"meshnet-library");root.deleteRecursively()
+        storageRoot=File(context.filesDir,"meshnet-library").apply { deleteRecursively() }
+        root=groupRoot(groupId)
         source=File(context.cacheDir,"mesh-library-test.txt").apply{writeText("offline mesh content")}
-        library=MeshOfflineLibrary(context)
+        library=MeshOfflineLibrary(context, groupId)
     }
-    @After fun tearDown(){root.deleteRecursively();source.delete()}
+    @After fun tearDown(){storageRoot.deleteRecursively();source.delete()}
+
+    private fun groupRoot(id:String):File {
+        val digest=MessageDigest.getInstance("SHA-256")
+            .digest("meshnet-offline-library:$id".toByteArray(Charsets.UTF_8))
+            .take(16).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return File(storageRoot,"groups/$digest")
+    }
 
     @Test fun publishingIsExplicitAndProducesStableContentAddress(){
         assertTrue(library.items().isEmpty())
@@ -37,9 +49,180 @@ class MeshOfflineLibraryTest {
         assertFalse(runCatching{library.observeRemote("invalid node","b".repeat(64),100,"bad.pdf")}.isSuccess)
         assertTrue(library.items(now + 8L*24L*60L*60L*1000L).isEmpty())
     }
+    @Test fun remoteAdvertisementCanOnlyBeRevokedByItsAuthenticatedOrigin(){
+        val id = "f".repeat(64)
+        assertTrue(library.observeRemote("node_owner", id, 64, "shared.txt"))
+
+        assertFalse(library.removeRemote("node_other", id))
+        assertNotNull(library.remoteItem(id))
+
+        assertTrue(library.removeRemote("node_owner", id))
+        assertNull(library.remoteItem(id))
+        assertFalse(library.removeRemote("node_owner", id))
+    }
+
+    @Test fun removingLocalContentDeletesOnlyTheLocalPublishedCopy(){
+        val item = library.publish(Uri.fromFile(source))
+        assertTrue(library.removeLocal(item.id))
+        assertNull(library.localFile(item.id))
+        assertTrue(library.items().none { it.id == item.id })
+        assertFalse(library.removeLocal(item.id))
+    }
+
+    @Test fun localRevocationSurvivesRestartAndIsAvailableForReplay() {
+        val owner = "node_owner"
+        val item = library.publish(Uri.fromFile(source), owner)
+
+        assertTrue(library.removeLocal(item.id, owner))
+        assertNull(library.localFile(item.id))
+
+        val restarted = MeshOfflineLibrary(context, groupId)
+        val tombstone = restarted.localRevocations(owner).single()
+        assertEquals(item.id, tombstone.id)
+        assertEquals(item.revision, tombstone.revision)
+        assertTrue(tombstone.revokedAt > 0L)
+    }
+
+    @Test fun republishingLocalContentCreatesNewRevisionAndClearsItsOldTombstone() {
+        val owner = "node_owner"
+        val first = library.publish(Uri.fromFile(source), owner)
+        assertTrue(library.removeLocal(first.id, owner))
+        assertEquals(1, library.localRevocations(owner).size)
+
+        val republished = library.publish(Uri.fromFile(source), owner)
+        assertEquals(first.id, republished.id)
+        assertFalse(first.revision == republished.revision)
+        assertTrue(library.localRevocations(owner).none { it.id == first.id })
+    }
+
+    @Test fun versionedRevocationCannotDeleteARepublishedGeneration() {
+        val owner = "node_owner"
+        val id = "b".repeat(64)
+        val firstRevision = "a".repeat(32)
+        val secondRevision = "c".repeat(32)
+        val revokedAt = System.currentTimeMillis()
+
+        assertTrue(library.observeRemoteVersioned(owner, id, 64, "shared.txt", firstRevision))
+        assertTrue(library.recordRemoteRevocation(owner, id, firstRevision, revokedAt))
+        assertNull(library.remoteItem(id))
+
+        assertTrue(library.observeRemoteVersioned(owner, id, 64, "shared.txt", secondRevision))
+        assertFalse(library.recordRemoteRevocation(owner, id, firstRevision, revokedAt + 1L))
+        assertEquals(secondRevision, library.remoteItem(id)!!.revision)
+    }
+
+    @Test fun legacyAdvertisementsCannotResurrectARevokedGenerationButNewRevisionCan() {
+        val owner = "node_owner"
+        val id = "d".repeat(64)
+        assertTrue(library.observeRemote(owner, id, 64, "shared.txt"))
+        assertTrue(library.removeRemote(owner, id))
+        assertFalse(library.observeRemote(owner, id, 64, "shared.txt"))
+        assertTrue(library.observeRemoteVersioned(owner, id, 64, "shared.txt", "e".repeat(32)))
+    }
+
+    @Test fun remoteVersionedRevocationSurvivesRestartAndSuppressesStaleAdvertisement() {
+        val owner = "node_owner"
+        val id = "f".repeat(64)
+        val revision = "1".repeat(32)
+        assertTrue(library.observeRemoteVersioned(owner, id, 64, "shared.txt", revision))
+        assertTrue(library.recordRemoteRevocation(owner, id, revision, System.currentTimeMillis()))
+
+        val restarted = MeshOfflineLibrary(context, groupId)
+        assertNull(restarted.remoteItem(id))
+        assertFalse(restarted.observeRemoteVersioned(owner, id, 64, "shared.txt", revision))
+    }
+
+
+    @Test fun staleVersionedAdvertisementIsIgnoredWithoutThrowing() {
+        val id = "9".repeat(64)
+        val stale = System.currentTimeMillis() - 8L * 24L * 60L * 60L * 1000L
+        assertFalse(library.observeRemoteVersioned("node_stale", id, 64, "stale.txt", "a".repeat(32), stale))
+        assertNull(library.remoteItem(id))
+    }
+
+    @Test fun groupNamespacesDoNotShareCataloguesOrBlobs() {
+        val otherGroupId = "2".repeat(64)
+        val item = library.publish(Uri.fromFile(source), "node_owner")
+        val otherGroup = MeshOfflineLibrary(context, otherGroupId)
+
+        assertNull(otherGroup.localFile(item.id))
+        assertTrue(otherGroup.items().isEmpty())
+        assertTrue(otherGroup.observeRemote("node_owner", item.id, item.size, item.name))
+        assertNotNull(otherGroup.remoteItem(item.id))
+        assertNull(library.remoteItem(item.id))
+    }
+
+    @Test fun forgettingCredentialsClearsAllGroupNamespaces() {
+        val otherGroup = MeshOfflineLibrary(context, "2".repeat(64))
+        library.publish(Uri.fromFile(source), "node_owner")
+        otherGroup.observeRemote("node_remote", "a".repeat(64), 64, "remote.txt")
+
+        MeshOfflineLibrary.clearAllNamespaces(context)
+        val clean = MeshOfflineLibrary(context, groupId)
+        assertTrue(clean.items().isEmpty())
+        assertFalse(groupRoot("2".repeat(64)).exists())
+    }
+
+
+    @Test fun failedCatalogueCommitRollsBackMemoryAndRemovesUnindexedPublishedBlob() {
+        val failCommit = AtomicBoolean(false)
+        val failingLibrary = MeshOfflineLibrary(context, groupId, beforePersist = {
+            if (failCommit.get()) throw IOException("injected catalogue write failure")
+        })
+        failCommit.set(true)
+        val expectedId = MessageDigest.getInstance("SHA-256").digest(source.readBytes())
+            .joinToString("") { "%02x".format(it) }
+
+        assertThrows(IOException::class.java) {
+            failingLibrary.publish(Uri.fromFile(source), "node_owner")
+        }
+
+        assertTrue(failingLibrary.items().isEmpty())
+        assertNull(failingLibrary.localFile(expectedId))
+        assertFalse(File(root, "$expectedId.blob").exists())
+    }
+
+    @Test fun failedPendingStateCommitRestoresThePreviousCatalogueState() {
+        val id = "8".repeat(64)
+        assertTrue(library.observeRemote("node_remote", id, 64, "remote.txt"))
+        val failCommit = AtomicBoolean(false)
+        val failingLibrary = MeshOfflineLibrary(context, groupId, beforePersist = {
+            if (failCommit.get()) throw IOException("injected catalogue write failure")
+        })
+        assertNotNull(failingLibrary.remoteItem(id))
+        failCommit.set(true)
+
+        assertThrows(IOException::class.java) { failingLibrary.markPending(id) }
+
+        val restored = failingLibrary.items().single { it.id == id }
+        assertFalse(restored.pending)
+    }
+
+
+    @Test fun failedDownloadPromotionRestoresRemotePendingStateAndRemovesBlob() {
+        val id = MessageDigest.getInstance("SHA-256").digest(source.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        assertTrue(library.observeRemote("node_provider", id, source.length(), "download.txt"))
+        assertTrue(library.markPending(id))
+
+        val failCommit = AtomicBoolean(false)
+        val failingLibrary = MeshOfflineLibrary(context, groupId, beforePersist = {
+            if (failCommit.get()) throw IOException("injected catalogue write failure")
+        })
+        failCommit.set(true)
+        assertThrows(IOException::class.java) { failingLibrary.completeDownload(id, source) }
+
+        val restored = failingLibrary.items().single { it.id == id }
+        assertFalse(restored.local)
+        assertTrue(restored.pending)
+        assertEquals("node_provider", restored.origin)
+        assertNull(failingLibrary.localFile(id))
+        assertFalse(File(root, "$id.blob").exists())
+    }
+
     @Test fun downloadedContentIsOnlyPromotedAfterRequestedDigestMatches(){
         val item=library.publish(Uri.fromFile(source))
-        root.deleteRecursively();library=MeshOfflineLibrary(context)
+        root.deleteRecursively();library=MeshOfflineLibrary(context, groupId)
         assertTrue(library.observeRemote("node_remote",item.id,item.size,item.name))
         assertTrue(library.markPending(item.id))
         val bad=File(context.cacheDir,"mesh-library-bad.txt").apply{writeText("tampered")}
@@ -50,7 +233,7 @@ class MeshOfflineLibraryTest {
     @Test fun catalogueAndPendingDownloadsSurviveRecreation(){
         val item=library.publish(Uri.fromFile(source));val remote="c".repeat(64)
         assertTrue(library.observeRemote("node_remote",remote,120,"guide.txt"));assertTrue(library.markPending(remote))
-        val restarted=MeshOfflineLibrary(context)
+        val restarted=MeshOfflineLibrary(context, groupId)
         assertNotNull(restarted.localFile(item.id));assertEquals("node_remote",restarted.remoteItem(remote)!!.origin)
         assertTrue(restarted.toJson().getJSONObject(1).getBoolean("pending"))
     }
@@ -85,7 +268,7 @@ class MeshOfflineLibraryTest {
             .put("pending", org.json.JSONArray())
         File(root, "catalog.json").writeText(catalogue.toString())
 
-        val recovered = MeshOfflineLibrary(context)
+        val recovered = MeshOfflineLibrary(context, groupId)
 
         assertEquals("node_valid", recovered.remoteItem(validId)!!.origin)
         assertEquals(1, recovered.items().size)
@@ -135,7 +318,7 @@ class MeshOfflineLibraryTest {
             .put("pending", org.json.JSONArray())
             .toString())
 
-        val recovered = MeshOfflineLibrary(context)
+        val recovered = MeshOfflineLibrary(context, groupId)
 
         assertEquals(MeshOfflineLibrary.MAX_LOCAL_ITEMS, recovered.items().count { it.local })
         assertFalse(File(root, "$overflowId.blob").exists())

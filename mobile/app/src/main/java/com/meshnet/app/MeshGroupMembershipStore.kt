@@ -156,21 +156,84 @@ internal class MeshGroupMembershipStore(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) createSyncTables(db)
+        // Version 1 had only the membership log. Version 2 introduced cursors keyed by
+        // peer/store but accidentally omitted groupId. A cursor cannot safely be assigned
+        // to one group after the fact, so quarantine those rows and restart anti-entropy.
+        if (oldVersion < 2) createLegacySyncTables(db)
+        if (oldVersion < 3) migrateUnscopedSyncCursors(db)
     }
 
-    private fun createSyncTables(db: SQLiteDatabase) {
+    private fun createMetadataTable(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS membership_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
-        db.execSQL("CREATE TABLE IF NOT EXISTS membership_sync_cursors (peer_id TEXT PRIMARY KEY NOT NULL, remote_store_id TEXT NOT NULL, cursor INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
+    }
+
+    private fun ensureStoreId(db: SQLiteDatabase) {
         val existing = db.rawQuery("SELECT value FROM membership_meta WHERE key = 'store_id'", null).use {
             if (it.moveToFirst()) it.getString(0) else null
         }
         if (existing == null) {
             db.insertOrThrow("membership_meta", null, ContentValues().apply {
                 put("key", "store_id")
-                put("value", UUID.randomUUID().toString().replace("-", "").take(24))
+                put("value", newStoreId())
             })
         }
+    }
+
+    private fun newStoreId(): String = UUID.randomUUID().toString().replace("-", "").take(24)
+
+    private fun createLegacySyncTables(db: SQLiteDatabase) {
+        createMetadataTable(db)
+        db.execSQL("CREATE TABLE IF NOT EXISTS membership_sync_cursors (peer_id TEXT PRIMARY KEY NOT NULL, remote_store_id TEXT NOT NULL, cursor INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
+        ensureStoreId(db)
+    }
+
+    private fun createSyncTables(db: SQLiteDatabase) {
+        createMetadataTable(db)
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS membership_sync_cursors (
+                group_id TEXT NOT NULL,
+                peer_id TEXT NOT NULL,
+                remote_store_id TEXT NOT NULL,
+                cursor INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY(group_id, peer_id, remote_store_id)
+            )""".trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS membership_sync_cursor_peer ON membership_sync_cursors(peer_id, remote_store_id)")
+        createCursorQuarantineTable(db)
+        ensureStoreId(db)
+    }
+
+    private fun createCursorQuarantineTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS membership_sync_cursors_quarantine (
+                peer_id TEXT NOT NULL,
+                remote_store_id TEXT NOT NULL,
+                cursor INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                quarantined_at INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                PRIMARY KEY(peer_id, remote_store_id)
+            )""".trimIndent()
+        )
+    }
+
+    private fun migrateUnscopedSyncCursors(db: SQLiteDatabase) {
+        createMetadataTable(db)
+        createCursorQuarantineTable(db)
+        val hasLegacyTable = db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'membership_sync_cursors'", null
+        ).use { it.moveToFirst() }
+        if (hasLegacyTable) {
+            db.execSQL(
+                """INSERT OR REPLACE INTO membership_sync_cursors_quarantine(
+                    peer_id, remote_store_id, cursor, updated_at, quarantined_at, reason
+                ) SELECT peer_id, remote_store_id, cursor, updated_at, ?, ? FROM membership_sync_cursors""".trimIndent(),
+                arrayOf<Any?>(System.currentTimeMillis(), "Legacy cursor had no group scope; replay from cursor zero is required.")
+            )
+            db.execSQL("DROP TABLE membership_sync_cursors")
+        }
+        createSyncTables(db)
     }
 
     @Synchronized
@@ -181,37 +244,88 @@ internal class MeshGroupMembershipStore(
         cursor.getString(0)
     }
 
-    /** Cursor is a rowid in the remote append-only event log and is scoped to that store identity. */
+    /** Cursor is a rowid in the remote append-only event log, scoped by group and store identity. */
     @Synchronized
-    fun syncCursor(peerId: String, remoteStoreId: String): Long {
+    fun syncCursor(groupId: String, peerId: String, remoteStoreId: String): Long {
+        require(groupId.matches(Regex("[a-f0-9]{64}")))
         require(peerId.matches(Regex("[A-Za-z0-9_-]{20,32}")))
         require(remoteStoreId.matches(Regex("[a-f0-9]{24}")))
         return readableDatabase.rawQuery(
-            "SELECT cursor FROM membership_sync_cursors WHERE peer_id = ? AND remote_store_id = ?",
-            arrayOf(peerId, remoteStoreId)
+            "SELECT cursor FROM membership_sync_cursors WHERE group_id = ? AND peer_id = ? AND remote_store_id = ?",
+            arrayOf(groupId, peerId, remoteStoreId)
         ).use { if (it.moveToFirst()) it.getLong(0) else 0L }
     }
 
-    /** Advances a peer cursor only after every event in that page has been durably appended. */
+    /** Advances a peer cursor only after every event in that group's page is durably appended. */
     @Synchronized
-    fun advanceSyncCursor(peerId: String, remoteStoreId: String, cursor: Long) {
+    fun advanceSyncCursor(groupId: String, peerId: String, remoteStoreId: String, cursor: Long) {
+        require(groupId.matches(Regex("[a-f0-9]{64}")))
         require(peerId.matches(Regex("[A-Za-z0-9_-]{20,32}")))
         require(remoteStoreId.matches(Regex("[a-f0-9]{24}")) && cursor >= 0L)
         val db = writableDatabase
         db.beginTransaction()
         try {
             val previous = db.rawQuery(
-                "SELECT cursor FROM membership_sync_cursors WHERE peer_id = ? AND remote_store_id = ?",
-                arrayOf(peerId, remoteStoreId)
+                "SELECT cursor FROM membership_sync_cursors WHERE group_id = ? AND peer_id = ? AND remote_store_id = ?",
+                arrayOf(groupId, peerId, remoteStoreId)
             ).use { if (it.moveToFirst()) it.getLong(0) else -1L }
             if (cursor > previous) {
                 db.insertWithOnConflict("membership_sync_cursors", null, ContentValues().apply {
+                    put("group_id", groupId)
                     put("peer_id", peerId)
                     put("remote_store_id", remoteStoreId)
                     put("cursor", cursor)
                     put("updated_at", System.currentTimeMillis())
                 }, SQLiteDatabase.CONFLICT_REPLACE)
             }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    /**
+     * Remove one group's local membership and sync state without touching other groups.
+     * Unscoped legacy cursor quarantine is discarded because it cannot be attributed safely.
+     */
+    @Synchronized
+    fun clearGroup(groupId: String): Int {
+        require(groupId.matches(Regex("[a-f0-9]{64}")))
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val removed = db.delete("membership_events", "group_id = ?", arrayOf(groupId))
+            val removedCursors = db.delete("membership_sync_cursors", "group_id = ?", arrayOf(groupId))
+            // These v2 cursors have no group_id and are never active after the schema upgrade.
+            db.delete("membership_sync_cursors_quarantine", null, null)
+            if (removed > 0 || removedCursors > 0) {
+                // Row IDs may be reused after deleting a group's last event. Rotate the
+                // store identity so remote peers cannot continue from an obsolete cursor.
+                db.update(
+                    "membership_meta",
+                    ContentValues().apply { put("value", newStoreId()) },
+                    "key = 'store_id'",
+                    null
+                )
+            }
+            db.setTransactionSuccessful()
+            return removed
+        } finally { db.endTransaction() }
+    }
+
+    /** Forget all group membership history and rotate store identity so peers restart safely. */
+    @Synchronized
+    fun clearAll() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("membership_events", null, null)
+            db.delete("membership_sync_cursors", null, null)
+            db.delete("membership_sync_cursors_quarantine", null, null)
+            db.update(
+                "membership_meta",
+                ContentValues().apply { put("value", newStoreId()) },
+                "key = 'store_id'",
+                null
+            )
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -350,7 +464,7 @@ internal class MeshGroupMembershipStore(
 
     companion object {
         private const val DATABASE_NAME = "meshnet-group-membership.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
         private const val MAX_EVENTS_PER_GROUP = 10000
         private const val MAX_TOTAL_EVENTS = 50000
         private const val MAX_MERGE_BATCH = 512

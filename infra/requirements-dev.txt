@@ -1,0 +1,2 @@
+-r control-plane/requirements.txt
+PyYAML==6.0.3

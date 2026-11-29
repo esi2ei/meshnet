@@ -2,26 +2,36 @@
 
 This document records an implementation decision, not a claim that the integrations below are already active.
 
-## 1. Cryptography: use vodozemac instead of libsignal
+## 1. Cryptography: vodozemac Olm/Megolm source integration
 
-**Selected candidate:** [matrix-org/vodozemac](https://github.com/matrix-org/vodozemac), Apache-2.0, Rust crate. The inspected release is 0.11.2 (Rust edition 2024; declared MSRV Rust 1.96). It implements Olm (Double Ratchet) and Megolm, and its maintainers publish a security audit by Least Authority. Pin the exact release and commit the dependency lockfile when integrating. The Android NDK/JNI build must use a compatible Rust toolchain; this repository's current Android setup does not yet provide that toolchain.
+**Selected and source-integrated:** [matrix-org/vodozemac](https://github.com/matrix-org/vodozemac), pinned to `0.11.2`, Apache-2.0, Rust edition 2024 and declared Rust 1.89 MSRV. The upstream project describes vodozemac as its pure-Rust Olm/Megolm implementation and reports a Least Authority audit with no significant findings; this upstream result does not audit MeshNet's JNI adapter, state handling, transport or protocol composition. The pinned 0.11.2 changelog includes additional key-zeroization and malformed-key parsing fixes. The optional AGPLv3 libsignal dependency remains disabled and is not used by this source integration.
 
-Why this is a better licensing fit than libsignal for this repository:
-- Apache-2.0 permits commercial redistribution subject to its license, notice, and attribution conditions.
-- The upstream project is actively maintained and has a published audit.
-- It avoids adopting Signal's AGPL licensing and Signal's explicit warning that use outside Signal clients is unsupported.
+### Implemented source path
 
-Important engineering caveat: vodozemac is a Rust library, not a drop-in Android/Kotlin SDK. The separate `matrix-org/vodozemac-bindings` repository is marked unmaintained. Do not add that abandoned binding as a production dependency. The Android integration must own a small, reviewed JNI/UniFFI boundary and keep all ratchet state inside the Rust implementation.
+1. The existing Android Keystore P-256 device identity signs the vodozemac Curve25519/Ed25519 identity bundle and each OTK under distinct domain-separated canonical payloads. The server verifies key-to-device binding and every signature before storing public material.
+2. The control plane serves only signed OTKs, marks an OTK consumed atomically, prevents ID reuse with changed key material, and quarantines unsigned legacy records until the enrolled device authenticates the exact key again.
+3. The Rust JNI crate implements vodozemac account creation, OTK generation, Olm outbound/inbound handshake, bidirectional Olm encrypt/decrypt, Megolm outbound/inbound creation, session-key export/import, message encrypt/decrypt, and serializable account/session state.
+4. Direct messages and group-session-key distribution use per-device Olm Double Ratchet sessions. Group payloads use Megolm sender sessions; each sender's Megolm session key is distributed separately to every ACTIVE member over that member's authenticated Olm session.
+5. Each device's Megolm sender epoch is tied to a fingerprint of the server-authoritative ACTIVE roster. Any membership change requires a fresh epoch; the sender fails closed until every active device has published an authenticated identity and unused signed OTK. No automatic fallback to legacy shared-key messaging is allowed.
+6. Android stores the account, Olm/Megolm pickles, FIFO ciphertext outbox, inbound inbox and server event cursor inside the Android Keystore AES-256-GCM vault. Ratchet updates, inbox state and cursor advance are committed atomically. Outbox retries preserve ciphertext/message IDs and strict FIFO to avoid ratchet reordering.
 
-Required integration sequence:
-1. Add a Rust workspace crate with a narrow C ABI/JNI boundary; pin the Rust toolchain and exact vodozemac release.
-2. Implement device identity keys, signed one-time prekeys, authenticated session establishment, per-device Olm sessions, and group-session distribution. Never derive a long-lived group key directly from a user passphrase.
-3. Persist encrypted/pickled account and session state using Android Keystore-wrapped storage keys; bind records to the local device identity and handle rollback/corruption explicitly.
-4. Define key rotation, device revocation, lost-device recovery, and protocol-version negotiation before switching message encryption.
-5. Add cross-device interoperability vectors, tamper/replay tests, state-restoration tests, dependency/license inventory, and an independent cryptographic review.
-6. Only then migrate messages. Protocol v4 group AES-GCM remains the current legacy mode until all devices have upgraded; do not silently reinterpret old ciphertext as ratchet ciphertext.
+### Validation performed in this workspace
 
-**Current state:** vodozemac remains a selected Apache-2.0 replacement candidate; it is not integrated into the Android runtime. The Android app now has a stable per-install P-256 signing key in Android Keystore. The node ID is derived from the public-key fingerprint, and protocol v6 carries the public key plus an ECDSA signature over the immutable plaintext digest/message identity. The receiver verifies the origin signature after AES-GCM decryption, while relays preserve the origin signature when re-encrypting hop/TTL metadata. This authenticates the origin signing key, but it does not change the encryption model: the group still shares one AES-GCM key, and all group members with that key can decrypt group traffic. There are no per-device Olm sessions, ratchets, forward secrecy, signed prekey bundles, explicit device approval/revocation, or secure group-key rotation. No Rust JNI/UniFFI module, native build, key bundle publication, or ratchet-session persistence has been implemented. Independent review of the custom identity/signature integration is still required.
+- 14 Python infrastructure/control-plane integration tests pass, including a 100-device simulation with concurrent OTK fan-out and membership revocation.
+- 13 E2EE source integration assertions pass.
+- A Kotlin/JVM harness compiles the actual `MeshDeviceIdentity.kt` and `MeshPreKeyProtocol.kt` against test-only Android API shims and executes real JCA P-256 signature verification, domain separation, device-ID binding, tamper rejection, duplicate-ID and key-length rejection.
+- The Kotlin/JVM protocol harness is part of `infra/scripts/validate-offline.sh` when `kotlinc` is available.
+- Python source/SQL/workspace/ZIP checks and TypeScript syntax transpilation pass (recorded in the v21 validation report).
+
+### Remaining release gates — not claimed complete
+
+- The Rust JNI crate has not been compiled or executed here: Cargo/rustc and Android NDK are absent. Its `#[cfg(test)]` Olm/Megolm round-trip, pickle-restore, malformed-envelope and OTK-replenishment tests are source-present but unexecuted.
+- No full Gradle APK build, Android instrumentation, Android Keystore hardware-backed runtime, emulator or physical multi-device test has been run in this workspace.
+- The 100-device simulation validates control-plane membership/key readiness/one-use consumption; it does **not** simulate 100 Olm or Megolm ratchets.
+- Lost-device recovery, key backup policy, verified human fingerprint/SAS UX, account reset/re-enrollment, metadata protection, malicious relay and group-member adversarial testing need further design and device validation.
+- No independent MeshNet integration audit or production security approval is claimed. An upstream library audit is not a substitute.
+
+Do not enable E2EE by silently downgrading a group when any active device is unready. Keep the old legacy transport separate and explicit; users must see `WAITING_FOR_MEMBERS` / `DEGRADED` rather than a false E2EE success state.
 
 ## 2. Escrow: non-custodial Solana PDA escrow; no custodial server wallet
 

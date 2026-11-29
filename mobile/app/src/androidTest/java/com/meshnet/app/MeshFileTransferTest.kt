@@ -152,6 +152,70 @@ class MeshFileTransferTest {
         assertArrayEquals(source.readBytes(), saved!!.readBytes())
     }
 
+    @Test fun directedFileTransferAcceptsCheckpointOnlyFromTheExpectedRecipient() {
+        val senderId = "sender_node_12345678"
+        val receiverId = "receiver_node_12345678"
+        val attackerId = "attacker_node_12345678"
+        val initialAckReady = CountDownLatch(1)
+        val initialAck = java.util.concurrent.atomic.AtomicReference<String?>()
+        lateinit var sender: MeshFileTransfer
+        val receiver = track(
+            MeshFileTransfer(
+                context = context,
+                sendMessage = { false },
+                onEvent = {},
+                sendMessageTo = { destination, message ->
+                    if (destination != senderId) {
+                        false
+                    } else {
+                        if (message.startsWith("~F2A|") && initialAck.compareAndSet(null, message)) {
+                            // A forged receipt from another authenticated peer must not advance the sender.
+                            sender.accept(attackerId, message)
+                            initialAckReady.countDown()
+                        } else {
+                            sender.accept(receiverId, message)
+                        }
+                        true
+                    }
+                },
+                localNodeId = receiverId
+            )
+        )
+        val sentTo = CopyOnWriteArrayList<String>()
+        sender = track(
+            MeshFileTransfer(
+                context = context,
+                sendMessage = { false },
+                onEvent = {},
+                sendMessageTo = { destination, message ->
+                    sentTo.add(destination)
+                    if (destination != receiverId) false else {
+                        receiver.accept(senderId, message)
+                        true
+                    }
+                },
+                localNodeId = senderId
+            )
+        )
+
+        val result = SendResult()
+        val worker = Thread({ result.succeeded = sender.sendTo(receiverId, Uri.fromFile(source)) })
+        worker.start()
+        assertTrue("Receiver did not produce its initial checkpoint", initialAckReady.await(5, TimeUnit.SECONDS))
+        assertTrue("A forged receipt must not unblock the directed transfer", worker.isAlive)
+
+        val validAck = initialAck.get() ?: throw AssertionError("Missing initial receiver checkpoint")
+        sender.accept(receiverId, validAck)
+        worker.join(10_000)
+
+        assertEquals("Directed transfer must finish after the expected peer acknowledges", Thread.State.TERMINATED, worker.state)
+        assertEquals(true, result.succeeded)
+        assertTrue(sentTo.isNotEmpty())
+        assertTrue("Every manifest and chunk must be routed to exactly the requested peer", sentTo.all { it == receiverId })
+        val received = receiver.receivedFiles().single()
+        assertArrayEquals(source.readBytes(), received.readBytes())
+    }
+
     @Test fun sendsThroughBoundedWindowsAndCompletesAfterReceiverAcknowledges() {
         val sent = mutableListOf<String>()
         lateinit var sender: MeshFileTransfer
@@ -363,6 +427,138 @@ class MeshFileTransferTest {
             "~F2C|$id|$index|$count|$encoded"
         }
         return manifest to chunks
+    }
+
+    @Test fun privateSenderRejectsEnvelopeForDifferentRecipientBeforeEmittingManifest() {
+        val senderId = "sender-device-00000001"
+        val requestedRecipient = "recipient-device-000001"
+        val otherRecipient = "other-device-00000001"
+        val clear = "private payload".toByteArray()
+        val fileId = MessageDigest.getInstance("SHA-256").digest(clear)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val envelope = com.meshnet.app.roadmap.PrivateContentEnvelope(
+            version = 2, groupId = "a".repeat(64), fileId = fileId,
+            ownerId = senderId, recipientId = otherRecipient,
+            recipientKeyFingerprint = "b".repeat(64), nonce = ByteArray(12),
+            wrappedContentKey = ByteArray(16), ciphertext = ByteArray(16)
+        )
+        val envelopeFile = File(context.cacheDir, "wrong-recipient-envelope.mnpe").apply {
+            writeBytes(com.meshnet.app.roadmap.PrivateContentEnvelopeCodec.encode(envelope)!!)
+        }
+        val emitted = mutableListOf<String>()
+        val sender = track(MeshFileTransfer(
+            context = context,
+            sendMessage = { emitted.add(it); true },
+            onEvent = {},
+            sendMessageTo = { _, message -> emitted.add(message); true },
+            localNodeId = senderId
+        ))
+        try {
+            assertFalse(sender.sendPrivateTo(requestedRecipient, fileId, Uri.fromFile(envelopeFile), "private.bin"))
+            assertTrue("No manifest or chunk may escape for a misbound envelope", emitted.isEmpty())
+        } finally {
+            envelopeFile.delete()
+            clear.fill(0)
+        }
+    }
+
+    @Test fun privateEnvelopeTransfersOnlyAfterGrantCheckAndDecryptsBeforeExposure() {
+        val senderId = "sender-device-00000001"
+        val recipientId = "recipient-device-000001"
+        val clear = ByteArray(4097) { (it % 239).toByte() }
+        val fileId = MessageDigest.getInstance("SHA-256").digest(clear)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val envelope = com.meshnet.app.roadmap.PrivateContentEnvelope(
+            version = 2,
+            groupId = "a".repeat(64),
+            fileId = fileId,
+            ownerId = senderId,
+            recipientId = recipientId,
+            recipientKeyFingerprint = "b".repeat(64),
+            nonce = ByteArray(12) { it.toByte() },
+            wrappedContentKey = ByteArray(16) { (it + 1).toByte() },
+            ciphertext = ByteArray(16) { (it + 2).toByte() }
+        )
+        val encoded = com.meshnet.app.roadmap.PrivateContentEnvelopeCodec.encode(envelope)!!
+        val envelopeFile = File(context.cacheDir, "private-transfer-envelope.mnpe").apply { writeBytes(encoded) }
+        lateinit var sender: MeshFileTransfer
+        val completed = mutableListOf<File>()
+        val receiver = track(MeshFileTransfer(
+            context = context,
+            sendMessage = { true },
+            onEvent = {},
+            onCompleted = { completed.add(it) },
+            sendMessageTo = { _, message -> sender.accept(recipientId, message); true },
+            localNodeId = recipientId,
+            authorizePrivateIncoming = { origin, id, permission ->
+                origin == senderId && id == fileId && permission in setOf("READ", "DOWNLOAD")
+            },
+            decryptPrivateEnvelope = { id, origin, bytes ->
+                if (id == fileId && origin == senderId && bytes.contentEquals(encoded)) clear.copyOf() else null
+            }
+        ))
+        sender = track(MeshFileTransfer(
+            context = context,
+            sendMessage = { true },
+            onEvent = {},
+            sendMessageTo = { _, message -> receiver.accept(senderId, message); true },
+            localNodeId = senderId
+        ))
+
+        try {
+            assertTrue(sender.sendPrivateTo(recipientId, fileId, Uri.fromFile(envelopeFile), "private-note.bin"))
+            assertEquals(1, completed.size)
+            assertArrayEquals(clear, completed.single().readBytes())
+            assertFalse(completed.single().readBytes().contentEquals(encoded))
+        } finally {
+            envelopeFile.delete()
+            clear.fill(0)
+        }
+    }
+
+    @Test fun privateTransferWithholdsTerminalAckUntilRecipientOlmKeyArrives() {
+        val senderId = "sender-device-00000001"
+        val recipientId = "recipient-device-000001"
+        val clear = ByteArray(1024) { (it % 197).toByte() }
+        val fileId = MessageDigest.getInstance("SHA-256").digest(clear)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val envelope = com.meshnet.app.roadmap.PrivateContentEnvelope(
+            version = 2, groupId = "a".repeat(64), fileId = fileId,
+            ownerId = senderId, recipientId = recipientId,
+            recipientKeyFingerprint = "b".repeat(64), nonce = ByteArray(12),
+            wrappedContentKey = ByteArray(16), ciphertext = ByteArray(16)
+        )
+        val encoded = com.meshnet.app.roadmap.PrivateContentEnvelopeCodec.encode(envelope)!!
+        val envelopeFile = File(context.cacheDir, "private-transfer-pending.mnpe").apply { writeBytes(encoded) }
+        val decryptCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        lateinit var sender: MeshFileTransfer
+        val receiver = track(MeshFileTransfer(
+            context = context,
+            sendMessage = { true }, onEvent = {},
+            sendMessageTo = { _, message -> sender.accept(recipientId, message); true },
+            localNodeId = recipientId,
+            authorizePrivateIncoming = { origin, id, _ -> origin == senderId && id == fileId },
+            decryptPrivateEnvelope = { id, origin, bytes ->
+                if (id != fileId || origin != senderId || !bytes.contentEquals(encoded)) null
+                else if (decryptCalls.getAndIncrement() == 0) null // Olm key-control event not yet installed
+                else clear.copyOf()
+            }
+        ))
+        sender = track(MeshFileTransfer(
+            context = context,
+            sendMessage = { true }, onEvent = {},
+            sendMessageTo = { _, message -> receiver.accept(senderId, message); true },
+            localNodeId = senderId
+        ))
+        try {
+            assertTrue(sender.sendPrivateTo(recipientId, fileId, Uri.fromFile(envelopeFile), "delayed-key.bin"))
+            assertTrue("The receiver must retry decryption after the key arrives", decryptCalls.get() >= 2)
+            val received = receiver.receivedFiles().single()
+            assertArrayEquals(clear, received.readBytes())
+        } finally {
+            envelopeFile.delete()
+            clear.fill(0)
+        }
     }
 
     @Test fun invokesContentCallbackOnlyAfterDigestVerifiedCompletion() {

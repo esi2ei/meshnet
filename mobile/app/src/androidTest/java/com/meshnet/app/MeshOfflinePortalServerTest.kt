@@ -14,13 +14,14 @@ class MeshOfflinePortalServerTest {
     private lateinit var root: File
     private lateinit var source: File
     private lateinit var library: MeshOfflineLibrary
+    private val groupId = "3".repeat(64)
     private var portal: MeshOfflinePortalServer? = null
 
     @Before fun setUp() {
         root = File(context.filesDir, "meshnet-library")
         root.deleteRecursively()
         source = File(context.cacheDir, "portal-test.txt").apply { writeText("offline portal bytes") }
-        library = MeshOfflineLibrary(context)
+        library = MeshOfflineLibrary(context, groupId)
         library.publish(Uri.fromFile(source))
     }
 

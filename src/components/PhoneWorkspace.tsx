@@ -1,5 +1,79 @@
-import React, { useEffect, useState } from 'react';
-import { Activity, Bluetooth, FileUp, FileDown, Mic, MicOff, Network, Power, Radio, Settings2, ShieldCheck, Wifi, Wallet } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Activity, Bluetooth, FileUp, FileDown, Mic, MicOff, Network, Power, Radio, Settings2, ShieldCheck, Wifi, Wallet, Users } from 'lucide-react';
+
+type GroupCapabilityStatus = {
+  active: boolean;
+  optedIn?: boolean;
+  dataTransfersEnabled: boolean;
+  reason?: string;
+  activeMemberCount: number;
+  v7ReadyCount: number;
+  v6OnlyCount: number;
+  expiredCount: number;
+  unknownCount: number;
+  members: Array<{ memberId: string; state: 'UNKNOWN' | 'V6_ONLY' | 'V7_READY' | 'EXPIRED' | 'KEY_CHANGED'; issuedAt: number | null; expiresAt: number | null }>;
+};
+
+type GroupDeliveryProgress = {
+  messageId: string;
+  state: 'QUEUED' | 'SENDING' | 'PARTIAL' | 'DELIVERED_TO_SNAPSHOT' | 'EXPIRED' | 'CANCELLED' | 'FAILED';
+  label: string;
+  createdAt: number;
+  expiresAt: number;
+  attempts: number;
+  totalRecipients: number;
+  acceptedRecipients: number;
+  deliveredRecipients: number;
+  readRecipients: number;
+  members: Array<{ memberId: string; receipt: 'ACCEPTED' | 'DELIVERED' | 'READ' | null; updatedAt: number | null }>;
+};
+
+type GroupDeliveryProgressStatus = {
+  available: boolean;
+  reason: string | null;
+  rows: GroupDeliveryProgress[];
+};
+
+type E2eeStatus = {
+  configured: boolean;
+  controlPlaneUrl?: string;
+  enabled: boolean;
+  groupId?: string | null;
+  state: string;
+  detail: string;
+  nativeProvider?: string;
+};
+type E2eeInboxItem = {
+  sequence: number;
+  type: string;
+  senderDeviceId?: string;
+  messageId?: string;
+  plaintext?: string;
+  sessionId?: string;
+};
+type GroupManagerRegistry = {
+  groupId?: string;
+  ownerDeviceId?: string;
+  reason?: string;
+  isOwner: boolean;
+  managers: Array<{ managerDeviceId: string; generation: number; state: 'ACTIVE' | 'SUSPENDED' | 'REPLACED' | 'REVOKED'; membershipState?: string; suspendedAt?: number | null; updatedAt: number }>;
+};
+type AuthoritativeGroupMemberRegistry = {
+  available: boolean;
+  groupId?: string;
+  ownerDeviceId?: string;
+  isOwner: boolean;
+  reason?: string;
+  members: Array<{ deviceId: string; role: 'owner' | 'manager' | 'arbitrator' | 'member'; joinedAt: number; joinedAfterSeq: number }>;
+};
+
+type GlobalBridgeStatus = {
+  optedIn: boolean;
+  enabled: boolean;
+  ready: boolean;
+  pendingCount: number;
+  detail: string;
+};
 
 type NativeRuntimeStatus = {
   native: boolean;
@@ -11,10 +85,61 @@ type NativeRuntimeStatus = {
   offlineWalletAddress: string | null;
   offlineWalletTransfers: Array<{ id: string; recipient: string; amountMinor: number; createdAt: number; status: string }>;
   offlineWalletReceipts: Array<{ id: string; sender: string; amountMinor: number; createdAt: number; asset: string }>;
-  offlineLibrary: Array<{ id: string; name: string; size: number; createdAt: number; local: boolean; origin: string | null; pending: boolean }>;
+  offlineWalletBudget: { enabled: boolean; dailyCap: number; spentToday: number; remaining: number; alertPercent: number; alertDue: boolean; day: string; clockRollbackDetected: boolean };
+  offlineLibrary: Array<{ id: string; name: string; size: number; createdAt: number; local: boolean; origin: string | null; pending: boolean; visibility?: 'PUBLIC' | 'PRIVATE'; ownerId?: string | null }>;
+  privateFileRecipients: Array<{ nodeId: string; label: string }>;
   offlineNetworkRunning: boolean;
   offlineNodeIp: string | null;
   offlinePortalUrl: string | null;
+  groupCapabilityStatus: GroupCapabilityStatus;
+  groupDeliveryProgressStatus: GroupDeliveryProgressStatus;
+  groupPolicyJournalStatus: { available: boolean; reason: string | null; rows: Array<{ commandId: string; kind: string; actorId: string; targetId: string; payload: string; createdAt: number }> };
+  groupPolicyTally: { available: boolean; reason: string | null; proposals: Array<{ proposalId: string; proposal: string; yes: number; no: number; abstain: number; eligible: number; rosterComplete: boolean; localQuorumPassed: boolean }> };
+  internetGatewayStatus: {
+    available: boolean; reason?: string | null; groupId?: string; enabled?: boolean;
+    dailyQuotaBytes?: number; committedBytes?: number; reservedBytes?: number;
+    revokedUnclaimedSessions?: number; inUseSessionsDrain?: boolean;
+    proxy?: string; token?: string; expiresAt?: number;
+    maxBytes?: number; protocol?: string; credentialsExpired?: boolean;
+    busy?: boolean; operation?: string;
+  };
+  settlementLookup: {
+    available: boolean; reason?: string | null; orderPda?: string; queriedAt?: number;
+    busy?: boolean; operation?: string;
+    record?: { tx_signature?: string; order_pda?: string; program_id?: string; status?: string;
+      amount_base_units?: string | number; slot?: number; block_time?: number | null; mint?: string; created_at?: number };
+  };
+  authoritativeGovernance: {
+    available: boolean; reason?: string | null; groupId?: string; updatedAt?: number;
+    busy?: boolean; operation?: string;
+    proposals: Array<{
+      proposal_id?: string; proposalId?: string; kind?: string; title?: string;
+      payload_hash?: string; status?: string; ends_at?: number; quorum_percent?: number;
+      yes_count?: number; no_count?: number; abstain_count?: number; eligible_json?: string;
+      decided_at?: number | null; my_vote?: string | null;
+    }>;
+  };
+  groupPolicyFeatures: {
+    available: boolean; reason: string | null; verifiedJournalEntries?: number; activeMemberCount?: number;
+    rosterComplete?: boolean; locallyTenureEligibleCount?: number; reportCount?: number; endorsementCount?: number;
+    reputationSignalCount?: number;
+    bindingGovernanceEnabled?: boolean; ownerDeviceRegistryEnabled?: boolean;
+    moderatorAuthorityEnabled?: boolean; arbitrationAuthorityEnabled?: boolean; authorityNote?: string;
+    reports?: Array<{ reportId: string; reporterId: string; subjectId: string; evidenceDigest: string; appealCount: number; privateEvidence: boolean; state: string }>;
+    endorsements?: Array<{ subjectId: string; endorserId: string; evidenceDigest: string; createdAt: number }>;
+    reputationSignals?: Array<{ subjectId: string; sourceId: string; weight: number; evidenceDigest: string; evidenceVerified: boolean; createdAt: number }>;
+    reputationScores?: Array<{ subjectId: string; score: number; independentlyVerifiedSignalCount: number }>;
+    arbitrationTallies?: Array<{ caseId: string; yes: number; no: number; abstain: number; voters: number; bindingDecision: boolean | null }>;
+  };
+  overlayTrafficStatus: {
+    available: boolean; reason: string | null; billable: false; scope?: string; accountingType?: string;
+    recentBytesUp?: number; recentBytesDown?: number; displayedRows?: number; snapshotLimit?: number;
+    rows: Array<{ peerId: string; sessionId: string; bytesUp: number; bytesDown: number; totalBytes: number; sequence: number; updatedAt: number }>;
+  };
+  e2eeStatus: E2eeStatus;
+  e2eeInbox: E2eeInboxItem[];
+  e2eeOwnedMessages: Array<{ messageId: string; revision: number; createdAt: number; updatedAt: number; expiresAt?: number; deleted: boolean }>;
+  globalBridgeStatus: GlobalBridgeStatus;
   platform: string;
   recentEvents: string[];
 };
@@ -24,6 +149,28 @@ type NativeBridge = {
   startMesh: (passphrase: string) => void;
   stopMesh: () => void;
   sendMessage: (message: string) => boolean;
+  sendE2eeGroupMessage: (message: string, expiresInSeconds: number) => string;
+  listGroupManagerRecords: () => string;
+  transitionGroupManager: (targetManagerId: string, expectedGeneration: number, action: string, replacementManagerId: string | null) => string;
+  listAuthoritativeGroupMembers: () => string;
+  addAuthoritativeGroupMember: (deviceId: string, role: string) => string;
+  revokeAuthoritativeGroupMember: (deviceId: string) => string;
+  mutateE2eeGroupMessage: (messageId: string, kind: string, replacementText: string | null) => boolean;
+  cancelGroupDeliveryMessage: (messageId: string) => boolean;
+  setExperimentalGroupDeliveryEnabled: (enabled: boolean) => boolean;
+  configureE2eeControlPlane: (baseUrl: string) => boolean;
+  refreshAuthoritativeProposals: () => boolean;
+  createAuthoritativeProposal: (title: string, durationHours: number) => boolean;
+  createAuthoritativeArbitrationProposal: (title: string, durationHours: number, casePartyIds: string) => boolean;
+  castAuthoritativeVote: (proposalId: string, choice: string) => boolean;
+  configureInternetGateway: (enabled: boolean, dailyQuotaBytes: number) => boolean;
+  requestInternetGatewayCredentials: () => boolean;
+  lookupFinalizedSettlement: (orderPda: string) => boolean;
+  setGroupE2eeEnabled: (enabled: boolean) => boolean;
+  setGlobalBridgeEnabled: (enabled: boolean) => boolean;
+  acknowledgeE2eeInboxEvent: (sequence: number) => boolean;
+  publishGroupPolicyCommand: (kind: string, targetId: string, payload: string) => boolean;
+  retryGroupPolicyCommand: (commandId: string) => boolean;
   sendDirectMessage: (destinationNodeId: string, message: string) => boolean;
   selectFile: () => void;
   cancelFileTransfer: () => boolean;
@@ -42,9 +189,15 @@ type NativeBridge = {
   getOfflineWalletAddress: () => string;
   copyOfflineWalletAddress: () => boolean;
   sendOfflinePayment: (recipientAddress: string, amountMinor: number) => boolean;
+  setOfflineWalletBudget: (enabled: boolean, dailyCap: number, alertPercent: number) => boolean;
   retryPendingOfflinePayments: () => number;
   selectOfflineContent: () => void;
+  selectPrivateOfflineContent: (recipientNodeId: string) => void;
+  grantPrivateOfflineContent: (id: string, recipientNodeId: string) => boolean;
+  revokePrivateOfflineContent: (id: string, recipientNodeId: string) => boolean;
   requestOfflineContent: (id: string) => boolean;
+  searchOfflineLibrary: (query: string) => string;
+  exportPublicDeviceIdentity: () => void;
   removeOfflineContent: (id: string) => boolean;
   startOfflineNetwork: () => void;
   stopOfflineNetwork: () => void;
@@ -72,10 +225,25 @@ const initialStatus: NativeRuntimeStatus = {
   offlineWalletAddress: null,
   offlineWalletTransfers: [],
   offlineWalletReceipts: [],
+  offlineWalletBudget: { enabled: false, dailyCap: 0, spentToday: 0, remaining: 0, alertPercent: 80, alertDue: false, day: '', clockRollbackDetected: false },
   offlineLibrary: [],
+  privateFileRecipients: [],
   offlineNetworkRunning: false,
   offlineNodeIp: null,
   offlinePortalUrl: null,
+  groupCapabilityStatus: { active: false, optedIn: false, dataTransfersEnabled: false, activeMemberCount: 0, v7ReadyCount: 0, v6OnlyCount: 0, expiredCount: 0, unknownCount: 0, members: [] },
+  groupDeliveryProgressStatus: { available: false, reason: 'service_not_connected', rows: [] },
+  groupPolicyJournalStatus: { available: false, reason: 'service_not_connected', rows: [] },
+  groupPolicyTally: { available: false, reason: 'service_not_connected', proposals: [] },
+  authoritativeGovernance: { available: false, reason: 'service_not_connected', proposals: [] },
+  internetGatewayStatus: { available: false, reason: 'not_configured', credentialsExpired: true },
+  settlementLookup: { available: false, reason: 'not_queried', busy: false },
+  groupPolicyFeatures: { available: false, reason: 'service_not_connected' },
+  overlayTrafficStatus: { available: false, reason: 'service_not_connected', billable: false, rows: [] },
+  e2eeStatus: { configured: false, enabled: false, state: 'DISABLED', detail: 'E2EE is off until explicitly enabled for this group' },
+  e2eeInbox: [],
+  e2eeOwnedMessages: [],
+  globalBridgeStatus: { optedIn: false, enabled: false, ready: false, pendingCount: 0, detail: 'Global bridge is disabled' },
   platform: 'browser',
   recentEvents: [],
 };
@@ -85,17 +253,44 @@ const primaryClass = 'inline-flex min-h-11 items-center justify-center gap-2 rou
 
 export default function PhoneWorkspace() {
   const [runtime, setRuntime] = useState(initialStatus);
-  const [activeTab, setActiveTab] = useState<'network' | 'messages' | 'library' | 'wallet' | 'activity'>('network');
+  const [activeTab, setActiveTab] = useState<'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity'>('network');
   const [passphrase, setPassphrase] = useState('');
+  const [e2eeControlPlaneUrl, setE2eeControlPlaneUrl] = useState('');
+  const e2eeUrlInitialized = useRef(false);
   const [message, setMessage] = useState('');
+  const [messageExpirySeconds, setMessageExpirySeconds] = useState('0');
+  const [messageEditId, setMessageEditId] = useState('');
+  const [managerRegistry, setManagerRegistry] = useState<GroupManagerRegistry>({ isOwner: false, managers: [] });
+  const [managerReplacementId, setManagerReplacementId] = useState('');
+  const [managerOperationBusy, setManagerOperationBusy] = useState(false);
+  const [memberRegistry, setMemberRegistry] = useState<AuthoritativeGroupMemberRegistry>({ available: false, isOwner: false, members: [] });
+  const [memberDeviceIdInput, setMemberDeviceIdInput] = useState('');
+  const [memberRoleInput, setMemberRoleInput] = useState<'member' | 'manager' | 'arbitrator'>('member');
+  const [memberOperationBusy, setMemberOperationBusy] = useState(false);
+  const [arbitrationTitle, setArbitrationTitle] = useState('');
+  const [arbitrationParties, setArbitrationParties] = useState('');
+  const [messageEditText, setMessageEditText] = useState('');
   const [directDestination, setDirectDestination] = useState('');
   const [directMessage, setDirectMessage] = useState('');
   const [wifiAddress, setWifiAddress] = useState('');
   const [offlineRecipient, setOfflineRecipient] = useState('');
+  const [privateFileRecipient, setPrivateFileRecipient] = useState('');
+  const [libraryQuery, setLibraryQuery] = useState('');
+  const [librarySearchResults, setLibrarySearchResults] = useState<Array<{id:string;name:string;size:number;local:boolean;pending:boolean;visibility?:'PUBLIC'|'PRIVATE';ownerId?:string|null}>>([]);
   const [offlineAmount, setOfflineAmount] = useState('');
+  const [dailyBudgetCap, setDailyBudgetCap] = useState('');
+  const [budgetAlertPercent, setBudgetAlertPercent] = useState('');
   const [solanaRecipient, setSolanaRecipient] = useState('');
   const [solanaAmount, setSolanaAmount] = useState('');
   const [lastEvent, setLastEvent] = useState('Waiting for native runtime');
+  const [policyKind, setPolicyKind] = useState('PROPOSAL');
+  const [policyTarget, setPolicyTarget] = useState('');
+  const [policyPayload, setPolicyPayload] = useState('');
+  const [authoritativeProposalTitle, setAuthoritativeProposalTitle] = useState('');
+  const [authoritativeProposalDuration, setAuthoritativeProposalDuration] = useState('24');
+  const [gatewayQuotaMb, setGatewayQuotaMb] = useState('100');
+  const [showGatewayToken, setShowGatewayToken] = useState(false);
+  const [settlementOrderPda, setSettlementOrderPda] = useState('');
   const native = typeof window !== 'undefined' ? window.MeshNetNative : undefined;
 
   const refresh = () => {
@@ -103,6 +298,7 @@ export default function PhoneWorkspace() {
       if (window.MeshNetNative) {
         const parsed = JSON.parse(window.MeshNetNative.getRuntimeStatus()) as NativeRuntimeStatus;
         setRuntime(parsed);
+        if (!e2eeUrlInitialized.current && parsed.e2eeStatus?.controlPlaneUrl) { setE2eeControlPlaneUrl(parsed.e2eeStatus.controlPlaneUrl); e2eeUrlInitialized.current = true; }
       }
     } catch {
       setLastEvent('Could not read native runtime status');
@@ -156,8 +352,8 @@ export default function PhoneWorkspace() {
         </div>
         <div className="rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
           <div className="flex items-center gap-2 text-xs text-slate-400"><ShieldCheck className="h-4 w-4 text-cyan-400" /> Local security</div>
-          <div className="mt-2 text-xs font-semibold text-emerald-200">Signed device identity + group AES-GCM</div>
-          <p className="mt-1 text-[10px] leading-relaxed text-slate-500">P-256 origin signatures · no forward secrecy or device revocation yet</p>
+          <div className="mt-2 text-xs font-semibold text-emerald-200">P-256 device identity · optional Olm / Megolm E2EE</div>
+          <p className="mt-1 text-[10px] leading-relaxed text-slate-500">Group E2EE stays off until every ACTIVE device has authenticated prekeys and a fresh group epoch.</p>
         </div>
       </div>
 
@@ -167,10 +363,11 @@ export default function PhoneWorkspace() {
         </div>
       )}
 
-      <nav aria-label="MeshNet control sections" className="grid grid-cols-5 gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1">
+      <nav aria-label="MeshNet control sections" className="grid grid-cols-6 gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1">
         {[
           { id: 'network', label: 'Network' },
           { id: 'messages', label: 'Chat & media' },
+          { id: 'group', label: 'Group' },
           { id: 'library', label: 'Library' },
           { id: 'wallet', label: 'Wallet' },
           { id: 'activity', label: 'Activity' },
@@ -213,6 +410,465 @@ export default function PhoneWorkspace() {
         </div>
         <p className="text-[11px] leading-relaxed text-slate-500">The passphrase is sent directly to Android and is not saved in the web dashboard or browser storage. Enter the same high-entropy secret on every participating phone.</p>
       </div>
+      <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <div className="text-sm font-semibold text-white">Device identity proof</div>
+        <p className="text-[11px] leading-relaxed text-slate-400">Export an AES-256-GCM encrypted, passphrase-protected proof containing the signed public key and device fingerprint. The non-exportable Android Keystore private key is never copied.</p>
+        <button type="button" className={actionClass} disabled={!runtime.native}
+          onClick={() => native?.exportPublicDeviceIdentity()}>Export encrypted public identity</button>
+      </section>
+      <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-white">Private overlay traffic</h3><span className="rounded-md border border-slate-700 px-2 py-1 text-[10px] text-slate-400">diagnostic · not billable</span></div>
+        {!runtime.overlayTrafficStatus.available ? (
+          <p className="text-xs text-slate-500">Traffic counters unavailable: {runtime.overlayTrafficStatus.reason || 'start a group session'}</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-[10px] text-slate-500">Recent payload uploaded</div><div className="mt-1 text-lg font-semibold text-slate-100">{((runtime.overlayTrafficStatus.recentBytesUp ?? 0) / 1048576).toFixed(2)} MB</div></div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-[10px] text-slate-500">Recent payload delivered</div><div className="mt-1 text-lg font-semibold text-slate-100">{((runtime.overlayTrafficStatus.recentBytesDown ?? 0) / 1048576).toFixed(2)} MB</div></div>
+            </div>
+            <p className="text-[10px] leading-relaxed text-slate-500">Counts one logical private IPv4 overlay packet after durable queue acceptance or successful TUN delivery. Retries and transport overhead are excluded. This is not public Internet gateway usage or payment-grade accounting.</p>
+            {runtime.overlayTrafficStatus.rows.slice(0, 5).map((row) => <div key={`${row.peerId}:${row.sessionId}`} className="flex justify-between gap-2 text-[10px] text-slate-400"><span className="min-w-0 break-all font-mono">{row.peerId}</span><span className="shrink-0">↑ {row.bytesUp} B · ↓ {row.bytesDown} B</span></div>)}
+          </>
+        )}
+      </section>
+      </div>
+
+      <div hidden={activeTab !== 'network'}>
+        <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-white">Group protocol compatibility</h3>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Signed, short-lived capability previews from the current ACTIVE membership roster.</p>
+            </div>
+            <span className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${runtime.groupCapabilityStatus.dataTransfersEnabled ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-200' : 'border-amber-500/30 bg-amber-500/5 text-amber-200'}`}>{runtime.groupCapabilityStatus.dataTransfersEnabled ? 'v7 READY' : 'v7 gated'}</span>
+          </div>
+          {!runtime.groupCapabilityStatus.active ? (
+            <p className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-500">Start the mesh to inspect the active group capability inventory.</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {[
+                  ['Other active members', runtime.groupCapabilityStatus.activeMemberCount],
+                  ['v7 advertised', runtime.groupCapabilityStatus.v7ReadyCount],
+                  ['v6 preview', runtime.groupCapabilityStatus.v6OnlyCount],
+                  ['Expired', runtime.groupCapabilityStatus.expiredCount],
+                  ['Not observed', runtime.groupCapabilityStatus.unknownCount],
+                ].map(([label, count]) => <div key={label} className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-[10px] text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold text-slate-100">{count}</div></div>)}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-white">Experimental reliable group delivery (v7)</div>
+                  <p className="mt-1 text-[10px] leading-relaxed text-slate-400">Opt in on every participating device. Sending is blocked unless every recorded ACTIVE recipient has a fresh signed profile. No automatic v6 downgrade.</p>
+                  <p className="mt-1 text-[10px] leading-relaxed text-amber-200/90">Experimental only: payloads still use the shared group key. This is not per-device end-to-end encryption, has no forward secrecy/ratchet, and has not passed independent cryptographic review. Do not use for highly sensitive content.</p>
+                </div>
+                <button type="button" className={runtime.groupCapabilityStatus.optedIn ? actionClass : primaryClass}
+                  disabled={!runtime.native || !runtime.running}
+                  onClick={() => { const ok = native?.setExperimentalGroupDeliveryEnabled(!runtime.groupCapabilityStatus.optedIn) === true; if (ok) refresh(); }}>
+                  {runtime.groupCapabilityStatus.optedIn ? 'Turn off v7' : 'Opt in to v7'}
+                </button>
+              </div>
+              <p className="text-[10px] leading-relaxed text-amber-100/80">{runtime.groupCapabilityStatus.reason || 'Capability inventory is read-only until local opt-in and mutual readiness are confirmed.'}</p>
+              {runtime.groupCapabilityStatus.members.length > 0 ? (
+                <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950 px-3">
+                  {runtime.groupCapabilityStatus.members.map((member) => <li key={member.memberId} className="flex items-center justify-between gap-3 py-2 text-xs">
+                    <span className="min-w-0 break-all font-mono text-slate-300">{member.memberId}</span>
+                    <span className={`shrink-0 ${member.state === 'V7_READY' ? 'text-emerald-300' : member.state === 'EXPIRED' ? 'text-rose-300' : 'text-amber-200'}`}>
+                      {member.state === 'V6_ONLY' ? 'v6 preview' : member.state === 'V7_READY' ? (runtime.groupCapabilityStatus.dataTransfersEnabled ? 'v7 ready' : 'v7 advertised · waiting') : member.state === 'EXPIRED' ? 'expired' : member.state === 'KEY_CHANGED' ? 'key changed' : 'unknown'}
+                    </span>
+                  </li>)}
+                </ul>
+              ) : <p className="text-xs text-slate-500">No other ACTIVE members are present in the local roster.</p>}
+            </>
+          )}
+        </section>
+      </div>
+
+<div hidden={activeTab !== 'group'}>
+      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="text-sm font-semibold text-white"><ShieldCheck className="mr-2 inline h-4 w-4 text-cyan-300" /> End-to-end encrypted group messaging</div>
+          <span className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${runtime.e2eeStatus.enabled ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-200' : runtime.e2eeStatus.state === 'BLOCKED' || runtime.e2eeStatus.state === 'DEGRADED' ? 'border-rose-500/30 bg-rose-500/5 text-rose-200' : 'border-amber-500/30 bg-amber-500/5 text-amber-100'}`}>{runtime.e2eeStatus.enabled ? 'E2EE ON' : runtime.e2eeStatus.state}</span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-slate-400">Olm Double Ratchet for device-to-device sessions and Megolm epochs for group messages. Every ACTIVE device must publish authenticated identity keys and a one-time prekey. Any membership change rotates the group epoch before the next encrypted send. No automatic fallback is allowed.</p>
+        <label className="block text-xs text-slate-400" htmlFor="e2ee-control-plane">Control-plane HTTPS origin</label>
+        <input id="e2ee-control-plane" type="url" inputMode="url" autoComplete="url" value={e2eeControlPlaneUrl}
+          onChange={(event) => { setE2eeControlPlaneUrl(event.target.value); e2eeUrlInitialized.current = true; }} placeholder="https://meshnet.example.com"
+          className="min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white outline-none focus:border-cyan-400" />
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className={actionClass} disabled={!runtime.native || !e2eeControlPlaneUrl.trim()}
+            onClick={() => { const ok = native?.configureE2eeControlPlane(e2eeControlPlaneUrl.trim()) === true; setLastEvent(ok ? 'E2EE control-plane origin saved' : 'Could not save E2EE HTTPS origin'); refresh(); }}>Save endpoint</button>
+          <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || !runtime.e2eeStatus.configured || runtime.e2eeStatus.enabled || runtime.e2eeStatus.state === 'INITIALIZING'}
+            onClick={() => { const ok = native?.setGroupE2eeEnabled(true) === true; setLastEvent(ok ? 'E2EE setup started; waiting for every group device' : 'E2EE setup could not start; configure HTTPS and start the mesh'); refresh(); }}>Prepare / enable E2EE</button>
+          <button type="button" className={actionClass + ' col-span-2'} disabled={!runtime.native || !runtime.e2eeStatus.enabled}
+            onClick={() => { const ok = native?.setGroupE2eeEnabled(false) === true; setLastEvent(ok ? 'E2EE disabled locally; existing ciphertext remains unchanged' : 'E2EE could not be disabled'); refresh(); }}>Disable on this device</button>
+        </div>
+        <p className="text-[10px] leading-relaxed text-slate-400">State: {runtime.e2eeStatus.detail || 'No status available'} · {runtime.e2eeStatus.nativeProvider || 'native provider not loaded'}</p>
+        <div className="rounded-lg border border-slate-700 bg-slate-950/70 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-white">Global mesh bridge</div>
+            <span className={`rounded-md border px-2 py-1 text-[10px] ${runtime.globalBridgeStatus.ready ? 'border-emerald-500/30 text-emerald-200' : 'border-slate-700 text-slate-400'}`}>{runtime.globalBridgeStatus.ready ? 'READY' : runtime.globalBridgeStatus.optedIn ? (runtime.globalBridgeStatus.enabled ? 'WAITING' : 'PAUSED') : 'OFF'}</span>
+          </div>
+          <p className="text-[11px] leading-relaxed text-slate-400">Opt in on each device that may relay between a local radio mesh and the HTTPS control plane. Only Olm/Megolm-encrypted frames and signed route advertisements are relayed; this does not create satellite connectivity or a general-purpose Internet gateway.</p>
+          <button type="button" className={runtime.globalBridgeStatus.optedIn ? actionClass : primaryClass}
+            disabled={!runtime.native || !runtime.running || (runtime.globalBridgeStatus.optedIn ? false : (!runtime.e2eeStatus.enabled || !runtime.e2eeStatus.configured))}
+            onClick={() => { const enabled = !runtime.globalBridgeStatus.optedIn; const ok = native?.setGlobalBridgeEnabled(enabled) === true; setLastEvent(ok ? (enabled ? 'Global mesh bridge enabled on this device' : 'Global mesh bridge opt-in removed on this device') : 'Global bridge requires a running mesh, configured HTTPS and enabled group E2EE'); refresh(); }}>
+            {runtime.globalBridgeStatus.optedIn ? 'Disable global bridge' : 'Enable global bridge'}
+          </button>
+          <p className="text-[10px] leading-relaxed text-slate-400">{runtime.globalBridgeStatus.detail} · {runtime.globalBridgeStatus.pendingCount} pending</p>
+        </div>
+        {runtime.e2eeInbox.length > 0 && (
+          <div className="space-y-2 border-t border-slate-800 pt-3">
+            <div className="text-xs font-semibold text-white">Decrypted inbox ({runtime.e2eeInbox.length})</div>
+            {runtime.e2eeInbox.map((item) => (
+              <div key={item.sequence} className="rounded-lg border border-slate-800 bg-slate-950 p-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] text-cyan-200">{item.type} · {item.senderDeviceId?.slice(0, 12) || 'group event'} · #{item.sequence}</div>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-xs text-slate-100">{item.plaintext || 'Encrypted group control event'}</p>
+                  </div>
+                  <button type="button" className="shrink-0 rounded-lg border border-slate-700 px-2 py-1 text-[10px] text-slate-300" onClick={() => { native?.acknowledgeE2eeInboxEvent(item.sequence); refresh(); }}>Acknowledge</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <div className="flex items-center gap-2 text-sm font-semibold text-white"><Users className="h-4 w-4 text-cyan-400" /> Signed group governance journal</div>
+        <p className="text-[11px] leading-relaxed text-slate-400">Proposals, votes, reports, appeals, arbitration signals and endorsements are signed by the device key, sent through the authenticated group overlay and stored in the group-scoped encrypted journal. Rebroadcast is best-effort; the journal does not yet have per-member delivery acknowledgements.</p>
+        <label className="block text-xs text-slate-400" htmlFor="policy-kind">Record type</label>
+        <select id="policy-kind" value={policyKind} onChange={(event) => setPolicyKind(event.target.value)} className="min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white">
+          {['PROPOSAL','VOTE','REPORT','APPEAL','ARBITRATION_VOTE','ENDORSEMENT','REPUTATION_SIGNAL'].map((kind) => <option key={kind} value={kind}>{kind.replaceAll('_',' ')}</option>)}
+        </select>
+        <label className="block text-xs text-slate-400" htmlFor="policy-target">Target ID (optional for proposals)</label>
+        <input id="policy-target" value={policyTarget} onChange={(event) => setPolicyTarget(event.target.value)} maxLength={64} placeholder="Proposal, report or member ID" className="min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white" />
+        <label className="block text-xs text-slate-400" htmlFor="policy-payload">Public record / vote / evidence digest</label>
+        <textarea id="policy-payload" value={policyPayload} onChange={(event) => setPolicyPayload(event.target.value)} rows={3} maxLength={2048} placeholder={policyKind === 'REPORT' || policyKind === 'APPEAL' ? 'evidence-sha256:<64 lowercase hex characters>' : policyKind === 'VOTE' || policyKind === 'ARBITRATION_VOTE' ? 'YES, NO or ABSTAIN' : policyKind === 'ENDORSEMENT' ? 'signal:evidence-sha256:<64 lowercase hex characters>' : policyKind === 'REPUTATION_SIGNAL' ? 'signal:<-5..5>:evidence-sha256:<64 lowercase hex characters>' : 'Enter a short, auditable statement.'} className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-sm text-white" />
+        <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || !policyPayload.trim()} onClick={() => {
+          const sent = native?.publishGroupPolicyCommand(policyKind, policyTarget.trim(), policyPayload.trim()) === true;
+          setLastEvent(sent ? 'Signed policy command saved to the group journal' : 'Policy command was not saved');
+          if (sent) { setPolicyPayload(''); refresh(); }
+        }}>Sign and store record</button>
+        <p className="text-[10px] leading-relaxed text-amber-100/80">This is a signed replicated event log, not global consensus: it cannot change owner/manager/member roles or finalize arbitration. Reports and appeals should include evidence hashes only, not private files, passwords, seed phrases or keys.</p>
+      </section>
+      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white">Server-recorded signed group proposals</h3>
+          <span className={`rounded-md border px-2 py-1 text-[10px] ${runtime.authoritativeGovernance.busy ? 'border-amber-500/30 text-amber-200' : runtime.authoritativeGovernance.available ? 'border-emerald-500/30 text-emerald-200' : 'border-slate-700 text-slate-400'}`}>
+            {runtime.authoritativeGovernance.busy ? runtime.authoritativeGovernance.operation || 'SYNCING' : runtime.authoritativeGovernance.available ? 'CONTROL PLANE' : 'NOT LOADED'}
+          </span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-slate-400">These proposals and immutable votes are stored by the signed HTTPS control plane against a frozen ACTIVE-member voter snapshot. This is separate from the local advisory journal below. The server stores the proposal title and its SHA-256 commitment; no private evidence is uploaded. An APPROVED result records the vote outcome only; it does not automatically change roles, transfer funds or execute a policy.</p>
+        <label className="block text-xs text-slate-400" htmlFor="authoritative-proposal-title">Proposal title / exact decision text (max 180 characters)</label>
+        <input id="authoritative-proposal-title" value={authoritativeProposalTitle} onChange={(event) => setAuthoritativeProposalTitle(event.target.value)} maxLength={180} placeholder="Describe the exact decision being voted on" className="min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white" />
+        <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+          <label className="block text-xs text-slate-400" htmlFor="authoritative-proposal-duration">Voting window
+            <select id="authoritative-proposal-duration" value={authoritativeProposalDuration} onChange={(event) => setAuthoritativeProposalDuration(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white">
+              {[1, 6, 12, 24, 48, 72, 168, 336, 720].map((hours) => <option key={hours} value={String(hours)}>{hours < 24 ? `${hours} hour${hours === 1 ? '' : 's'}` : `${hours / 24} day${hours === 24 ? '' : 's'}`}</option>)}
+            </select>
+          </label>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || runtime.authoritativeGovernance.busy} onClick={() => {
+            const started = native?.refreshAuthoritativeProposals() === true;
+            setLastEvent(started ? 'Refreshing signed control-plane proposals' : 'Could not start proposal refresh');
+            refresh();
+          }}>Refresh</button>
+        </div>
+        <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || !runtime.e2eeStatus.configured || !authoritativeProposalTitle.trim() || runtime.authoritativeGovernance.busy} onClick={() => {
+          const created = native?.createAuthoritativeProposal(authoritativeProposalTitle.trim(), Number(authoritativeProposalDuration)) === true;
+          setLastEvent(created ? 'Signed proposal submission queued' : 'Proposal could not be queued; check group, control-plane configuration and pending operation');
+          if (created) setAuthoritativeProposalTitle('');
+          refresh();
+        }}>Create signed proposal</button>
+        <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
+          <div className="text-xs font-semibold text-slate-200">Create authoritative arbitration case</div>
+          <p className="text-[10px] leading-relaxed text-slate-500">The control plane freezes an odd panel of 3–21 ACTIVE owner/manager/arbitrator devices, excluding the case-party IDs below. The creating device must itself be on the panel. Panel selection is role-based and deterministic; no external conflict-of-interest registry or binding legal authority is claimed.</p>
+          <label className="block text-[10px] text-slate-400" htmlFor="arbitration-title">Case question / exact decision statement
+            <input id="arbitration-title" value={arbitrationTitle} onChange={(event) => setArbitrationTitle(event.target.value)} maxLength={180} placeholder="State the exact issue the panel will decide" className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
+          </label>
+          <label className="block text-[10px] text-slate-400" htmlFor="arbitration-parties">Case-party device IDs (comma or newline separated)
+            <textarea id="arbitration-parties" value={arbitrationParties} onChange={(event) => setArbitrationParties(event.target.value)} rows={2} placeholder="buyer-device-id, seller-device-id" className="mt-1 w-full rounded-lg border border-slate-700 bg-black px-2 py-2 text-xs font-mono text-white" />
+          </label>
+          <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || runtime.authoritativeGovernance.busy || !arbitrationTitle.trim()} onClick={() => {
+            const created = native?.createAuthoritativeArbitrationProposal(arbitrationTitle.trim(), Number(authoritativeProposalDuration), arbitrationParties) === true;
+            setLastEvent(created ? 'Signed arbitration panel creation queued' : 'Arbitration proposal could not be queued; verify an odd panel of at least three eligible non-party devices exists');
+            if (created) { setArbitrationTitle(''); setArbitrationParties(''); }
+            refresh();
+          }}>Create signed arbitration panel</button>
+        </div>
+        {!runtime.authoritativeGovernance.available ? (
+          <p className="text-[10px] text-amber-200/80">{runtime.authoritativeGovernance.reason || 'Load proposals after starting the mesh and configuring the HTTPS control plane.'}</p>
+        ) : runtime.authoritativeGovernance.proposals.length === 0 ? (
+          <p className="text-xs text-slate-500">No authoritative proposals have been recorded for this group.</p>
+        ) : (
+          <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950 px-3">
+            {runtime.authoritativeGovernance.proposals.map((row) => {
+              const id = row.proposal_id || row.proposalId || '';
+              let eligibleCount = 0;
+              try { eligibleCount = row.eligible_json ? JSON.parse(row.eligible_json).length : 0; } catch { eligibleCount = 0; }
+              const endsAt = Number(row.ends_at || 0);
+              const status = row.status || 'UNKNOWN';
+              return <li key={id} className="space-y-2 py-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <p className="min-w-0 flex-1 text-xs font-medium text-slate-100">{row.title || 'Untitled proposal'}</p>
+                  <span className="rounded border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300">{row.kind || 'GOVERNANCE'} · {status}</span>
+                </div>
+                <p className="break-all text-[9px] text-slate-500">ID {id} · SHA-256 {row.payload_hash || 'unavailable'}</p>
+                <div className="flex flex-wrap gap-3 text-[10px] text-slate-400">
+                  <span>YES {row.yes_count ?? 0}</span><span>NO {row.no_count ?? 0}</span><span>ABSTAIN {row.abstain_count ?? 0}</span>
+                  <span>Snapshot {eligibleCount}</span><span>Quorum {row.quorum_percent ?? '—'}%</span>
+                  {endsAt > 0 && <span>Ends {new Date(endsAt * 1000).toLocaleString()}</span>}
+                </div>
+                {row.my_vote ? <p className="text-[10px] text-emerald-200">Your immutable vote: {row.my_vote}</p> : status === 'OPEN' && <div className="flex flex-wrap gap-2">
+                  {(['YES', 'NO', 'ABSTAIN'] as const).map((choice) => <button key={choice} type="button" className={actionClass} disabled={!runtime.native || runtime.authoritativeGovernance.busy} onClick={() => {
+                    const queued = native?.castAuthoritativeVote(id, choice) === true;
+                    setLastEvent(queued ? `${choice} vote queued for server verification` : 'Vote could not be queued; it may already be immutable or the proposal may be closed');
+                    refresh();
+                  }}>{choice}</button>)}
+                </div>}
+              </li>;
+            })}
+          </ul>
+        )}
+        <p className="text-[10px] leading-relaxed text-amber-200/80">A vote is signed by this device identity and immutable once accepted. The server finalizes only after the frozen voter set has voted or the deadline passes. The result is a server-recorded group decision record, not automatic execution of administrative, financial or legal actions. This path requires the control-plane service to be deployed and reachable; no network check is run automatically.</p>
+      </section>
+
+      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white">Owner-authorized manager lifecycle</h3>
+          <span className={`rounded-md border px-2 py-1 text-[10px] ${managerRegistry.isOwner ? 'border-emerald-500/30 text-emerald-200' : 'border-slate-700 text-slate-400'}`}>{managerRegistry.isOwner ? 'OWNER' : 'READ ONLY'}</span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-slate-400">Manager suspension and replacement are durable role transitions, not advisory votes. The control plane verifies the owner's device signature, the current manager generation and the candidate's ACTIVE membership before changing the group role. A stale generation is rejected.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || managerOperationBusy} onClick={() => {
+            try {
+              const raw = native?.listGroupManagerRecords() || '';
+              const parsed = raw ? JSON.parse(raw) as GroupManagerRegistry : { isOwner: false, managers: [], reason: 'manager registry unavailable' };
+              setManagerRegistry({ isOwner: parsed.isOwner === true, ownerDeviceId: parsed.ownerDeviceId, groupId: parsed.groupId, managers: Array.isArray(parsed.managers) ? parsed.managers : [], reason: parsed.reason });
+              setLastEvent(parsed.reason || `Loaded ${parsed.managers?.length || 0} manager lifecycle record(s)`);
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Manager registry could not be read'); }
+          }}>Refresh manager registry</button>
+          {managerRegistry.ownerDeviceId && <span className="break-all text-[9px] text-slate-500">Owner {managerRegistry.ownerDeviceId}</span>}
+        </div>
+        {managerRegistry.reason && <p className="text-[10px] text-amber-200">{managerRegistry.reason}</p>}
+        {managerRegistry.managers.length === 0 ? <p className="text-xs text-slate-500">No manager lifecycle records loaded. Refresh while connected to the signed control plane.</p> : (
+          <div className="space-y-2">
+            {managerRegistry.managers.map((manager) => (
+              <div key={manager.managerDeviceId} className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="break-all font-mono text-[10px] text-slate-200">{manager.managerDeviceId}</p>
+                    <p className="text-[10px] text-slate-500">generation {manager.generation} · {manager.state} · membership {manager.membershipState || 'unknown'}</p>
+                  </div>
+                  {managerRegistry.isOwner && manager.membershipState === 'ACTIVE' && manager.state === 'ACTIVE' && <button type="button" className="rounded border border-amber-500/30 px-2 py-1 text-[10px] text-amber-200" disabled={managerOperationBusy} onClick={() => {
+                    setManagerOperationBusy(true);
+                    try {
+                      const raw = native?.transitionGroupManager(manager.managerDeviceId, manager.generation, 'SUSPEND', null) || '';
+                      const result = raw ? JSON.parse(raw) as { state?: string; reason?: string; ok?: boolean } : {};
+                      setLastEvent(result.state === 'SUSPENDED' ? 'Owner-signed manager suspension committed' : (result.reason || 'Manager suspension failed'));
+                      const registryRaw = native?.listGroupManagerRecords() || '';
+                      if (registryRaw) setManagerRegistry(JSON.parse(registryRaw) as GroupManagerRegistry);
+                    } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Manager suspension failed'); }
+                    finally { setManagerOperationBusy(false); }
+                  }}>Suspend</button>}
+                </div>
+                {managerRegistry.isOwner && manager.membershipState === 'ACTIVE' && manager.state === 'SUSPENDED' && (
+                  <div className="flex flex-col gap-2 border-t border-slate-800 pt-2">
+                    <input value={managerReplacementId} onChange={(event) => setManagerReplacementId(event.target.value.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64))} placeholder="ACTIVE member device ID" className="min-h-10 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs font-mono text-white" />
+                    <button type="button" className={primaryClass} disabled={managerOperationBusy || managerReplacementId.length < 16 || managerReplacementId === manager.managerDeviceId} onClick={() => {
+                      setManagerOperationBusy(true);
+                      try {
+                        const raw = native?.transitionGroupManager(manager.managerDeviceId, manager.generation, 'REPLACE', managerReplacementId) || '';
+                        const result = raw ? JSON.parse(raw) as { state?: string; managerDeviceId?: string; reason?: string } : {};
+                        setLastEvent(result.state === 'ACTIVE' ? `Manager replaced by ${result.managerDeviceId}` : (result.reason || 'Manager replacement failed'));
+                        if (result.state === 'ACTIVE') setManagerReplacementId('');
+                        const registryRaw = native?.listGroupManagerRecords() || '';
+                        if (registryRaw) setManagerRegistry(JSON.parse(registryRaw) as GroupManagerRegistry);
+                      } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Manager replacement failed'); }
+                      finally { setManagerOperationBusy(false); }
+                    }}>Replace with ACTIVE member</button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white">Owner-approved group devices and roles</h3>
+          <span className={`rounded-md border px-2 py-1 text-[10px] ${memberRegistry.isOwner ? 'border-emerald-500/30 text-emerald-200' : 'border-slate-700 text-slate-400'}`}>{memberRegistry.isOwner ? 'OWNER' : 'READ ONLY'}</span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-slate-400">This is the authoritative group membership list. Adding a device requires it to be operator-enrolled first and then explicitly approved by the group owner with this device's signed request. Removing a member revokes only this group's membership, not the device's global enrollment. Assigning an arbitrator role makes the device eligible for selection into a frozen arbitration panel; it does not prove independence or absence of conflicts.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || memberOperationBusy} onClick={() => {
+            try {
+              const raw = native?.listAuthoritativeGroupMembers() || '';
+              const parsed = raw ? JSON.parse(raw) as AuthoritativeGroupMemberRegistry : { available: false, isOwner: false, members: [], reason: 'member registry unavailable' };
+              setMemberRegistry({ available: parsed.available === true, isOwner: parsed.isOwner === true, ownerDeviceId: parsed.ownerDeviceId, groupId: parsed.groupId, reason: parsed.reason, members: Array.isArray(parsed.members) ? parsed.members : [] });
+              setLastEvent(parsed.reason || `Loaded ${parsed.members?.length || 0} authoritative group member(s)`);
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Group member registry could not be read'); }
+          }}>Refresh signed roster</button>
+          {memberRegistry.ownerDeviceId && <span className="break-all text-[9px] text-slate-500">Owner {memberRegistry.ownerDeviceId}</span>}
+        </div>
+        {memberRegistry.reason && <p className="text-[10px] text-amber-200">{memberRegistry.reason}</p>}
+        {memberRegistry.isOwner && <div className="grid gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
+          <label className="block text-[10px] text-slate-400" htmlFor="member-device-id">Already-enrolled device ID
+            <input id="member-device-id" value={memberDeviceIdInput} onChange={(event) => setMemberDeviceIdInput(event.target.value.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64))} minLength={16} maxLength={64} placeholder="P-256 device fingerprint" className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs font-mono text-white" />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <select aria-label="New member role" value={memberRoleInput} onChange={(event) => setMemberRoleInput(event.target.value as 'member' | 'manager' | 'arbitrator')} className="min-h-10 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 text-xs text-white">
+              <option value="member">Member</option><option value="manager">Manager</option><option value="arbitrator">Arbitrator</option>
+            </select>
+            <button type="button" className={primaryClass} disabled={memberOperationBusy || memberDeviceIdInput.length < 16} onClick={() => {
+              setMemberOperationBusy(true);
+              try {
+                const raw = native?.addAuthoritativeGroupMember(memberDeviceIdInput, memberRoleInput) || '';
+                const result = raw ? JSON.parse(raw) as { state?: string; role?: string; reason?: string } : {};
+                setLastEvent(result.state === 'ACTIVE' ? `Owner approved device as ${result.role}` : (result.reason || 'Member approval failed'));
+                const registryRaw = native?.listAuthoritativeGroupMembers() || '';
+                if (registryRaw) setMemberRegistry(JSON.parse(registryRaw) as AuthoritativeGroupMemberRegistry);
+                if (result.state === 'ACTIVE') setMemberDeviceIdInput('');
+              } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Member approval failed'); }
+              finally { setMemberOperationBusy(false); }
+            }}>Approve device</button>
+          </div>
+        </div>}
+        {memberRegistry.members.length > 0 ? <div className="space-y-2">
+          {memberRegistry.members.map((member) => <div key={member.deviceId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
+            <div className="min-w-0 flex-1"><p className="break-all font-mono text-[10px] text-slate-200">{member.deviceId}</p><p className="text-[10px] text-slate-500">{member.role} · joined {new Date(member.joinedAt * 1000).toLocaleDateString()} · event barrier {member.joinedAfterSeq}</p></div>
+            {memberRegistry.isOwner && member.role !== 'owner' && <button type="button" className="rounded border border-rose-500/30 px-2 py-1 text-[10px] text-rose-200" disabled={memberOperationBusy} onClick={() => {
+              setMemberOperationBusy(true);
+              try {
+                const raw = native?.revokeAuthoritativeGroupMember(member.deviceId) || '';
+                const result = raw ? JSON.parse(raw) as { state?: string; reason?: string } : {};
+                setLastEvent(result.state === 'REVOKED' ? `Group membership revoked for ${member.deviceId}` : (result.reason || 'Member revocation failed'));
+                const registryRaw = native?.listAuthoritativeGroupMembers() || '';
+                if (registryRaw) setMemberRegistry(JSON.parse(registryRaw) as AuthoritativeGroupMemberRegistry);
+              } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Member revocation failed'); }
+              finally { setMemberOperationBusy(false); }
+            }}>Revoke group access</button>}
+          </div>)}
+        </div> : <p className="text-xs text-slate-500">Refresh the signed roster to see current group membership.</p>}
+      </section>
+
+      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white">Restricted Internet gateway</h3>
+          <span className={`rounded-md border px-2 py-1 text-[10px] ${runtime.internetGatewayStatus.enabled ? 'border-emerald-500/30 text-emerald-200' : 'border-slate-700 text-slate-400'}`}>{runtime.internetGatewayStatus.enabled ? 'GROUP ENABLED' : 'GROUP OFF'}</span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-slate-400">Manage the optional operator-hosted HTTP CONNECT proxy. It permits TCP 80/443 only and enforces a group daily byte quota. This is not a full IP/UDP VPN and does not automatically route the Android tunnel through the proxy. The group owner controls quota; the operator must separately deploy and enable the gateway service. A policy change revokes unclaimed session tokens; an already claimed session drains only its reserved byte cap. A lower quota is rejected if it would undercut today's committed usage plus outstanding reservations.</p>
+        <label className="block text-xs text-slate-400" htmlFor="gateway-quota">Daily group quota (MiB)
+          <input id="gateway-quota" type="number" min="1" max="953674" step="1" value={gatewayQuotaMb} onChange={(event) => setGatewayQuotaMb(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white" />
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || runtime.internetGatewayStatus.busy || !Number.isSafeInteger(Number(gatewayQuotaMb)) || Number(gatewayQuotaMb) < 1 || Number(gatewayQuotaMb) > 953674} onClick={() => {
+            const bytes = Math.floor(Number(gatewayQuotaMb) * 1048576);
+            const queued = native?.configureInternetGateway(true, bytes) === true;
+            setLastEvent(queued ? 'Owner-authorized gateway quota update queued' : 'Gateway configuration could not be queued');
+            refresh();
+          }}>Enable / update quota</button>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || runtime.internetGatewayStatus.busy} onClick={() => {
+            const queued = native?.configureInternetGateway(false, 0) === true;
+            setLastEvent(queued ? 'Gateway disable request queued' : 'Gateway disable request could not be queued');
+            refresh();
+          }}>Disable group gateway</button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[10px] text-slate-500">{runtime.internetGatewayStatus.reason || (runtime.internetGatewayStatus.available ? `Quota ${(runtime.internetGatewayStatus.dailyQuotaBytes || 0) / 1048576} MiB · today committed ${((runtime.internetGatewayStatus.committedBytes || 0) / 1048576).toFixed(1)} MiB · reserved ${((runtime.internetGatewayStatus.reservedBytes || 0) / 1048576).toFixed(1)} MiB · revoked unclaimed tokens ${runtime.internetGatewayStatus.revokedUnclaimedSessions || 0}` : 'No control-plane configuration loaded')}</p>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || !runtime.internetGatewayStatus.enabled || runtime.internetGatewayStatus.busy} onClick={() => {
+            setShowGatewayToken(false);
+            const queued = native?.requestInternetGatewayCredentials() === true;
+            setLastEvent(queued ? 'Single-use gateway session request queued' : 'Gateway session request could not be queued');
+            refresh();
+          }}>Request one-use session</button>
+        </div>
+        {runtime.internetGatewayStatus.proxy && runtime.internetGatewayStatus.token && !runtime.internetGatewayStatus.credentialsExpired && (runtime.internetGatewayStatus.expiresAt || 0) * 1000 > Date.now() ? (
+          <div className="space-y-2 rounded-lg border border-amber-500/25 bg-slate-950 p-3">
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-200">Temporary bearer credential · do not share</div>
+            <div className="text-xs text-slate-300">Proxy: <span className="font-mono text-cyan-200">{runtime.internetGatewayStatus.proxy}</span></div>
+            <label className="block text-[10px] text-slate-400" htmlFor="gateway-bearer-token">Single-use token
+              <input id="gateway-bearer-token" readOnly type={showGatewayToken ? 'text' : 'password'} value={runtime.internetGatewayStatus.token} onFocus={(event) => event.currentTarget.select()} className="mt-1 min-h-11 w-full rounded-lg border border-slate-700 bg-black px-2 text-[10px] text-slate-100" />
+            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button type="button" className={actionClass} onClick={() => setShowGatewayToken((value) => !value)}>{showGatewayToken ? 'Hide token' : 'Reveal token'}</button>
+              <span className="text-[10px] text-slate-500">Expires {new Date((runtime.internetGatewayStatus.expiresAt || 0) * 1000).toLocaleTimeString()}</span>
+            </div>
+            <p className="text-[10px] leading-relaxed text-slate-500">{runtime.internetGatewayStatus.protocol} · session cap {((runtime.internetGatewayStatus.maxBytes || 0) / 1048576).toFixed(1)} MiB. Use as the HTTP Proxy-Authorization: Bearer credential in a compatible client. It is not stored in persistent preferences and is removed from runtime status after expiry.</p>
+          </div>
+        ) : null}
+        <p className="text-[10px] leading-relaxed text-amber-200/80">The quota controls and session credentials require a reachable HTTPS control plane. Enabling the group setting does not deploy the operator gateway. Do not expose a plaintext proxy to a public interface.</p>
+      </section>
+
+      <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <h3 className="text-sm font-semibold text-white">Local proposal tallies</h3>
+        <p className="text-[10px] leading-relaxed text-slate-500">Tallies use the locally observed ACTIVE roster and latest signed vote from each active device. They are advisory only, not owner-authoritative consensus.</p>
+        {!runtime.groupPolicyTally.available ? <p className="text-xs text-slate-500">Tally unavailable: {runtime.groupPolicyTally.reason || 'unknown error'}</p> : runtime.groupPolicyTally.proposals.length === 0 ? <p className="text-xs text-slate-500">No proposals have been recorded.</p> : (
+          <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950 px-3">
+            {runtime.groupPolicyTally.proposals.map((row) => <li key={row.proposalId} className="space-y-1 py-3">
+              <p className="text-xs text-slate-200">{row.proposal}</p>
+              <div className="flex flex-wrap gap-3 text-[10px] text-slate-400"><span>YES {row.yes}</span><span>NO {row.no}</span><span>ABSTAIN {row.abstain}</span><span>Eligible {row.eligible}</span></div>
+              <p className={`text-[10px] ${row.localQuorumPassed ? 'text-emerald-300' : row.rosterComplete ? 'text-amber-200' : 'text-rose-300'}`}>{row.localQuorumPassed ? 'Local quorum threshold met · not binding' : row.rosterComplete ? 'Local quorum not met' : 'Roster incomplete/conflicted · no decision'}</p>
+            </li>)}
+          </ul>
+        )}
+      </section>
+      <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <h3 className="text-sm font-semibold text-white">Connected policy feature projections</h3>
+        {!runtime.groupPolicyFeatures.available ? (
+          <p className="text-xs text-slate-500">Feature projections unavailable: {runtime.groupPolicyFeatures.reason || 'unknown error'}</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {[
+                ['Verified journal events', runtime.groupPolicyFeatures.verifiedJournalEntries ?? 0],
+                ['Reports', runtime.groupPolicyFeatures.reportCount ?? 0],
+                ['Endorsements', runtime.groupPolicyFeatures.endorsementCount ?? 0],
+                ['Reputation signals', runtime.groupPolicyFeatures.reputationSignalCount ?? 0],
+              ].map(([label, count]) => <div key={label} className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-[10px] text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold text-slate-100">{count}</div></div>)}
+            </div>
+            <div className="space-y-1 text-[11px] text-slate-400">
+              <p>Active local members: {runtime.groupPolicyFeatures.activeMemberCount ?? 0} · locally tenure-eligible: {runtime.groupPolicyFeatures.locallyTenureEligibleCount ?? 0} · roster complete: {runtime.groupPolicyFeatures.rosterComplete ? 'yes' : 'no'}</p>
+              <p>Scores are calculated per member and include only independently verified evidence. A valid device signature alone never verifies an allegation.</p>
+              <p className="text-amber-200/80">{runtime.groupPolicyFeatures.authorityNote || 'Advisory local projections only; no binding roles, financial or arbitration outcome.'}</p>
+            </div>
+            {(runtime.groupPolicyFeatures.reports?.length ?? 0) > 0 && (
+              <div className="space-y-1"><div className="text-xs font-semibold text-slate-200">Recent reports</div>
+                {runtime.groupPolicyFeatures.reports?.slice(-5).reverse().map((row) => <div key={row.reportId} className="rounded-lg border border-slate-800 bg-slate-950 p-2 text-[10px] text-slate-400"><div className="flex justify-between gap-2"><span className="font-semibold text-amber-200">{row.state}</span><span>{row.appealCount} appeal signal(s)</span></div><div className="mt-1 break-all">{row.reporterId} → {row.subjectId}</div><div className="mt-1 break-all font-mono">Evidence SHA-256: {row.evidenceDigest}</div></div>)}
+              </div>
+            )}
+            {(runtime.groupPolicyFeatures.endorsements?.length ?? 0) > 0 && (
+              <div className="space-y-1"><div className="text-xs font-semibold text-slate-200">Recent endorsements</div>
+                {runtime.groupPolicyFeatures.endorsements?.slice(-5).reverse().map((row) => <div key={`${row.subjectId}:${row.endorserId}:${row.evidenceDigest}`} className="rounded-lg border border-slate-800 bg-slate-950 p-2 text-[10px] text-slate-400"><div className="break-all">{row.endorserId} → {row.subjectId}</div><div className="mt-1 break-all font-mono">Evidence SHA-256: {row.evidenceDigest}</div></div>)}
+              </div>
+            )}
+            {(runtime.groupPolicyFeatures.reputationScores?.length ?? 0) > 0 && (
+              <div className="space-y-1"><div className="text-xs font-semibold text-slate-200">Per-member verified reputation</div>
+                {runtime.groupPolicyFeatures.reputationScores?.slice(0, 10).map((row) => <div key={row.subjectId} className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2 text-[10px] text-slate-400"><span className="break-all font-mono">{row.subjectId}</span><span className="shrink-0">{row.score} · {row.independentlyVerifiedSignalCount} verified</span></div>)}
+              </div>
+            )}
+            {(runtime.groupPolicyFeatures.arbitrationTallies?.length ?? 0) > 0 && (
+              <div className="space-y-1"><div className="text-xs font-semibold text-slate-200">Advisory arbitration votes</div>
+                {runtime.groupPolicyFeatures.arbitrationTallies?.slice(-5).map((row) => <div key={row.caseId} className="rounded-lg border border-slate-800 bg-slate-950 p-2 text-[10px] text-slate-400"><div className="break-all font-mono">{row.caseId}</div><div>YES {row.yes} · NO {row.no} · ABSTAIN {row.abstain} · voters {row.voters}</div><div className="text-amber-200">No binding decision · trusted arbitrator roster not configured</div></div>)}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+      <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-white">Recent signed records</h3><span className="text-[10px] text-slate-500">{runtime.groupPolicyJournalStatus.rows.length} shown</span></div>
+        {!runtime.groupPolicyJournalStatus.available ? <p className="text-xs text-amber-200">Journal unavailable: {runtime.groupPolicyJournalStatus.reason || 'unknown error'}</p> : runtime.groupPolicyJournalStatus.rows.length === 0 ? <p className="text-xs text-slate-500">No signed group policy records have been stored on this device.</p> : (
+          <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950 px-3">
+            {runtime.groupPolicyJournalStatus.rows.map((row) => <li key={row.commandId} className="space-y-1 py-3">
+              <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-cyan-200">{row.kind.replaceAll('_',' ')}</span><button type="button" className="text-[10px] text-sky-300 underline" onClick={() => native?.retryGroupPolicyCommand(row.commandId)}>Rebroadcast</button></div>
+              <div className="break-all font-mono text-[10px] text-slate-500">{row.commandId} · {row.actorId}</div>
+              {row.targetId && <div className="break-all text-[10px] text-slate-400">Target: {row.targetId}</div>}
+              <p className="break-words text-xs text-slate-300">{row.payload}</p>
+              <div className="text-[10px] text-slate-600">{new Date(row.createdAt).toLocaleString()}</div>
+            </li>)}
+          </ul>
+        )}
+      </section>
       </div>
 
 <div hidden={activeTab !== 'messages'}>
@@ -221,15 +877,66 @@ export default function PhoneWorkspace() {
         <textarea value={message} onChange={(event) => setMessage(event.target.value)} rows={2} maxLength={120}
           placeholder="Message (up to 120 UTF-8 bytes)"
           className="w-full resize-y rounded-lg border border-slate-700 bg-slate-950 p-3 text-sm text-white outline-none focus:border-cyan-400" />
-        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-          <span>{new TextEncoder().encode(message).length}/120 bytes</span>
-          <button className={primaryClass} disabled={!canSend} onClick={() => {
-            const accepted = native?.sendMessage(message.trim()) === true;
-            setLastEvent(accepted ? 'Message accepted into the encrypted outbox' : 'Message was not accepted; check mesh state and message size');
-            if (accepted) setMessage('');
+        <div className="grid grid-cols-2 items-end gap-2">
+          <label className="block text-[10px] text-slate-400">Message expiry
+            <select value={messageExpirySeconds} onChange={(event) => setMessageExpirySeconds(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 text-xs text-white" disabled={!runtime.e2eeStatus.enabled}>
+              <option value="0">Never</option><option value="3600">1 hour</option><option value="86400">24 hours</option><option value="604800">7 days</option><option value="2592000">30 days</option>
+            </select>
+          </label>
+          <div className="flex flex-col items-end gap-2 text-[11px] text-slate-500">
+            <span>{new TextEncoder().encode(message).length}/120 bytes</span>
+            <button className={primaryClass} disabled={!canSend} onClick={() => {
+            if (runtime.e2eeStatus.enabled) {
+              const messageId = native?.sendE2eeGroupMessage(message.trim(), Number(messageExpirySeconds)) || '';
+              setLastEvent(messageId ? `E2EE message ${messageId} queued; author edit/delete is available after relay acceptance` : 'E2EE message was not accepted');
+              if (messageId) { setMessage(''); refresh(); }
+            } else {
+              const accepted = native?.sendMessage(message.trim()) === true;
+              setLastEvent(accepted ? 'Message accepted into the encrypted outbox' : 'Message was not accepted; check mesh state and message size');
+              if (accepted) setMessage('');
+            }
           }}>Queue encrypted message</button>
         </div>
       </div>
+      {runtime.e2eeStatus.enabled && runtime.e2eeOwnedMessages.length > 0 && (
+        <section className="mt-2 space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+          <div className="text-xs font-semibold text-white">Your E2EE messages · author controls</div>
+          <p className="text-[10px] text-slate-400">Only messages authored by this device can be edited/deleted. The control plane enforces the current revision and device signature.</p>
+          <div className="space-y-2">
+            {runtime.e2eeOwnedMessages.slice().reverse().map((item) => (
+              <div key={item.messageId} className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
+                <div className="min-w-0">
+                  <p className="break-all font-mono text-[10px] text-slate-300">{item.messageId}</p>
+                  <p className="text-[10px] text-slate-500">revision {item.revision} · {item.deleted ? 'deleted' : (item.expiresAt ? `expires ${new Date(item.expiresAt * 1000).toLocaleString()}` : 'no expiry')}</p>
+                </div>
+                {!item.deleted && <div className="flex shrink-0 gap-1">
+                  <button type="button" className="rounded border border-slate-700 px-2 py-1 text-[10px] text-cyan-200" onClick={() => { setMessageEditId(item.messageId); setMessageEditText(''); }}>Edit</button>
+                  <button type="button" className="rounded border border-rose-500/30 px-2 py-1 text-[10px] text-rose-200" onClick={() => {
+                    const ok = native?.mutateE2eeGroupMessage(item.messageId, 'DELETE', null) === true;
+                    setLastEvent(ok ? 'Signed message deletion recorded' : 'Message deletion failed or is still offline');
+                    refresh();
+                  }}>Delete</button>
+                </div>}
+              </div>
+            ))}
+          </div>
+          {messageEditId && (
+            <div className="space-y-2 border-t border-slate-800 pt-2">
+              <p className="break-all text-[10px] text-cyan-200">Editing {messageEditId}</p>
+              <textarea value={messageEditText} onChange={(event) => setMessageEditText(event.target.value)} rows={2} maxLength={16384} placeholder="Replacement message text" className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2 text-xs text-white" />
+              <div className="flex gap-2">
+                <button type="button" className={primaryClass} disabled={!messageEditText.trim() || new TextEncoder().encode(messageEditText).length > 16384} onClick={() => {
+                  const ok = native?.mutateE2eeGroupMessage(messageEditId, 'EDIT', messageEditText) === true;
+                  setLastEvent(ok ? 'Signed message edit committed' : 'Message edit failed; check connection, expiry and revision');
+                  if (ok) { setMessageEditId(''); setMessageEditText(''); }
+                  refresh();
+                }}>Save edit</button>
+                <button type="button" className={actionClass} onClick={() => { setMessageEditId(''); setMessageEditText(''); }}>Cancel</button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
       </div>
 
 <div hidden={activeTab !== 'messages'}>
@@ -252,6 +959,51 @@ export default function PhoneWorkspace() {
             }}>Send to node</button>
         </div>
       </div>
+      <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-white">Group delivery evidence</h3>
+            <p className="mt-1 text-[11px] text-slate-400">Persisted v7 snapshot and member-receipt evidence; undispatched queued rows can be cancelled.</p>
+          </div>
+          <span className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${runtime.groupCapabilityStatus.dataTransfersEnabled ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-200' : 'border-amber-500/30 bg-amber-500/5 text-amber-200'}`}>{runtime.groupCapabilityStatus.dataTransfersEnabled ? 'v7 experimental' : runtime.groupCapabilityStatus.optedIn ? 'v7 waiting' : 'v6 default'}</span>
+        </div>
+        {!runtime.groupDeliveryProgressStatus.available ? (
+          <p className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-100">Delivery evidence is unavailable ({runtime.groupDeliveryProgressStatus.reason || 'unknown'}); no empty-state conclusion is shown.</p>
+        ) : runtime.groupDeliveryProgressStatus.rows.length === 0 ? (
+          <p className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-500">No durable v7 group deliveries are recorded on this device.</p>
+        ) : (
+          <ul className="space-y-2">
+            {runtime.groupDeliveryProgressStatus.rows.map((delivery) => (
+              <li key={delivery.messageId} className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="break-all font-mono text-[11px] text-slate-300">{delivery.messageId}</p>
+                    <p className="mt-1 text-xs text-slate-200">{delivery.label}</p>
+                    <p className="mt-1 text-[10px] text-slate-500">{delivery.deliveredRecipients}/{delivery.totalRecipients} delivered · {delivery.readRecipients} read · {delivery.attempts} dispatch attempts</p>
+                  </div>
+                  {delivery.state === 'QUEUED' && delivery.attempts === 0 && (
+                    <button type="button" className="shrink-0 rounded-lg border border-rose-500/30 px-2 py-1 text-[10px] text-rose-200 hover:bg-rose-500/10"
+                      onClick={() => {
+                        const cancelled = native?.cancelGroupDeliveryMessage(delivery.messageId) === true;
+                        setLastEvent(cancelled ? 'Group message cancellation recorded' : 'Message could not be cancelled; it may already be terminal');
+                        refresh();
+                      }}>Cancel</button>
+                  )}
+                </div>
+                {delivery.members.length > 0 && (
+                  <ul className="mt-2 divide-y divide-slate-800 border-t border-slate-800">
+                    {delivery.members.map((member) => <li key={member.memberId} className="flex items-center justify-between gap-3 py-1.5 text-[10px]">
+                      <span className="min-w-0 break-all font-mono text-slate-400">{member.memberId}</span>
+                      <span className={member.receipt ? 'shrink-0 text-emerald-300' : 'shrink-0 text-amber-200'}>{member.receipt || 'unconfirmed'}</span>
+                    </li>)}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="text-[10px] leading-relaxed text-amber-100/70">Only signed receipts committed to the local database count as delivery evidence. Missing receipts are unconfirmed, not proof that a member is offline.</p>
+      </section>
       </div>
 
 <div hidden={activeTab !== 'messages'}>
@@ -320,6 +1072,31 @@ export default function PhoneWorkspace() {
         <label className="block text-xs text-slate-400" htmlFor="offline-wallet-amount">Amount (integer minor units)</label>
         <input id="offline-wallet-amount" inputMode="numeric" value={offlineAmount} onChange={(event) => setOfflineAmount(event.target.value.replace(/[^0-9]/g, ''))}
           placeholder="e.g. 1250" className="min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white outline-none focus:border-cyan-400" />
+        <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-slate-200">Daily offline spending guard</div>
+            <span className={runtime.offlineWalletBudget.enabled ? 'text-[10px] font-semibold text-emerald-300' : 'text-[10px] text-slate-500'}>{runtime.offlineWalletBudget.enabled ? 'ENABLED' : 'DISABLED'}</span>
+          </div>
+          <p className="text-[10px] leading-relaxed text-slate-500">Stored on this device. The cap counts each signed outgoing voucher before radio transmission, including unconfirmed transfers.</p>
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div><span className="text-slate-500">Used today</span><div className="mt-1 font-semibold text-slate-200">{runtime.offlineWalletBudget.spentToday.toLocaleString()} local units</div></div>
+            <div><span className="text-slate-500">Remaining</span><div className="mt-1 font-semibold text-slate-200">{runtime.offlineWalletBudget.enabled ? runtime.offlineWalletBudget.remaining.toLocaleString() : 'No cap'}</div></div>
+          </div>
+          {runtime.offlineWalletBudget.alertDue && <p className="text-[11px] font-medium text-amber-300">Spending has reached the configured {runtime.offlineWalletBudget.alertPercent}% alert threshold.</p>}
+          {runtime.offlineWalletBudget.clockRollbackDetected && <p className="text-[11px] text-rose-300">Device clock rollback detected. New offline spending is locked to prevent resetting the daily cap.</p>}
+          <label className="block text-[11px] text-slate-400" htmlFor="offline-wallet-daily-cap">Daily cap (whole local units)</label>
+          <input id="offline-wallet-daily-cap" inputMode="numeric" value={dailyBudgetCap} onChange={(event) => setDailyBudgetCap(event.target.value.replace(/[^0-9]/g, ''))}
+            placeholder={runtime.offlineWalletBudget.dailyCap ? String(runtime.offlineWalletBudget.dailyCap) : 'e.g. 50000'} className="min-h-10 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-sm text-white outline-none focus:border-cyan-400" />
+          <label className="block text-[11px] text-slate-400" htmlFor="offline-wallet-alert-percent">Alert threshold (%)</label>
+          <input id="offline-wallet-alert-percent" inputMode="numeric" value={budgetAlertPercent} onChange={(event) => setBudgetAlertPercent(event.target.value.replace(/[^0-9]/g, '').slice(0, 3))}
+            placeholder={String(runtime.offlineWalletBudget.alertPercent || 80)} className="min-h-10 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-sm text-white outline-none focus:border-cyan-400" />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={actionClass} disabled={!runtime.native || !/^[1-9][0-9]{0,12}$/.test(dailyBudgetCap) || (budgetAlertPercent !== '' && !/^(?:[1-9]|[1-9][0-9]|100)$/.test(budgetAlertPercent))}
+              onClick={() => { const alert = Number(budgetAlertPercent) || runtime.offlineWalletBudget.alertPercent || 80; const saved = native?.setOfflineWalletBudget(true, Number(dailyBudgetCap), alert) === true; setLastEvent(saved ? 'Daily offline wallet cap saved and enforced' : 'Could not save daily wallet cap'); if (saved) refresh(); }}>Save and enable cap</button>
+            <button type="button" className={actionClass} disabled={!runtime.native || !runtime.offlineWalletBudget.enabled}
+              onClick={() => { const alert = Number(budgetAlertPercent) || runtime.offlineWalletBudget.alertPercent || 80; const saved = native?.setOfflineWalletBudget(false, runtime.offlineWalletBudget.dailyCap, alert) === true; setLastEvent(saved ? 'Daily offline wallet cap disabled' : 'Could not disable daily wallet cap'); if (saved) refresh(); }}>Disable cap</button>
+          </div>
+        </div>
         <button className={primaryClass} disabled={!runtime.native || !runtime.running || !/^[0-9a-f]{64}$/i.test(offlineRecipient) || !/^[1-9][0-9]{0,12}$/.test(offlineAmount)}
           onClick={() => { const sent = native?.sendOfflinePayment(offlineRecipient.trim().toLowerCase(), Number(offlineAmount)) === true; setLastEvent(sent ? "Signed offline transfer queued · waiting for recipient acknowledgement" : "Offline wallet transfer was not queued"); if (sent) setOfflineAmount(""); }}>
           Send signed transfer over local mesh
@@ -331,6 +1108,33 @@ export default function PhoneWorkspace() {
           </button>
         )}
         <p className="text-[11px] leading-relaxed text-amber-200/80">The recipient verifies and saves the voucher, then returns a signed acknowledgement that the sender verifies. These are provisional local-unit receipts, not real currency or blockchain settlement. Offline software still cannot guarantee a global balance or prevent double-spending across disconnected devices. Do not use this prototype for money or valuable assets.</p>
+        <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-slate-200">Indexed escrow settlement (read-only)</div>
+            <span className="text-[10px] text-slate-500">{runtime.settlementLookup.busy ? 'LOOKING UP' : runtime.settlementLookup.available ? 'INDEXED EVENT' : 'NOT LOADED'}</span>
+          </div>
+          <p className="text-[10px] leading-relaxed text-slate-500">Looks up a finalized Anchor escrow event by order address using the signed control plane. It does not send funds, confirm an unindexed payment, or change the offline local-unit wallet.</p>
+          <label className="block text-[11px] text-slate-400" htmlFor="settlement-order-pda">Order address (Base58)</label>
+          <input id="settlement-order-pda" value={settlementOrderPda} onChange={(event) => setSettlementOrderPda(event.target.value.trim())} maxLength={100} spellCheck={false} autoCapitalize="none" placeholder="Solana order PDA" className="min-h-10 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 font-mono text-[11px] text-white" />
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || runtime.settlementLookup.busy || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(settlementOrderPda)} onClick={() => {
+            const queued = native?.lookupFinalizedSettlement(settlementOrderPda) === true;
+            setLastEvent(queued ? 'Read-only finalized settlement lookup queued' : 'Settlement lookup could not be queued');
+            refresh();
+          }}>Look up finalized event</button>
+          {!runtime.settlementLookup.available ? (
+            <p className="text-[10px] text-slate-500">{runtime.settlementLookup.reason || 'No indexed settlement loaded.'}</p>
+          ) : runtime.settlementLookup.record ? (
+            <div className="space-y-1 break-all text-[10px] text-slate-300">
+              <div>Status: <span className="font-semibold text-cyan-200">{runtime.settlementLookup.record.status || 'UNKNOWN'}</span></div>
+              <div>Order: {runtime.settlementLookup.record.order_pda || runtime.settlementLookup.orderPda}</div>
+              <div>Transaction: {runtime.settlementLookup.record.tx_signature || '—'}</div>
+              <div>Program: {runtime.settlementLookup.record.program_id || '—'}</div>
+              <div>Amount (base units): {String(runtime.settlementLookup.record.amount_base_units ?? '—')}</div>
+              <div>Slot: {runtime.settlementLookup.record.slot ?? '—'} · Block time: {runtime.settlementLookup.record.block_time ? new Date(runtime.settlementLookup.record.block_time * 1000).toLocaleString() : '—'}</div>
+              <div>Mint: {runtime.settlementLookup.record.mint || '—'}</div>
+            </div>
+          ) : null}
+        </div>
         {(runtime.offlineWalletTransfers.length > 0 || runtime.offlineWalletReceipts.length > 0) && (
           <div className="space-y-2 border-t border-slate-800 pt-3">
             <div className="text-xs font-semibold text-slate-300">Recent wallet activity</div>
@@ -387,16 +1191,43 @@ export default function PhoneWorkspace() {
         <p className="text-[11px] leading-relaxed text-slate-500">Online integrations are off by default. Enabling this setting permits the explicitly requested wallet adapter and Devnet RPC flow only; it does not enable cloud messaging, analytics, telemetry, remote fonts, or automatic uploads.</p>
       </div>
       </div>
+    </div>
 
 <div hidden={activeTab !== 'library'}>
       <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="text-sm font-semibold text-white">Offline library</div>
-            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Publish files explicitly to make them discoverable by other mesh members. No cloud account or Internet connection is required.</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Publish public files to the group, or issue an owner-signed private grant to one verified active device. No cloud account is required.</p>
           </div>
-          <button className={primaryClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.selectOfflineContent()}>Publish</button>
+          <button className={primaryClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.selectOfflineContent()}>Publish public</button>
         </div>
+        <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+          <label className="block text-[11px] font-medium text-slate-300" htmlFor="private-file-recipient">Private-file recipient (active, key-verified member)</label>
+          <select id="private-file-recipient" value={privateFileRecipient} onChange={(event) => setPrivateFileRecipient(event.target.value)}
+            className="min-h-11 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-xs text-white" disabled={!runtime.native || !runtime.running || runtime.privateFileRecipients.length === 0}>
+            <option value="">Select a group member</option>
+            {runtime.privateFileRecipients.map((recipient) => <option key={recipient.nodeId} value={recipient.nodeId}>{recipient.label}</option>)}
+          </select>
+          <button className={actionClass} disabled={!runtime.native || !runtime.running || !privateFileRecipient}
+            onClick={() => native?.selectPrivateOfflineContent(privateFileRecipient)}>Choose file and publish privately</button>
+          <p className="text-[10px] text-slate-500">Peer labels are truncated device IDs, not verified personal names. Confirm the recipient's device identity out of band before granting access.</p>
+          {runtime.privateFileRecipients.length === 0 && <p className="text-[10px] text-slate-500">No other locally verified ACTIVE group member is available. Membership sync may be needed.</p>}
+        </div>
+        <div className="flex gap-2">
+          <input value={libraryQuery} onChange={(event) => setLibraryQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === 'Enter' && libraryQuery.trim()) { try { const rows = JSON.parse(native?.searchOfflineLibrary(libraryQuery.trim()) || '[]'); setLibrarySearchResults(Array.isArray(rows) ? rows : []); } catch { setLibrarySearchResults([]); } } }}
+            placeholder="Search authorized offline content" aria-label="Search authorized offline content"
+            className="min-h-11 min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 text-xs text-white" />
+          <button className={actionClass} disabled={!runtime.native || !runtime.running || !libraryQuery.trim()}
+            onClick={() => { try { const rows = JSON.parse(native?.searchOfflineLibrary(libraryQuery.trim()) || '[]'); setLibrarySearchResults(Array.isArray(rows) ? rows : []); } catch { setLibrarySearchResults([]); } }}>Search</button>
+        </div>
+        {librarySearchResults.length > 0 && <div className="rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-3">
+          <div className="mb-2 text-[11px] font-semibold text-cyan-200">Authorized search results</div>
+          {librarySearchResults.map((item) => <div key={item.id} className="flex justify-between gap-3 border-t border-slate-800 py-2 text-xs">
+            <span className="min-w-0 break-all text-slate-200">{item.name}</span><span className="shrink-0 text-slate-500">{(item.size / 1024).toFixed(1)} KiB</span>
+          </div>)}
+        </div>}
         <div className="flex items-center justify-between text-[11px] text-slate-500">
           <span>{runtime.offlineLibrary.filter((item) => item.local).length} stored locally</span>
           <span>{runtime.offlineLibrary.filter((item) => !item.local).length} discovered on mesh</span>
@@ -411,10 +1242,21 @@ export default function PhoneWorkspace() {
                   <div className="min-w-0">
                     <div className="break-all text-xs font-semibold text-slate-100">{item.name}</div>
                     <div className="mt-1 text-[10px] text-slate-500">{(item.size / 1024).toFixed(1)} KiB · {item.local ? 'Available on this device' : `Shared by ${item.origin || 'another node'}`}</div>
+                    {item.visibility === 'PRIVATE' && <div className="mt-1 text-[10px] font-semibold text-amber-300">PRIVATE · owner-authorized READ / DOWNLOAD</div>}
                     <div className="mt-1 break-all font-mono text-[9px] text-slate-600">{item.id}</div>
                   </div>
                   {item.local ? (
-                    <button className={actionClass} onClick={() => { if (native?.removeOfflineContent(item.id)) refresh(); }}>Remove</button>
+                    <div className="flex flex-col gap-2">
+                      {item.visibility === 'PRIVATE' && item.ownerId === runtime.localNodeId && (
+                        <>
+                          <button className={actionClass} disabled={!runtime.running || !privateFileRecipient}
+                            onClick={() => { const ok = native?.grantPrivateOfflineContent(item.id, privateFileRecipient) === true; setLastEvent(ok ? 'Private grant queued' : 'Could not queue private grant'); refresh(); }}>Grant to selected</button>
+                          <button className={actionClass} disabled={!runtime.running || !privateFileRecipient}
+                            onClick={() => { const ok = native?.revokePrivateOfflineContent(item.id, privateFileRecipient) === true; setLastEvent(ok ? 'Signed revocation queued' : 'Could not queue revocation'); refresh(); }}>Revoke selected</button>
+                        </>
+                      )}
+                      <button className={actionClass} onClick={() => { if (native?.removeOfflineContent(item.id)) refresh(); }}>Remove local copy</button>
+                    </div>
                   ) : (
                     <button className={primaryClass} disabled={!runtime.running || item.pending} onClick={() => { const accepted = native?.requestOfflineContent(item.id) === true; setLastEvent(accepted ? `Requested ${item.name}` : `Could not request ${item.name}`); refresh(); }}>{item.pending ? 'Pending' : 'Get'}</button>
                   )}
@@ -423,7 +1265,7 @@ export default function PhoneWorkspace() {
             ))}
           </div>
         )}
-        <p className="text-[10px] leading-relaxed text-amber-200/80">Published files are visible to the mesh group, not private. Each file is limited to 10 MiB; local storage is capped at 100 MiB. Downloads are verified by SHA-256 before being added to your library.</p>
+        <p className="text-[10px] leading-relaxed text-amber-200/80">Private grants are owner-signed and gate READ / DOWNLOAD for the selected device. Private file contents use recipient-specific end-to-end encryption: each recipient gets a distinct AES-256-GCM content key delivered over its authenticated Olm device session. Grant and catalogue metadata are not all end-to-end encrypted. Revocation is replayed to offline peers and blocks future authorized retrieval, but cannot erase copies already downloaded. Public files remain group-visible. Each file is limited to 10 MiB; local storage is capped at 100 MiB; downloads are SHA-256 checked before promotion.</p>
       </div>
       </div>
 

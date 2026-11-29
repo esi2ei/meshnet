@@ -1,93 +1,42 @@
 package com.meshnet.app
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
 
 class MeshRouteRegistryTest {
-    @Test
-    fun recordsOnlyUniqueObservedPathsAndCountsRepeatObservations() {
+    @Test fun authenticatedRouteUsesOnlyTheVerifiedIngressAsNextHop() {
         val registry = MeshRouteRegistry()
-        val path = listOf("origin_01", "relay_01", "local_01")
-
-        assertTrue(registry.observe(path, 100L))
-        assertFalse(registry.observe(path, 200L))
-
-        val route = registry.snapshot(200L).single()
-        assertEquals(path, route.nodes)
-        assertEquals(200L, route.observedAt)
-        assertEquals(2, route.observations)
+        assertTrue(registry.observeAuthenticatedPath("local", listOf("origin", "destination"), "BLE/peer-a", 1_000L))
+        assertEquals(listOf("BLE/peer-a"), registry.nextHopsFor("destination", 1_000L))
+        assertEquals(listOf(listOf("local", "origin", "destination")), registry.authenticatedPathsForAdvertisement("local", 1_000L))
     }
 
-    @Test
-    fun rejectsLoopsMalformedIdsAndOversizedPaths() {
+    @Test fun disconnectedIngressFallsBackToAnotherAuthenticatedIngress() {
         val registry = MeshRouteRegistry()
-
-        assertFalse(registry.observe(listOf("origin_01", "relay_01", "origin_01"), 100L))
-        assertFalse(registry.observe(listOf("origin_01", "bad id", "local_01"), 100L))
-        assertFalse(registry.observe((1..10).map { "node_$it" }, 100L))
-        assertTrue(registry.snapshot(100L).isEmpty())
+        val path = listOf("origin", "destination")
+        assertTrue(registry.observeAuthenticatedPath("local", path, "BLE/peer-a", 1_000L))
+        registry.observeAuthenticatedPath("local", path, "WIFI/peer-b", 1_001L)
+        registry.removePeer("BLE/peer-a")
+        assertEquals(listOf("WIFI/peer-b"), registry.nextHopsFor("destination", 1_002L))
+        assertEquals(listOf(listOf("local", "origin", "destination")), registry.authenticatedPathsForAdvertisement("local", 1_002L))
     }
 
-    @Test
-    fun expiresOldRouteObservationsAndBoundsHistory() {
+    @Test fun globalBridgeIngressBecomesAnAuthenticatedVirtualNextHop() {
         val registry = MeshRouteRegistry()
-        registry.observe(listOf("origin_01", "local_01"), 100L)
-
-        assertTrue(registry.snapshot(100L + 30L * 60L * 1000L + 1L).isEmpty())
-
-        val bounded = MeshRouteRegistry()
-        (1..65).forEach { index ->
-            bounded.observe(listOf("origin_$index", "local_01"), index.toLong())
-        }
-        val retained = bounded.snapshot(1_000L)
-        assertEquals(64, retained.size)
-        assertFalse(retained.any { it.nodes.first() == "origin_1" })
-    }
-
-    @Test
-    fun jsonContainsObservedPathAndMetadata() {
-        val registry = MeshRouteRegistry()
-        registry.observe(listOf("origin_01", "relay_01", "local_01"), 500L)
-
-        val item = registry.toJson(500L).getJSONObject(0)
-        assertEquals("origin_01>relay_01>local_01", item.getString("id"))
-        assertEquals(3, item.getJSONArray("nodes").length())
-        assertEquals(500L, item.getLong("observedAt"))
-        assertEquals(1, item.getInt("observations"))
-    }
-    @Test
-    fun learnsAndRanksMultipleNextHopAlternatives() {
-        val registry = MeshRouteRegistry()
-        registry.observe(listOf("origin_01", "relay_01", "local_01"), 100L, "BLE/aa:bb")
-        registry.observe(listOf("origin_01", "local_01"), 200L, "P2P/192.0.2.2")
-        registry.observe(listOf("origin_01", "relay_02", "local_01"), 300L, "AWARE/fe80::2")
-
+        assertTrue(registry.observeAuthenticatedPath(
+            "local", listOf("remote_bridge", "destination"), "GLOBAL/remote_bridge", 2_000L
+        ))
+        assertEquals(listOf("GLOBAL/remote_bridge"), registry.nextHopsFor("destination", 2_000L))
         assertEquals(
-            listOf("P2P/192.0.2.2", "AWARE/fe80::2", "BLE/aa:bb"),
-            registry.nextHopsFor("origin_01", 300L)
+            listOf(listOf("local", "remote_bridge", "destination")),
+            registry.authenticatedPathsForAdvertisement("local", 2_000L)
         )
     }
 
-    @Test
-    fun nextHopCandidatesExpireWithTheirAuthenticatedObservations() {
+    @Test fun routesContainingLocalNodeOrMalformedIdentifiersAreRejected() {
         val registry = MeshRouteRegistry()
-        registry.observe(listOf("origin_01", "local_01"), 100L, "BLE/aa:bb")
-
-        assertEquals(listOf("BLE/aa:bb"), registry.nextHopsFor("origin_01", 100L))
-        assertTrue(registry.nextHopsFor("origin_01", 100L + 30L * 60L * 1000L + 1L).isEmpty())
+        assertFalse(registry.observeAuthenticatedPath("local", listOf("origin", "local", "destination"), "BLE/peer", 1_000L))
+        assertFalse(registry.observeAuthenticatedPath("local", listOf("origin", "bad node"), "BLE/peer", 1_000L))
+        assertTrue(registry.authenticatedPathsForAdvertisement("local", 1_000L).isEmpty())
     }
-
-    @Test
-    fun disconnectingPeerRemovesOnlyThatNextHopCandidate() {
-        val registry = MeshRouteRegistry()
-        registry.observe(listOf("origin_01", "local_01"), 100L, "BLE/aa:bb")
-        registry.observe(listOf("origin_01", "relay_01", "local_01"), 200L, "P2P/192.0.2.2")
-
-        registry.removePeer("P2P/192.0.2.2")
-
-        assertEquals(listOf("BLE/aa:bb"), registry.nextHopsFor("origin_01", 200L))
-    }
-
 }

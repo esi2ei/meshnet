@@ -1,6 +1,9 @@
 package com.meshnet.app
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,7 +23,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in senderSeen },
             markReceived = { id, _ -> !senderSeen.add(id) },
-            acknowledge = { 0 }
+            acknowledge = { _, _ -> 0 }
         )
         val receiver = MeshRouter(
             nodeId = "receiver1",
@@ -29,7 +32,7 @@ class MeshRouterReceiptTest {
             onMessage = { displayed.add(it) },
             hasReceived = { it in receiverSeen },
             markReceived = { id, _ -> !receiverSeen.add(id) },
-            acknowledge = { 0 },
+            acknowledge = { _, _ -> 0 },
             onPayload = { handled.add(it); true }
         )
         sender.sendMessage("~F1M|transfer_01|10|1|0123456789abcdef|dGVzdA")
@@ -66,7 +69,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in senderSeen },
             markReceived = { id, _ -> !senderSeen.add(id) },
-            acknowledge = { 0 },
+            acknowledge = { _, _ -> 0 },
             identity = senderIdentity
         )
         val relay = MeshRouter(
@@ -76,7 +79,7 @@ class MeshRouterReceiptTest {
             onMessage = { relayMessages.add(it) },
             hasReceived = { it in relaySeen },
             markReceived = { id, _ -> !relaySeen.add(id) },
-            acknowledge = { 0 },
+            acknowledge = { _, _ -> 0 },
             onRouteObserved = { path, peer ->
                 relayRoutes.add(path)
                 observedPeers.add(peer)
@@ -91,7 +94,7 @@ class MeshRouterReceiptTest {
             onMessage = { destinationEvents.add(it) },
             hasReceived = { it in destinationSeen },
             markReceived = { id, _ -> !destinationSeen.add(id) },
-            acknowledge = { 0 },
+            acknowledge = { _, _ -> 0 },
             onRouteObserved = { path, _ -> destinationRoutes.add(path) },
             identity = destinationIdentity
         )
@@ -146,7 +149,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in senderSeen },
             markReceived = { id, _ -> !senderSeen.add(id) },
-            acknowledge = { 0 }
+            acknowledge = { _, _ -> 0 }
         )
         val receiver = MeshRouter(
             nodeId = "receiver1",
@@ -155,7 +158,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in receiverSeen },
             markReceived = { id, _ -> !receiverSeen.add(id) },
-            acknowledge = { 0 },
+            acknowledge = { _, _ -> 0 },
             onRouteObserved = { path, _ -> observedRoutes.add(path) }
         )
 
@@ -180,7 +183,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in senderSeen },
             markReceived = { id, _ -> !senderSeen.add(id) },
-            acknowledge = { 0 }
+            acknowledge = { _, _ -> 0 }
         )
         val relay = MeshRouter(
             nodeId = "relay_001",
@@ -189,7 +192,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in relaySeen },
             markReceived = { id, _ -> !relaySeen.add(id) },
-            acknowledge = { 0 }
+            acknowledge = { _, _ -> 0 }
         )
         sender.sendMessage("shortest route")
         val original = senderFrames.map { MeshFrame.decode(it) }
@@ -229,7 +232,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in senderSeen },
             markReceived = { id, _ -> !senderSeen.add(id) },
-            acknowledge = { id -> acknowledged.add(id); 1 }
+            acknowledge = { id, _ -> acknowledged.add(id); 1 }
         )
         val receiver = MeshRouter(
             nodeId = "receiver_01",
@@ -238,7 +241,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in receiverSeen },
             markReceived = { id, _ -> !receiverSeen.add(id) },
-            acknowledge = { 0 }
+            acknowledge = { _, _ -> 0 }
         )
 
         sender.sendMessage("hello over the mesh")
@@ -271,7 +274,7 @@ class MeshRouterReceiptTest {
             onMessage = { eventsA.add(it) },
             hasReceived = { it in seenA },
             markReceived = { id, _ -> !seenA.add(id) },
-            acknowledge = { 0 }
+            acknowledge = { _, _ -> 0 }
         )
         val nodeB = MeshRouter(
             nodeId = "node_B001",
@@ -280,7 +283,7 @@ class MeshRouterReceiptTest {
             onMessage = { eventsB.add(it) },
             hasReceived = { it in seenB },
             markReceived = { id, _ -> !seenB.add(id) },
-            acknowledge = { 0 }
+            acknowledge = { _, _ -> 0 }
         )
 
         assertTrue(nodeA.sendMessage("from A to B"))
@@ -317,7 +320,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in sourceSeen },
             markReceived = { id, _ -> !sourceSeen.add(id) },
-            acknowledge = { 0 }
+            acknowledge = { _, _ -> 0 }
         )
         val relay = MeshRouter(
             nodeId = "relay_001",
@@ -326,7 +329,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in relaySeen },
             markReceived = { id, _ -> !relaySeen.add(id) },
-            acknowledge = { 0 },
+            acknowledge = { _, _ -> 0 },
             resolveNextHops = { learned.nextHopsFor(it) },
             sendToPeer = { bytes, peer -> targeted.add(peer to bytes); true },
             onRouteObserved = { path, ingress -> learned.observe(path, ingressPeer = ingress) }
@@ -340,7 +343,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in targetSeen },
             markReceived = { id, _ -> !targetSeen.add(id) },
-            acknowledge = { 0 }
+            acknowledge = { _, _ -> 0 }
         )
 
         assertTrue(source.sendMessageTo("target_01", "direct payload"))
@@ -382,7 +385,7 @@ class MeshRouterReceiptTest {
             onMessage = { sourceEvents.add(it) },
             hasReceived = { it in sourceSeen },
             markReceived = { id, _ -> !sourceSeen.add(id) },
-            acknowledge = { 1 },
+            acknowledge = { _, _ -> 1 },
             validateAcknowledgement = { _, origin -> origin == "target_01" },
             sendRelay = { bytes, _ -> sourceRelays.add(bytes); true }
         )
@@ -393,7 +396,7 @@ class MeshRouterReceiptTest {
             onMessage = { destinationEvents.add(it) },
             hasReceived = { it in destinationSeen },
             markReceived = { id, _ -> !destinationSeen.add(id) },
-            acknowledge = { 0 },
+            acknowledge = { _, _ -> 0 },
             sendRelay = { bytes, _ -> destinationRelays.add(bytes); true }
         )
 
@@ -411,7 +414,8 @@ class MeshRouterReceiptTest {
 
         source.receive(receipt.encode(), "wifi-peer-target")
 
-        assertTrue(sourceEvents.any { it.contains("Group receipt received") })
+        assertTrue(sourceEvents.any { it.contains("Directed delivery receipt received") })
+        assertFalse("A directed ACK must not be described as a group receipt", sourceEvents.any { it.contains("Group receipt received") })
         assertTrue("The ACK destination re-forwarded the receipt", sourceRelays.isEmpty())
     }
 
@@ -436,7 +440,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in senderSeen },
             markReceived = { id, _ -> !senderSeen.add(id) },
-            acknowledge = { 0 },
+            acknowledge = { _, _ -> 0 },
             identity = senderIdentity
         )
         val relay = MeshRouter(
@@ -446,7 +450,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { it in relaySeen },
             markReceived = { id, _ -> !relaySeen.add(id) },
-            acknowledge = { 0 },
+            acknowledge = { _, _ -> 0 },
             identity = relayIdentity
         )
         val destination = MeshRouter(
@@ -456,7 +460,7 @@ class MeshRouterReceiptTest {
             onMessage = { events.add(it) },
             hasReceived = { it in destinationSeen },
             markReceived = { id, _ -> !destinationSeen.add(id) },
-            acknowledge = { 0 },
+            acknowledge = { _, _ -> 0 },
             identity = destinationIdentity
         )
 
@@ -486,6 +490,65 @@ class MeshRouterReceiptTest {
 
 
     @Test
+    fun sqliteBoundaryRejectsWrongAckOriginEvenWhenRouterValidatorIsPermissive() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase("meshnet-outbox.db")
+        val store = MeshQueueStore(context)
+        val senderIdentity = MeshDeviceIdentity.generateEphemeral()
+        val destinationIdentity = MeshDeviceIdentity.generateEphemeral()
+        val attackerIdentity = MeshDeviceIdentity.generateEphemeral()
+        val passphrase = "a sufficiently long group passphrase"
+        val outgoing = mutableListOf<ByteArray>()
+        val events = mutableListOf<String>()
+        val routerCrypto = MeshCrypto(passphrase.toCharArray())
+        val router = MeshRouter(
+            nodeId = senderIdentity.nodeId,
+            crypto = routerCrypto,
+            send = { bytes -> outgoing.add(bytes); store.enqueue(bytes) },
+            onMessage = { events.add(it) },
+            hasReceived = store::hasReceived,
+            markReceived = store::markReceived,
+            acknowledge = store::acknowledge,
+            // Deliberately permissive to prove the SQLite owner remains an independent gate.
+            validateAcknowledgement = { _, _ -> true },
+            recordDestination = store::recordDestination,
+            forgetDestination = store::forgetDestination,
+            identity = senderIdentity
+        )
+
+        assertTrue(router.sendMessageTo(destinationIdentity.nodeId, "storage-level ACK check"))
+        val message = outgoing.map { MeshFrame.decode(it) }.single { it.kind == MeshFrame.KIND_MESSAGE }
+
+        fun signedAck(identity: MeshDeviceIdentity, id: String): ByteArray {
+            val unsigned = MeshFrame(
+                origin = identity.nodeId,
+                ttl = MeshFrame.MAX_TTL,
+                hops = listOf(identity.nodeId),
+                nonce = "",
+                ciphertext = "",
+                id = id,
+                kind = MeshFrame.KIND_ACK,
+                ackFor = message.id,
+                destination = senderIdentity.nodeId
+            )
+            val prepared = identity.prepare(unsigned, "")
+            val (nonce, ciphertext) = routerCrypto.encrypt("", MeshFrame.aad(prepared))
+            return identity.sign(prepared.copy(nonce = nonce, ciphertext = ciphertext)).encode()
+        }
+
+        router.receive(signedAck(attackerIdentity, "ack_wrong_origin_01"))
+        assertTrue(store.pending().any { MeshFrame.decode(it).id == message.id })
+        assertFalse(events.any { it.contains("Directed delivery receipt received") })
+
+        router.receive(signedAck(destinationIdentity, "ack_correct_origin_01"))
+        assertFalse(store.pending().any { MeshFrame.decode(it).id == message.id })
+        assertTrue(events.any { it.contains("Directed delivery receipt received") })
+
+        store.close()
+        context.deleteDatabase("meshnet-outbox.db")
+    }
+
+    @Test
     fun directedMessageCannotBeRetiredByAnotherGroupMembersSignedReceipt() {
         val passphrase = "a sufficiently long group passphrase"
         val senderIdentity = MeshDeviceIdentity.generateEphemeral()
@@ -502,7 +565,7 @@ class MeshRouterReceiptTest {
             onMessage = { events.add(it) },
             hasReceived = { it in seen },
             markReceived = { id, _ -> !seen.add(id) },
-            acknowledge = { id -> acknowledged.add(id); 1 },
+            acknowledge = { id, _ -> acknowledged.add(id); 1 },
             validateAcknowledgement = { _, origin -> origin == destinationIdentity.nodeId },
             identity = senderIdentity
         )
@@ -546,7 +609,7 @@ class MeshRouterReceiptTest {
         val source = MeshRouter(
             nodeId = sourceIdentity.nodeId, crypto = MeshCrypto(passphrase.toCharArray()),
             send = { true }, onMessage = {}, hasReceived = { it in sourceSeen },
-            markReceived = { id, _ -> !sourceSeen.add(id) }, acknowledge = { 0 },
+            markReceived = { id, _ -> !sourceSeen.add(id) }, acknowledge = { _, _ -> 0 },
             sendEphemeralFrame = { bytes -> sourceFrames.add(bytes); true },
             identity = sourceIdentity
         )
@@ -554,14 +617,14 @@ class MeshRouterReceiptTest {
             nodeId = relayIdentity.nodeId, crypto = MeshCrypto(passphrase.toCharArray()),
             send = { error("Ephemeral traffic must not enter the durable outbox") },
             onMessage = {}, hasReceived = { it in relaySeen },
-            markReceived = { id, _ -> !relaySeen.add(id) }, acknowledge = { 0 },
+            markReceived = { id, _ -> !relaySeen.add(id) }, acknowledge = { _, _ -> 0 },
             sendEphemeralRelay = { bytes, _ -> relayFrames.add(bytes); true },
             identity = relayIdentity
         )
         val target = MeshRouter(
             nodeId = targetIdentity.nodeId, crypto = MeshCrypto(passphrase.toCharArray()),
             send = { true }, onMessage = {}, hasReceived = { it in targetSeen },
-            markReceived = { id, _ -> !targetSeen.add(id) }, acknowledge = { 0 },
+            markReceived = { id, _ -> !targetSeen.add(id) }, acknowledge = { _, _ -> 0 },
             onEphemeralPayload = { origin, payload -> delivered.add("$origin:$payload") },
             identity = targetIdentity
         )
@@ -589,7 +652,7 @@ class MeshRouterReceiptTest {
             onMessage = {},
             hasReceived = { false },
             markReceived = { _, _ -> false },
-            acknowledge = { 0 },
+            acknowledge = { _, _ -> 0 },
             resolveNextHops = { listOf("BLE/peer") },
             sendToPeer = { bytes, _ -> durableFrames.add(bytes); true },
             sendEphemeralToPeer = { bytes, _ -> ephemeralFrames.add(bytes); true },

@@ -42,6 +42,7 @@ internal data class MeshGroupDeliverySnapshot(
         if (!messageId.matches(ID_PATTERN) || !groupId.matches(HEX_64)) return false
         if (!senderId.matches(NODE_PATTERN) || !senderPublicKey.matches(KEY_PATTERN)) return false
         if (!rosterDigest.matches(HEX_64) || createdAt <= 0L) return false
+        if (createdAt > System.currentTimeMillis() + MAX_CLOCK_SKEW_MS) return false
         if (recipients.isEmpty() || recipients.size > MAX_RECIPIENTS) return false
         if (recipients.map { it.memberId }.distinct().size != recipients.size) return false
         if (recipients.any {
@@ -76,6 +77,7 @@ internal data class MeshGroupDeliverySnapshot(
         private val KEY_PATTERN = Regex("[A-Za-z0-9_-]{80,160}")
         private val HEX_64 = Regex("[a-f0-9]{64}")
         private const val MAX_RECIPIENTS = 512
+        private const val MAX_CLOCK_SKEW_MS = 5L * 60L * 1000L
 
         fun create(
             identity: MeshDeviceIdentity,
@@ -233,7 +235,8 @@ internal class MeshGroupDeliveryLedger(context: Context) : AutoCloseable {
 
     @Synchronized
     fun createSnapshot(snapshot: MeshGroupDeliverySnapshot): Boolean {
-        require(snapshot.verify()) { "Invalid sender signature or recipient snapshot" }
+        // Invalid or out-of-window signed snapshots are rejected without mutating state.
+        if (!snapshot.verify()) return false
         val db = database
         db.beginTransaction()
         try {
@@ -301,12 +304,14 @@ internal class MeshGroupDeliveryLedger(context: Context) : AutoCloseable {
         db.beginTransaction()
         try {
             val snapshotRow = db.rawQuery(
-                "SELECT group_id, snapshot_digest FROM delivery_snapshots WHERE message_id = ?",
+                "SELECT group_id, snapshot_digest, created_at FROM delivery_snapshots WHERE message_id = ?",
                 arrayOf(receipt.messageId)
             ).use { cursor ->
-                if (!cursor.moveToFirst()) null else cursor.getString(0) to cursor.getString(1)
+                if (!cursor.moveToFirst()) null else Triple(cursor.getString(0), cursor.getString(1), cursor.getLong(2))
             } ?: return false
             if (snapshotRow.first != receipt.groupId || snapshotRow.second != receipt.snapshotDigest) return false
+            // A signed member receipt cannot predate the immutable message snapshot it claims to attest.
+            if (receipt.createdAt < snapshotRow.third) return false
             val expectedKey = db.rawQuery(
                 "SELECT expected_public_key FROM delivery_recipients WHERE message_id = ? AND member_id = ?",
                 arrayOf(receipt.messageId, receipt.memberId)
