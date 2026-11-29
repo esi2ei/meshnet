@@ -1517,8 +1517,8 @@ class Handler(BaseHTTPRequestHandler):
             count = self.db.fetchone(conn,
                 "SELECT COUNT(*) AS count FROM owner_device_approvals WHERE owner_device_id=? AND state='ACTIVE' AND linked_device_id<>?",
                 (actor, target_id))["count"]
-            if prior is None and int(count) >= 9:
-                raise ApiError(409, "maximum of ten linked devices per owner has been reached")
+            if (prior is None or prior["state"] != "ACTIVE") and int(count) >= 9:
+                raise ApiError(409, "root device plus linked devices is limited to ten active identities")
             target_root=self.db.fetchone(conn,"SELECT root_device_id FROM device_identity_roots WHERE device_id=?",(target_id,))
             if target_root and target_root["root_device_id"] not in (target_id,actor):
                 raise ApiError(409,"target device is already linked to another owner root")
@@ -1532,7 +1532,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ON CONFLICT(owner_device_id,linked_device_id) DO UPDATE SET key_fingerprint=excluded.key_fingerprint,generation=excluded.generation,state='ACTIVE',source='OWNER_SIGNATURE',approval_signature_b64=excluded.approval_signature_b64,updated_at=excluded.updated_at",
                 (actor, target_id, fingerprint, generation, signature, current if prior is None else int(prior["created_at"]), current))
         return {"ownerDeviceId": actor, "deviceId": target_id, "fingerprint": fingerprint,
-                "generation": generation, "state": "ACTIVE", "maxLinkedDevices": 9}
+                "generation": generation, "state": "ACTIVE", "maxDevicesIncludingRoot": 10}
 
     def _list_owned_devices(self, actor):
         with self.db.session() as conn:
@@ -1737,10 +1737,13 @@ class Handler(BaseHTTPRequestHandler):
             if not verify_detached_device_signature(self.db,conn,actor,"meshnet.relay.gateway-capacity.v1",canonical,signature):
                 raise ApiError(403,"gateway capacity lease signature is invalid")
             current=self.db.fetchone(conn,
-                "SELECT assigned_bytes FROM gateway_capacity_leases WHERE group_id=? AND gateway_device_id=?",
+                "SELECT assigned_bytes,expires_at FROM gateway_capacity_leases WHERE group_id=? AND gateway_device_id=?",
                 (group_id,actor))
-            if current and assigned < int(current["assigned_bytes"]):
-                raise ApiError(409,"gateway assigned bytes cannot move backwards")
+            if current and int(current["expires_at"])>now_ms() and assigned < int(current["assigned_bytes"]):
+                raise ApiError(409,"gateway assigned bytes cannot move backwards within an active lease")
+            if current and int(current["expires_at"])<=now_ms():
+                # Expired lease reservations no longer consume capacity in the next lease epoch.
+                assigned=0
             self.db.execute(conn,
                 "INSERT INTO gateway_capacity_leases(group_id,gateway_device_id,quota_bytes,assigned_bytes,issued_at,expires_at,signature_b64) VALUES(?,?,?,?,?,?,?) "
                 "ON CONFLICT(group_id,gateway_device_id) DO UPDATE SET quota_bytes=excluded.quota_bytes,assigned_bytes=excluded.assigned_bytes,issued_at=excluded.issued_at,expires_at=excluded.expires_at,signature_b64=excluded.signature_b64",
@@ -1842,6 +1845,10 @@ class Handler(BaseHTTPRequestHandler):
             if not verify_detached_device_signature(self.db,conn,actor,"meshnet.settlement.consent.v1",canonical,signature):
                 raise ApiError(403,"settlement consent is not signed by the submitting counterparty")
             existing=self.db.fetchone(conn,"SELECT * FROM settlement_agreements WHERE group_id=? AND order_id=?",(group_id,order_id))
+            if existing is None:
+                other_group=self.db.fetchone(conn,"SELECT group_id FROM settlement_agreements WHERE order_id=? LIMIT 1",(order_id,))
+                if other_group and other_group["group_id"]!=group_id:
+                    raise ApiError(409,"settlement order ID is already bound to another group")
             if existing:
                 if (existing["buyer_device_id"]!=buyer or existing["provider_device_id"]!=provider or
                     int(existing["amount_base_units"])!=amount or existing["evidence_hash"]!=evidence):
