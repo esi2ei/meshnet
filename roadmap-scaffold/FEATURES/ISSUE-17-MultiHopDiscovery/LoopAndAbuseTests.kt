@@ -1,6 +1,8 @@
 package com.meshnet.app.roadmap
 
 
+import androidx.test.core.app.ApplicationProvider
+import android.content.Context
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -34,7 +36,7 @@ class LoopAndAbuseTests {
         assertFalse(control.accept(base.copy(destination = "e", path = listOf("a", "e"), sequence = 3, expiresAt = now), "c"))
     }
     @Test fun signedRouteCodecRoundTripsAndBindsFingerprint() {
-        val identity = com.meshnet.app.MeshDeviceIdentity()
+        val identity = com.meshnet.app.MeshDeviceIdentity.loadOrCreate(ApplicationProvider.getApplicationContext<Context>())
         val route = AuthenticatedRouteAdvertisementCodec.create(
             identity, "destination", listOf(identity.nodeId, "destination"), 1L, 10_000L
         )
@@ -50,7 +52,7 @@ class LoopAndAbuseTests {
 
     @Test fun malformedAndOverlongRouteAdvertisementIsRejected() {
         assertNull(AuthenticatedRouteAdvertisementCodec.decode("~RTE1|not-a-canonical-payload"))
-        val identity = com.meshnet.app.MeshDeviceIdentity()
+        val identity = com.meshnet.app.MeshDeviceIdentity.loadOrCreate(ApplicationProvider.getApplicationContext<Context>())
         assertNull(AuthenticatedRouteAdvertisementCodec.create(
             identity, "destination", listOf(identity.nodeId, "a", "b", "c", "d", "e", "f", "g", "destination"), 1L, 10_000L
         ))
