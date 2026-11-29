@@ -15,7 +15,7 @@ data class SignedArbitrationVote(
     companion object {
         const val DOMAIN = "meshnet.arbitration.vote.v1"
 
-        fun create(
+        internal fun create(
             identity: com.meshnet.app.MeshDeviceIdentity,
             caseId: String,
             round: Int,
