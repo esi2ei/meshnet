@@ -1,7 +1,7 @@
 # MeshNet — unfinished roadmap work only
 
 **Reconciled:** 2026-11-30  
-**Baseline:** `main`, after merge of PR #51 (merge commit `d423e462f782fdc7d02348a1321a9c3d0f5da412`).  
+**Source baseline:** `main` at `cd62d608b3773513825c032525975dd2ff79e3eb` (five documentation/source reconciliation commits after PR #51). The following cleanup commit changes documentation only.  
 **Rule:** This file is the active execution queue. Completed implementation tasks and superseded duplicate modules are intentionally omitted. Historical implementation evidence remains in `ROADMAP_AUDIT.md`, `meshnet-roadmap-integration-audit-v27.md`, and `ROADMAP_MODULE_INTEGRATION_DECISIONS.md`. The populated scaffold is retained because it contains source, tests, specifications and external-evidence forms—not merely completed-task notes.
 
 ## P0 — security and messaging acceptance

@@ -1,3 +1,5 @@
+> **Current-state notice (2026-11-30):** This file preserves detailed product requirements and acceptance criteria, including historical execution notes. Its older progress counts, branch/PR snapshots and version-specific status statements are not the current repository status. The active unfinished-work queue is `ROADMAP_BACKLOG.md`; current source/module dispositions and the latest merged-CI boundary are in `ROADMAP_AUDIT.md` and `meshnet-roadmap-integration-audit-v27.md`. Do not treat a checked source task as accepted without its listed build, device, audit or external evidence.
+
 # MeshNet development roadmap
 
 ## Current audited progress — v23 (2026-11-29)
