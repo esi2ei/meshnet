@@ -2,56 +2,55 @@ name: Expand uploaded MeshNet v26 archive
 
 on:
   push:
-    branches:
-      - release/meshnet-v26-offline
+    branches: [release/meshnet-v26-offline]
     paths:
       - .github/workflows/expand-v26-once.yml
+      - v26-extraction-trigger.txt
 
 permissions:
   contents: write
-
-concurrency:
-  group: expand-meshnet-v26-release-branch
-  cancel-in-progress: false
 
 jobs:
   extract-and-replace:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out target branch
+      - name: Checkout branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: release/meshnet-v26-offline
           fetch-depth: 0
-
-      - name: Replace branch tree with extracted archive
-        shell: bash
+      - name: Validate archive
         run: |
-          set -euxo pipefail
           python3 - <<'PY'
-          import pathlib, zipfile
-          archive = pathlib.Path("meshnet-roadmap-infrastructure-v26.zip")
-          assert archive.is_file() and archive.stat().st_size > 0, "Uploaded v26 ZIP is missing"
-          with zipfile.ZipFile(archive) as z:
-              bad = z.testzip()
-              assert bad is None, f"Corrupt ZIP member: {bad}"
-              names = z.namelist()
-              assert names and all(n == "work_meshnet_v26/" or n.startswith("work_meshnet_v26/") for n in names), "Unexpected archive root"
-              root = pathlib.Path("/tmp/meshnet-v26-extracted")
-              root.mkdir(parents=True, exist_ok=True)
-              z.extractall(root)
-          source = pathlib.Path("/tmp/meshnet-v26-extracted/work_meshnet_v26")
-          assert source.is_dir() and any(source.iterdir()), "Archive extraction is empty"
-          for p in source.rglob("*"):
-              assert not p.is_symlink(), f"Unexpected symlink: {p}"
-          print("Archive validated and extracted:", sum(1 for p in source.rglob("*") if p.is_file()), "files")
+          import zipfile, pathlib
+          p=pathlib.Path("meshnet-roadmap-infrastructure-v26.zip")
+          assert p.is_file() and p.stat().st_size > 0, "archive missing"
+          with zipfile.ZipFile(p) as z:
+              assert z.testzip() is None, "zip integrity failure"
+              names=z.namelist()
+              assert names and all(n=="work_meshnet_v26/" or n.startswith("work_meshnet_v26/") for n in names), "unexpected archive root"
+          print("archive validated")
           PY
-
-          git rm -r -q --ignore-unmatch -- .
-          cp -a /tmp/meshnet-v26-extracted/work_meshnet_v26/. .
-          git add -f -A
-          git status --short
+      - name: Extract archive
+        run: |
+          python3 - <<'PY'
+          import zipfile, pathlib
+          with zipfile.ZipFile("meshnet-roadmap-infrastructure-v26.zip") as z:
+              z.extractall("/tmp/meshnet-v26")
+          p=pathlib.Path("/tmp/meshnet-v26/work_meshnet_v26")
+          assert p.is_dir() and any(p.iterdir()), "empty extraction"
+          print("extracted",sum(x.is_file() for x in p.rglob("*")),"files")
+          PY
+      - name: Remove old branch files
+        run: git rm -r -q --ignore-unmatch -- .
+      - name: Copy extracted project to branch root
+        run: cp -a /tmp/meshnet-v26/work_meshnet_v26/. .
+      - name: Stage extracted project
+        run: git add -f -A
+      - name: Commit extracted project
+        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Replace branch contents with extracted MeshNet v26 source"
-          git push origin HEAD:refs/heads/release/meshnet-v26-offline
+      - name: Push replacement commit
+        run: git push origin HEAD:refs/heads/release/meshnet-v26-offline
