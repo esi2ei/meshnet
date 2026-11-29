@@ -51,6 +51,35 @@ class SignedClient:
         return self.request('POST','/v1/devices/enroll',
             {'deviceId':self.device,'publicKey':self.public},enrollment_token=token,expected=expected)
 
+
+def signed_message_mutation(client: SignedClient, group_id: str, message_id: str,
+                            kind: str, expected_revision: int, ciphertext: str | None = None,
+                            expected_status: int = 200):
+    """Build the detached author signature required by the message mutation API."""
+    created_at_ms = int(time.time() * 1000)
+    revision = expected_revision + 1
+    canonical = "|".join((
+        "meshnet.message.mutation.v1", group_id, message_id, client.device,
+        str(revision), kind, str(created_at_ms)
+    )).encode("utf-8")
+    signed_bytes = b"meshnet-detached-v1|meshnet.message.mutation.v1|" + canonical
+    signature = client.private.sign(signed_bytes, ec.ECDSA(hashes.SHA256()))
+    data = {
+        "kind": kind,
+        "expectedRevision": expected_revision,
+        "actorId": client.device,
+        "revision": revision,
+        "createdAtMs": created_at_ms,
+        "mutationSignature": b64u(signature),
+    }
+    if ciphertext is not None:
+        data["ciphertext"] = ciphertext
+    return client.request(
+        "POST", f"/v1/groups/{group_id}/messages/{message_id}/mutations",
+        data, expected=expected_status
+    )
+
+
 def issue_enrollment_token(base, ttl=900):
     body=json.dumps({'ttlSeconds':ttl},separators=(',',':'),sort_keys=True).encode()
     req=Request(base+'/internal/enrollment-tokens',data=body,method='POST',
@@ -223,10 +252,10 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         message='message_0001'; cipher=b64u(b'ciphertext-one')
         owner.request('POST',f'/v1/groups/{group}/messages',{'messageId':message,'ciphertext':cipher},expected=201)
         edited=b64u(b'ciphertext-two')
-        owner.request('POST',f'/v1/groups/{group}/messages/{message}/mutations',{'kind':'EDIT','expectedRevision':1,'ciphertext':edited})
-        owner.request('POST',f'/v1/groups/{group}/messages/{message}/mutations',{'kind':'DELETE','expectedRevision':2})
+        signed_message_mutation(owner, group, message, 'EDIT', 1, edited)
+        signed_message_mutation(owner, group, message, 'DELETE', 2)
         owner.request('GET',f'/v1/groups/{group}/events?after=0')
-        owner.request('POST',f'/v1/groups/{group}/messages/{message}/mutations',{'kind':'EDIT','expectedRevision':2,'ciphertext':edited},expected=410)
+        signed_message_mutation(owner, group, message, 'EDIT', 2, edited, expected_status=410)
 
         # Frozen roster / immutable votes / deterministic governance result.
         proposal='proposal_01'
