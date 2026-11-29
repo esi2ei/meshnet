@@ -26,6 +26,9 @@ jobs:
   infrastructure:
     name: Offline infrastructure and roadmap validation
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,6 +38,21 @@ jobs:
           python3 -m pip install --disable-pip-version-check -r infra/control-plane/requirements.txt PyYAML==6.0.3
       - name: Validate infrastructure, security tests and roadmap integrity
         run: ./infra/scripts/validate-offline.sh
+      - name: Persist synchronized roadmap ZIP and rerun exact-head CI
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: python3 tools/sync_roadmap_bundle_to_pr.py
+      - name: Upload synchronized roadmap ZIP
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: meshnet-roadmap-scaffold-${{ github.sha }}
+          path: roadmap-scaffold.zip
+          if-no-files-found: error
+          retention-days: 7
 
   web:
     name: Typecheck and production build (Node 22)
