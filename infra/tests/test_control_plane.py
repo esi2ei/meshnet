@@ -847,4 +847,83 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         self.assertTrue(replacement["previousRoundImmutable"])
 
 
+
+    def test_owner_root_enforces_ten_device_identity_limit(self):
+        owner=SignedClient(self.base)
+        owner.enroll(issue_enrollment_token(self.base))
+        group="ownerTenDeviceGroup"
+        owner.request("POST","/v1/groups",{"groupId":group,"quorumPercent":50},expected=201)
+        linked=[SignedClient(self.base) for _ in range(10)]
+        for index,device in enumerate(linked):
+            device.enroll(issue_enrollment_token(self.base))
+            public_raw=base64.urlsafe_b64decode(device.public+"="*((4-len(device.public)%4)%4))
+            fingerprint=hashlib.sha256(public_raw).hexdigest()
+            created=int(time.time()*1000); generation=1
+            canonical="\\n".join(("meshnet.owner-device-approval.v1",owner.device,device.device,
+                fingerprint,str(generation),str(created))).encode()
+            expected=200 if index<9 else 409
+            owner.request("PUT",f"/v1/devices/{device.device}/owner-link",{
+                "fingerprint":fingerprint,"generation":generation,"createdAt":created,
+                "signature":owner.sign_detached("meshnet.owner-device-approval.v1",canonical)
+            },expected=expected)
+            if index<9:
+                owner.request("POST",f"/v1/groups/{group}/members/{device.device}",{"role":"member"})
+        readiness=owner.request("GET",f"/v1/groups/{group}/sybil-readiness")
+        self.assertTrue(readiness["eligible"])
+        self.assertEqual(readiness["deviceCount"],10)
+        self.assertEqual(readiness["identityCount"],1)
+        self.assertEqual(len(owner.request("GET","/v1/devices/owned")["devices"]),9)
+
+    def test_receiver_usage_requires_signed_gateway_observation_and_is_immutable(self):
+        owner,receiver=SignedClient(self.base),SignedClient(self.base)
+        owner.enroll(issue_enrollment_token(self.base)); receiver.enroll(issue_enrollment_token(self.base))
+        group="receiverUsageGroup01"
+        owner.request("POST","/v1/groups",{"groupId":group,"quorumPercent":50},expected=201)
+        owner.request("POST",f"/v1/groups/{group}/members/{receiver.device}",{"role":"member"})
+        session_id=b64u(secrets.token_bytes(18))
+        with api.DB.session(write=True) as conn:
+            api.DB.execute(conn,
+                "INSERT INTO gateway_sessions(session_id,group_id,device_id,max_bytes,bytes_up,bytes_down,last_sequence,state,expires_at,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (session_id,group,receiver.device,1000,300,700,2,"FINISHED",api.now_s()+60,api.now_s()))
+        transfer="receiverTransfer_01"; accepted=700; delivered=650
+        canonical="|".join(("meshnet.receiver-usage.v1",transfer,receiver.device,
+            str(accepted),str(delivered),session_id)).encode()
+        detached=receiver.sign_detached("meshnet.receiver-usage.v1",canonical)
+        payload={"transferId":transfer,"bytesAccepted":accepted,"bytesDelivered":delivered,"signature":detached}
+        first=receiver.request("POST",f"/v1/groups/{group}/gateway/sessions/{session_id}/receiver-usage",payload,expected=201)
+        self.assertTrue(first["signatureVerified"])
+        self.assertFalse(first["payableByItself"])
+        duplicate=receiver.request("POST",f"/v1/groups/{group}/gateway/sessions/{session_id}/receiver-usage",payload,expected=201)
+        self.assertTrue(duplicate["idempotent"])
+        altered={**payload,"bytesDelivered":649}
+        altered_canonical="|".join(("meshnet.receiver-usage.v1",transfer,receiver.device,
+            str(accepted),"649",session_id)).encode()
+        altered["signature"]=receiver.sign_detached("meshnet.receiver-usage.v1",altered_canonical)
+        receiver.request("POST",f"/v1/groups/{group}/gateway/sessions/{session_id}/receiver-usage",altered,expected=409)
+        overrun={**payload,"bytesDelivered":701}
+        overrun_canonical="|".join(("meshnet.receiver-usage.v1",transfer,receiver.device,
+            str(accepted),"701",session_id)).encode()
+        overrun["signature"]=receiver.sign_detached("meshnet.receiver-usage.v1",overrun_canonical)
+        receiver.request("POST",f"/v1/groups/{group}/gateway/sessions/{session_id}/receiver-usage",overrun,expected=409)
+
+    def test_identity_and_roadmap_schema_migrations_are_idempotent(self):
+        owner=SignedClient(self.base)
+        owner.enroll(issue_enrollment_token(self.base))
+        # Re-running additive migrations must preserve enrolled identities and their root binding.
+        api.DB.initialize()
+        with api.DB.session() as conn:
+            root=api.DB.fetchone(conn,"SELECT root_device_id FROM device_identity_roots WHERE device_id=?",(owner.device,))
+            device=api.DB.fetchone(conn,"SELECT public_key_b64,state FROM devices WHERE device_id=?",(owner.device,))
+            tables={r["name"] for r in api.DB.fetchall(conn,
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+        self.assertEqual(root["root_device_id"],owner.device)
+        self.assertEqual(device["public_key_b64"],owner.public)
+        self.assertEqual(device["state"],"ACTIVE")
+        self.assertTrue({"owner_device_approvals","device_recovery_grants","device_revocation_events",
+                         "relay_offers","gateway_capacity_leases","settlement_agreements",
+                         "receiver_usage_attestations","wallet_ledger_entries","dispute_cases",
+                         "dispute_evidence","dispute_appeals","arbitration_rounds"}.issubset(tables))
+
+
 if __name__=='__main__': unittest.main(verbosity=2)
