@@ -1521,6 +1521,159 @@ class Handler(BaseHTTPRequestHandler):
                 (now_s(),event_id,actor))
         return {"eventId":event_id,"acknowledged":True}
 
+
+    def _create_relay_offer(self, actor, signature, group_id, data):
+        offer_id=data.get("offerId"); max_bytes=data.get("maxBytes"); expires_at=data.get("expiresAt")
+        policy=data.get("legalPolicyVersion"); receipt=data.get("consentReceiptId"); consented_at=data.get("consentedAt")
+        consent_signature=data.get("consentSignature")
+        if not isinstance(offer_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",offer_id):
+            raise ApiError(400,"invalid relay offer ID")
+        if type(max_bytes) is not int or not 1 <= max_bytes <= 1_000_000_000_000:
+            raise ApiError(400,"relay offer maxBytes outside policy")
+        if not isinstance(policy,str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}",policy):
+            raise ApiError(400,"legalPolicyVersion is required")
+        if not isinstance(receipt,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",receipt):
+            raise ApiError(400,"invalid consent receipt ID")
+        if type(expires_at) is not int or type(consented_at) is not int or consented_at <= 0 or expires_at <= now_s():
+            raise ApiError(400,"invalid relay offer consent timestamps")
+        if consented_at > now_s()+CLOCK_SKEW_SECONDS or now_s()-consented_at > 24*3600:
+            raise ApiError(400,"relay consent timestamp outside policy window")
+        canonical="|".join(("meshnet.relay.consent.v1",offer_id,actor,str(max_bytes),str(expires_at),policy,receipt,str(consented_at))).encode()
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            if not verify_detached_device_signature(self.db,conn,actor,"meshnet.relay.consent.v1",canonical,consent_signature):
+                raise ApiError(403,"relay offer lacks provider-signed consent")
+            self.db.execute(conn,
+                "INSERT INTO relay_offers(offer_id,group_id,provider_device_id,max_bytes,expires_at,legal_policy_version,consent_receipt_id,consented_at,consent_signature_b64,state,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,'ACTIVE',?)",
+                (offer_id,group_id,actor,max_bytes,expires_at,policy,receipt,consented_at,consent_signature,now_s()))
+            audit(self.db,conn,group_id,actor,"RELAY_OFFER_CREATE",offer_id,signature)
+        return {"offerId":offer_id,"providerDeviceId":actor,"maxBytes":max_bytes,"expiresAt":expires_at,
+                "legalPolicyVersion":policy,"consentReceiptId":receipt,"state":"ACTIVE",
+                "consentIsPolicyAcknowledgement":True,"legalComplianceCertified":False}
+
+    def _list_relay_offers(self, actor, group_id):
+        with self.db.session() as conn:
+            require_member(self.db,conn,group_id,actor)
+            rows=self.db.fetchall(conn,
+                "SELECT offer_id,provider_device_id,max_bytes,expires_at,legal_policy_version,consent_receipt_id,consented_at,state,withdrawn_at "
+                "FROM relay_offers WHERE group_id=? AND state='ACTIVE' AND expires_at>? ORDER BY created_at DESC LIMIT 200",
+                (group_id,now_s()))
+        return [{"offerId":r["offer_id"],"providerDeviceId":r["provider_device_id"],"maxBytes":int(r["max_bytes"]),
+                 "expiresAt":int(r["expires_at"]),"legalPolicyVersion":r["legal_policy_version"],
+                 "consentReceiptId":r["consent_receipt_id"],"consentedAt":int(r["consented_at"]),
+                 "state":r["state"],"withdrawnAt":r["withdrawn_at"]} for r in rows]
+
+    def _withdraw_relay_offer(self, actor, group_id, offer_id, data):
+        withdrawn_at=data.get("withdrawnAt"); receipt=data.get("consentReceiptId"); signature=data.get("signature")
+        if type(withdrawn_at) is not int or withdrawn_at <= 0:
+            raise ApiError(400,"invalid consent withdrawal timestamp")
+        if abs(now_s()-withdrawn_at)>24*3600:
+            raise ApiError(400,"consent withdrawal timestamp outside policy window")
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            offer=self.db.fetchone(conn,"SELECT * FROM relay_offers WHERE group_id=? AND offer_id=?",(group_id,offer_id))
+            if not offer or offer["provider_device_id"]!=actor:
+                raise ApiError(404,"relay offer not found for this provider")
+            if offer["state"]!="ACTIVE":
+                return {"offerId":offer_id,"state":offer["state"],"idempotent":True}
+            if receipt!=offer["consent_receipt_id"] or withdrawn_at<int(offer["consented_at"]):
+                raise ApiError(400,"withdrawal does not bind to the active consent receipt")
+            canonical="|".join(("meshnet.relay.consent.withdraw.v1",offer_id,actor,receipt,str(withdrawn_at))).encode()
+            if not verify_detached_device_signature(self.db,conn,actor,"meshnet.relay.consent.withdraw.v1",canonical,signature):
+                raise ApiError(403,"consent withdrawal signature is invalid")
+            self.db.execute(conn,
+                "UPDATE relay_offers SET state='WITHDRAWN',withdrawn_at=?,withdrawal_signature_b64=? WHERE offer_id=? AND state='ACTIVE'",
+                (withdrawn_at,signature,offer_id))
+            audit(self.db,conn,group_id,actor,"RELAY_OFFER_WITHDRAW",offer_id,signature)
+        return {"offerId":offer_id,"state":"WITHDRAWN","newAllocationsAllowed":False}
+
+    def _publish_gateway_capacity(self, actor, group_id, data):
+        quota=data.get("quotaBytes"); assigned=data.get("assignedBytes")
+        issued=data.get("issuedAt"); expires=data.get("expiresAt"); signature=data.get("signature")
+        if type(quota) is not int or type(assigned) is not int or quota<=0 or assigned<0 or assigned>quota:
+            raise ApiError(400,"invalid gateway capacity values")
+        if type(issued) is not int or type(expires) is not int or issued<=0 or expires<=now_s() or expires-issued>600000:
+            raise ApiError(400,"gateway capacity lease must expire within ten minutes")
+        if issued>now_s()+CLOCK_SKEW_SECONDS or now_s()-issued>600000:
+            raise ApiError(400,"gateway capacity lease timestamp outside policy")
+        canonical="|".join(("meshnet.relay.gateway-capacity.v1",actor,str(quota),str(assigned),str(issued),str(expires))).encode()
+        with self.db.session(write=True) as conn:
+            member=require_member(self.db,conn,group_id,actor)
+            if member["role"] not in ("owner","manager"):
+                raise ApiError(403,"only an owner or manager may publish gateway capacity")
+            if not verify_detached_device_signature(self.db,conn,actor,"meshnet.relay.gateway-capacity.v1",canonical,signature):
+                raise ApiError(403,"gateway capacity lease signature is invalid")
+            current=self.db.fetchone(conn,
+                "SELECT assigned_bytes FROM gateway_capacity_leases WHERE group_id=? AND gateway_device_id=?",
+                (group_id,actor))
+            if current and assigned < int(current["assigned_bytes"]):
+                raise ApiError(409,"gateway assigned bytes cannot move backwards")
+            self.db.execute(conn,
+                "INSERT INTO gateway_capacity_leases(group_id,gateway_device_id,quota_bytes,assigned_bytes,issued_at,expires_at,signature_b64) VALUES(?,?,?,?,?,?,?) "
+                "ON CONFLICT(group_id,gateway_device_id) DO UPDATE SET quota_bytes=excluded.quota_bytes,assigned_bytes=excluded.assigned_bytes,issued_at=excluded.issued_at,expires_at=excluded.expires_at,signature_b64=excluded.signature_b64",
+                (group_id,actor,quota,assigned,issued,expires,signature))
+            audit(self.db,conn,group_id,actor,"GATEWAY_CAPACITY",str(quota),signature)
+        return {"groupId":group_id,"gatewayId":actor,"quotaBytes":quota,"assignedBytes":assigned,
+                "issuedAt":issued,"expiresAt":expires,"state":"ACTIVE"}
+
+    def _list_gateway_capacities(self, actor, group_id):
+        with self.db.session() as conn:
+            require_member(self.db,conn,group_id,actor)
+            rows=self.db.fetchall(conn,
+                "SELECT gateway_device_id,quota_bytes,assigned_bytes,issued_at,expires_at,signature_b64 "
+                "FROM gateway_capacity_leases WHERE group_id=? AND expires_at>? AND issued_at>=? ORDER BY gateway_device_id",
+                (group_id,now_s(),now_s()-600))
+        return [{"gatewayId":r["gateway_device_id"],"quotaBytes":int(r["quota_bytes"]),
+                 "assignedBytes":int(r["assigned_bytes"]),"issuedAt":int(r["issued_at"]),
+                 "expiresAt":int(r["expires_at"]),"signature":r["signature_b64"]} for r in rows]
+
+    def _allocate_gateway_capacity(self, actor, group_id, data):
+        transfer_id=data.get("transferId"); total=data.get("totalBytes")
+        if not isinstance(transfer_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",transfer_id):
+            raise ApiError(400,"invalid relay transfer ID")
+        if type(total) is not int or not 1 <= total <= 1_000_000_000_000:
+            raise ApiError(400,"invalid relay transfer byte count")
+        now=now_s()
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            rows=self.db.fetchall(conn,
+                "SELECT gateway_device_id,quota_bytes,assigned_bytes,issued_at,expires_at FROM gateway_capacity_leases "
+                "WHERE group_id=? AND expires_at>? AND issued_at>=? ORDER BY gateway_device_id",
+                (group_id,now,now-600))
+            capacities=[{"gatewayId":r["gateway_device_id"],"remaining":int(r["quota_bytes"])-int(r["assigned_bytes"]),
+                         "expiresAt":int(r["expires_at"])} for r in rows]
+            if not capacities or sum(x["remaining"] for x in capacities)<total:
+                raise ApiError(409,"verified gateway pool does not have enough unreserved capacity")
+            remaining=total; allocation={}
+            while remaining:
+                active=[x for x in capacities if x["remaining"]>0]
+                if not active: raise ApiError(409,"gateway capacity was exhausted")
+                base,extra=divmod(remaining,len(active)); progressed=0
+                for idx,item in enumerate(active):
+                    share=base+(1 if idx<extra else 0)
+                    if share<=0: continue
+                    take=min(item["remaining"],share)
+                    if take:
+                        allocation[item["gatewayId"]]=allocation.get(item["gatewayId"],0)+take
+                        item["remaining"]-=take; progressed+=take
+                if progressed<=0: raise ApiError(409,"gateway allocation could not make progress")
+                remaining-=progressed
+            expiry=min(x["expiresAt"] for x in capacities)
+            for gateway_id,amount in allocation.items():
+                changed=self.db.execute(conn,
+                    "UPDATE gateway_capacity_leases SET assigned_bytes=assigned_bytes+? WHERE group_id=? AND gateway_device_id=? AND assigned_bytes+?<=quota_bytes AND expires_at>?",
+                    (amount,group_id,gateway_id,amount,now))
+                if changed.rowcount!=1: raise ApiError(409,"gateway capacity changed during allocation")
+                allocation_id=b64u(secrets.token_bytes(18))
+                self.db.execute(conn,
+                    "INSERT INTO relay_allocations(allocation_id,group_id,transfer_id,gateway_device_id,assigned_bytes,expires_at,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (allocation_id,group_id,transfer_id,gateway_id,amount,expiry,now))
+            audit(self.db,conn,group_id,actor,"RELAY_SPLIT_ALLOCATE",transfer_id, "")
+        return {"transferId":transfer_id,"totalBytes":total,"allocations":[{"gatewayId":k,"assignedBytes":v} for k,v in sorted(allocation.items())],
+                "expiresAt":expiry,"conserved":sum(allocation.values())==total,
+                "dataPlaneConfigured":False,"note":"Capacity is reserved atomically; each gateway still requires an independently deployed data-plane worker."}
+
     def _turn_credentials(self, actor, group_id):
         with self.db.session() as conn: require_member(self.db,conn,group_id,actor)
         secret=os.environ.get("MESHNET_TURN_SHARED_SECRET","")
