@@ -1,3 +1,5 @@
+> **Roadmap housekeeping (2026-11-30):** the active queue is `ROADMAP_BACKLOG.md` (unfinished tasks only). Completed implementation notes and superseded-module decisions are retained as traceability evidence in the audit files; they are not active backlog items. PR #51 is merged. Its exact-head CI passed web/typecheck, offline infrastructure validation, 6 native Rust tests and 236 focused Android API 36 instrumentation tests; the full Android instrumentation suite and physical-device acceptance were not run.
+
 # MeshNet
 
 
