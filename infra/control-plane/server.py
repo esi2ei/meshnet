@@ -1864,6 +1864,168 @@ class Handler(BaseHTTPRequestHandler):
             "chainSignature":r["chain_signature"],"confirmedAt":r["confirmed_at"]} for r in rows],
             "moneyMovementProven":all(r["state"]=="CONFIRMED" and r["chain_signature"] for r in rows) and bool(rows)}
 
+
+    def _case_authorized_viewers(self, conn, case):
+        parties=json.loads(case["case_parties_json"])
+        round_row=self.db.fetchone(conn,
+            "SELECT panel_json FROM arbitration_rounds WHERE case_id=? AND round=?",
+            (case["case_id"],case["current_round"]))
+        panel=json.loads(round_row["panel_json"]) if round_row else []
+        return set(parties)|set(panel)
+
+    def _create_dispute_evidence(self, actor, group_id, case_id, data):
+        evidence_id=data.get("evidenceId"); digest=data.get("digest")
+        ciphertext=data.get("ciphertextB64"); visible=data.get("visibleTo")
+        if not isinstance(evidence_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",evidence_id):
+            raise ApiError(400,"invalid evidence ID")
+        if not isinstance(visible,list) or not visible or len(visible)>32 or len(set(visible))!=len(visible):
+            raise ApiError(400,"visibleTo must be a unique list of up to 32 case participants")
+        if any(not isinstance(v,str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}",v) for v in visible):
+            raise ApiError(400,"invalid evidence recipient")
+        try:
+            raw=b64u_decode(ciphertext)
+        except Exception:
+            raise ApiError(400,"evidence must be base64url encrypted payload")
+        if not 1<=len(raw)<=1_048_576 or b64u(raw)!=ciphertext:
+            raise ApiError(413,"encrypted evidence must be between 1 byte and 1 MiB")
+        actual_digest=hashlib.sha256(raw).hexdigest()
+        if digest!=actual_digest:
+            raise ApiError(400,"evidence digest does not match ciphertext bytes")
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            case=self.db.fetchone(conn,"SELECT * FROM dispute_cases WHERE case_id=? AND group_id=?",(case_id,group_id))
+            if not case or case["state"] not in ("OPEN","APPEALED"):
+                raise ApiError(404,"open dispute case not found")
+            allowed=self._case_authorized_viewers(conn,case)
+            if actor not in allowed or not set(visible).issubset(allowed) or actor not in visible:
+                raise ApiError(403,"evidence recipients must be case parties or the frozen arbitrator panel")
+            for viewer in visible:
+                require_member(self.db,conn,group_id,viewer)
+            self.db.execute(conn,
+                "INSERT INTO dispute_evidence(evidence_id,case_id,uploader_device_id,digest,ciphertext_b64,visible_to_json,size_bytes,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                (evidence_id,case_id,actor,digest,ciphertext,json.dumps(sorted(visible),separators=(",",":")),len(raw),now_s()))
+            audit(self.db,conn,group_id,actor,"DISPUTE_EVIDENCE_UPLOAD",evidence_id,"")
+        return {"caseId":case_id,"evidenceId":evidence_id,"digest":digest,"sizeBytes":len(raw),
+                "encryptedAtRestByClient":True,"serverPlaintextAccess":False,"visibleTo":sorted(visible)}
+
+    def _access_dispute_evidence(self, actor, group_id, case_id, evidence_id, data):
+        viewer=data.get("viewerId"); expires=data.get("expiresAt"); signature=data.get("signature")
+        if viewer!=actor or type(expires) is not int or not now_s()<expires<=now_s()+86400:
+            raise ApiError(400,"evidence access grant must bind this viewer and expire within 24 hours")
+        canonical="|".join(("meshnet.dispute.evidence-acl.v1",evidence_id,actor,str(expires),case_id)).encode()
+        with self.db.session() as conn:
+            require_member(self.db,conn,group_id,actor)
+            case=self.db.fetchone(conn,"SELECT * FROM dispute_cases WHERE case_id=? AND group_id=?",(case_id,group_id))
+            evidence=self.db.fetchone(conn,"SELECT * FROM dispute_evidence WHERE evidence_id=? AND case_id=?",(evidence_id,case_id))
+            if not case or not evidence:
+                raise ApiError(404,"dispute evidence not found")
+            allowed=self._case_authorized_viewers(conn,case)
+            visible=set(json.loads(evidence["visible_to_json"]))
+            if actor not in allowed or actor not in visible:
+                raise ApiError(403,"viewer is not authorized for this case evidence")
+            if not verify_detached_device_signature(self.db,conn,actor,"meshnet.dispute.evidence-acl.v1",canonical,signature):
+                raise ApiError(403,"evidence access grant signature is invalid")
+        return {"caseId":case_id,"evidenceId":evidence_id,"digest":evidence["digest"],
+                "ciphertextB64":evidence["ciphertext_b64"],"expiresAt":expires,
+                "serverDecrypted":False}
+
+    def _submit_dispute_appeal(self, actor, group_id, case_id, data):
+        appeal_id=data.get("appealId"); evidence_id=data.get("evidenceId")
+        digest=data.get("digest"); created=data.get("createdAt"); signature=data.get("signature")
+        if not isinstance(appeal_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",appeal_id):
+            raise ApiError(400,"invalid appeal ID")
+        if type(created) is not int or created<=0 or abs(now_s()-created)>CLOCK_SKEW_SECONDS:
+            raise ApiError(400,"appeal timestamp outside allowed window")
+        canonical="|".join(("meshnet.dispute.appeal.v1",case_id,evidence_id,digest,actor,str(created))).encode()
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            case=self.db.fetchone(conn,"SELECT * FROM dispute_cases WHERE case_id=? AND group_id=?",(case_id,group_id))
+            evidence=self.db.fetchone(conn,"SELECT digest FROM dispute_evidence WHERE evidence_id=? AND case_id=?",(evidence_id,case_id))
+            if not case or not evidence or actor not in json.loads(case["case_parties_json"]):
+                raise ApiError(403,"only a named case party may appeal its evidence")
+            if digest!=evidence["digest"] or now_s()>int(case["appeal_deadline"]):
+                raise ApiError(409,"appeal evidence or deadline is invalid")
+            if not verify_detached_device_signature(self.db,conn,actor,"meshnet.dispute.appeal.v1",canonical,signature):
+                raise ApiError(403,"appeal is not signed by the named case party")
+            self.db.execute(conn,
+                "INSERT INTO dispute_appeals(appeal_id,case_id,evidence_id,party_device_id,digest,signature_b64,created_at) VALUES(?,?,?,?,?,?,?)",
+                (appeal_id,case_id,evidence_id,actor,digest,signature,created))
+            self.db.execute(conn,"UPDATE dispute_cases SET state='APPEALED' WHERE case_id=? AND state IN ('OPEN','DECIDED')",(case_id,))
+        return {"appealId":appeal_id,"caseId":case_id,"state":"APPEALED","bindingRuling":False}
+
+    def _list_arbitration_rounds(self, actor, group_id, case_id):
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            case=self.db.fetchone(conn,"SELECT * FROM dispute_cases WHERE case_id=? AND group_id=?",(case_id,group_id))
+            if not case:
+                raise ApiError(404,"arbitration case not found")
+            rows=self.db.fetchall(conn,"SELECT * FROM arbitration_rounds WHERE case_id=? ORDER BY round",(case_id,))
+            result=[]
+            for row in rows:
+                proposal=finalize_proposal(self.db,conn,row["proposal_id"],now_s())
+                yes=int(proposal["yes_count"]); no=int(proposal["no_count"]); abstain=int(proposal["abstain_count"])
+                panel=json.loads(row["panel_json"])
+                state=row["state"]
+                if proposal["status"] in ("APPROVED","REJECTED"):
+                    state="QUORUM_MET_YES" if proposal["status"]=="APPROVED" else "QUORUM_MET_NO"
+                elif now_s()>int(row["deadline"]) and proposal["status"]=="NO_QUORUM":
+                    state="TIMED_OUT"
+                    self.db.execute(conn,"UPDATE arbitration_rounds SET state='TIMED_OUT' WHERE case_id=? AND round=? AND state='OPEN'",(case_id,row["round"]))
+                result.append({"caseId":case_id,"round":int(row["round"]),"proposalId":row["proposal_id"],
+                    "panel":panel,"quorum":int(row["quorum"]),"deadline":int(row["deadline"]),
+                    "yes":yes,"no":no,"abstain":abstain,"missing":max(0,len(panel)-yes-no-abstain),
+                    "state":state,"generation":int(row["generation"]),"replacedByRound":row["replaced_by_round"]})
+        return result
+
+    def _replace_arbitration_round(self, actor, signature, group_id, case_id, data):
+        expected_generation=data.get("expectedGeneration"); proposal_id=data.get("proposalId")
+        panel=data.get("arbitrators"); ends_at=data.get("endsAt")
+        if type(expected_generation) is not int or not isinstance(proposal_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",proposal_id):
+            raise ApiError(400,"invalid arbitration replacement identifiers")
+        if not isinstance(panel,list) or len(panel)<3 or len(panel)>21 or len(panel)%2==0 or len(set(panel))!=len(panel):
+            raise ApiError(400,"replacement panel must contain an odd 3..21 unique devices")
+        if type(ends_at) is not int or not now_s()+30<=ends_at<=now_s()+30*86400:
+            raise ApiError(400,"replacement round deadline must be 30 seconds to 30 days")
+        with self.db.session(write=True) as conn:
+            member=require_member(self.db,conn,group_id,actor)
+            if member["role"] not in ("owner","manager"):
+                raise ApiError(403,"owner or manager authority required for arbitrator replacement")
+            case=self.db.fetchone(conn,"SELECT * FROM dispute_cases WHERE case_id=? AND group_id=?",(case_id,group_id))
+            if not case or int(case["generation"])!=expected_generation or int(case["current_round"])<=0:
+                raise ApiError(409,"arbitration case generation changed")
+            current_round=int(case["current_round"])
+            old=self.db.fetchone(conn,"SELECT * FROM arbitration_rounds WHERE case_id=? AND round=?",(case_id,current_round))
+            old_proposal=finalize_proposal(self.db,conn,old["proposal_id"],now_s()) if old else None
+            if not old or not old_proposal or now_s()<=int(old["deadline"]) or old_proposal["status"]!="NO_QUORUM":
+                raise ApiError(409,"only a timed-out round without quorum may be replaced")
+            parties=set(json.loads(case["case_parties_json"]))
+            if actor in parties or any(not isinstance(d,str) or d in parties for d in panel):
+                raise ApiError(400,"replacement panel cannot include a case party")
+            for did in panel:
+                candidate=require_member(self.db,conn,group_id,did)
+                if candidate["role"] not in ("owner","manager","arbitrator"):
+                    raise ApiError(403,"replacement panel contains an ineligible member")
+            if actor not in panel:
+                raise ApiError(403,"replacement proposer must be in the frozen panel")
+            group=self.db.fetchone(conn,"SELECT quorum_percent FROM mesh_groups WHERE group_id=?",(group_id,))
+            absolute_quorum=max(1,(len(panel)*int(group["quorum_percent"])+99)//100)
+            next_round=current_round+1
+            self.db.execute(conn,
+                "INSERT INTO proposals(proposal_id,group_id,kind,author_device_id,title,payload_hash,eligible_json,quorum_percent,ends_at,status,created_at) "
+                "SELECT ?,group_id,'ARBITRATION',?,title,payload_hash,?,quorum_percent,?,'OPEN',? FROM proposals WHERE proposal_id=?",
+                (proposal_id,actor,json.dumps(panel,separators=(",",":")),ends_at,now_s(),old["proposal_id"]))
+            self.db.execute(conn,"UPDATE arbitration_rounds SET state='TIMED_OUT',replaced_by_round=? WHERE case_id=? AND round=?",
+                (next_round,case_id,current_round))
+            self.db.execute(conn,
+                "INSERT INTO arbitration_rounds(case_id,round,proposal_id,panel_json,quorum,deadline,state,generation,created_at) VALUES(?,?,?,?,?,?,'OPEN',?,?)",
+                (case_id,next_round,proposal_id,json.dumps(panel,separators=(",",":")),absolute_quorum,ends_at,expected_generation+1,now_s()))
+            self.db.execute(conn,
+                "UPDATE dispute_cases SET current_round=?,generation=generation+1 WHERE case_id=? AND generation=?",
+                (next_round,case_id,expected_generation))
+            audit(self.db,conn,group_id,actor,"ARBITRATION_PANEL_REPLACE",case_id,signature)
+        return {"caseId":case_id,"round":next_round,"proposalId":proposal_id,"panel":panel,
+                "quorum":absolute_quorum,"endsAt":ends_at,"previousRoundImmutable":True,"generation":expected_generation+1}
+
     def _turn_credentials(self, actor, group_id):
         with self.db.session() as conn: require_member(self.db,conn,group_id,actor)
         secret=os.environ.get("MESHNET_TURN_SHARED_SECRET","")
