@@ -364,6 +364,33 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun getRuntimeStatus(): String = runtimeStatusJson()
 
+        /** A WebView call can request, but cannot silently authorize, a privileged native operation. */
+        private fun requireNativeConfirmation(
+            title: String,
+            message: String,
+            action: () -> Unit
+        ): String {
+            runOnUiThread {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(title)
+                    .setMessage(message)
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Confirm") { _, _ ->
+                        Thread({
+                            runCatching { action() }.onFailure { error ->
+                                runOnUiThread { toast(error.message ?: "The requested operation failed") }
+                            }
+                        }, "meshnet-native-confirmed-operation").apply {
+                            isDaemon = true
+                            start()
+                        }
+                    }
+                    .show()
+            }
+            return JSONObject().put("pendingConfirmation", true)
+                .put("confirmed", false).toString()
+        }
+
         @JavascriptInterface
         fun startMesh(passphrase: String?) {
             runOnUiThread {
@@ -446,15 +473,38 @@ class MainActivity : Activity() {
         }.getOrElse { JSONObject().put("available", false).put("eligible", false).put("reason", it.message ?: "sybil_check_failed").toString() }
 
         @JavascriptInterface
-        fun createDeviceRecoveryCode(): String = runCatching {
-            meshService?.createDeviceRecoveryCode()?.toString() ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "recovery_code_creation_failed").toString() }
+        fun createDeviceRecoveryCode(): String = requireNativeConfirmation(
+            "Create one-time recovery code",
+            "Create a single-use device recovery code that expires in 24 hours? It will be displayed once. Save it somewhere private."
+        ) {
+            val recovery = meshService?.createDeviceRecoveryCode()
+                ?: throw IllegalStateException("Mesh service is not connected")
+            val code = recovery.optString("code")
+            runOnUiThread {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Your one-time recovery code")
+                    .setMessage(code + "\n\nSave this code now. MeshNet cannot show it again.")
+                    .setNeutralButton("Copy code") { _, _ ->
+                        getSystemService(android.content.ClipboardManager::class.java)
+                            .setPrimaryClip(android.content.ClipData.newPlainText("MeshNet recovery code", code))
+                        toast("Recovery code copied")
+                    }
+                    .setPositiveButton("I saved it", null)
+                    .setCancelable(false)
+                    .show()
+            }
+        }
 
         @JavascriptInterface
-        fun redeemDeviceRecoveryCode(controlPlaneBaseUrl: String, recoveryId: String, code: String): String = runCatching {
-            meshService?.redeemDeviceRecoveryCode(controlPlaneBaseUrl, recoveryId, code)?.toString()
-                ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "recovery_redemption_failed").toString() }
+        fun redeemDeviceRecoveryCode(controlPlaneBaseUrl: String, recoveryId: String, code: String): String =
+            requireNativeConfirmation(
+                "Redeem device recovery code",
+                "Register this phone under the recovery owner? Existing group memberships will not be restored automatically."
+            ) {
+                val result = meshService?.redeemDeviceRecoveryCode(controlPlaneBaseUrl, recoveryId, code)
+                    ?: throw IllegalStateException("Mesh service is not connected")
+                runOnUiThread { append("Device recovery completed; group membership must be approved again") }
+            }
 
         @JavascriptInterface
         fun listOwnedDevices(): String = runCatching {
@@ -462,16 +512,24 @@ class MainActivity : Activity() {
         }.getOrElse { JSONObject().put("devices", JSONArray()).put("reason", it.message ?: "owned_device_list_failed").toString() }
 
         @JavascriptInterface
-        fun approveOwnedDevice(deviceId: String, fingerprint: String): String = runCatching {
-            meshService?.approveOwnedDevice(deviceId, fingerprint)?.toString()
+        fun approveOwnedDevice(deviceId: String, fingerprint: String): String = requireNativeConfirmation(
+            "Link another device",
+            "Approve device " + deviceId + " under this owner identity? Verify the SHA-256 fingerprint before confirming: " + fingerprint
+        ) {
+            val result = meshService?.approveOwnedDevice(deviceId, fingerprint)
                 ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "device_approval_failed").toString() }
+            runOnUiThread { append("Owner-linked device approved: " + deviceId + " · generation " + result.optLong("generation")) }
+        }
 
         @JavascriptInterface
-        fun revokeOwnedDevice(deviceId: String): String = runCatching {
-            meshService?.revokeOwnedDevice(deviceId)?.toString()
+        fun revokeOwnedDevice(deviceId: String): String = requireNativeConfirmation(
+            "Revoke linked device",
+            "Globally revoke device " + deviceId + "? Its group memberships will be removed and signed revocation notices queued for peers. This cannot be undone."
+        ) {
+            val result = meshService?.revokeOwnedDevice(deviceId)
                 ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "device_revocation_failed").toString() }
+            runOnUiThread { append("Global device revocation committed: " + result.optString("eventId")) }
+        }
 
         @JavascriptInterface
         fun pendingDeviceRevocations(): String = runCatching {
@@ -486,10 +544,14 @@ class MainActivity : Activity() {
         }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "revocation_ack_failed").toString() }
 
         @JavascriptInterface
-        fun createSignedRelayOffer(maxBytes: Long, legalPolicyVersion: String): String = runCatching {
-            meshService?.createSignedRelayOffer(maxBytes, legalPolicyVersion)?.toString()
+        fun createSignedRelayOffer(maxBytes: Long, legalPolicyVersion: String): String = requireNativeConfirmation(
+            "Publish relay service offer",
+            "Authorize this device to offer up to " + maxBytes + " bytes under policy " + legalPolicyVersion + " for one hour?"
+        ) {
+            val result = meshService?.createSignedRelayOffer(maxBytes, legalPolicyVersion)
                 ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "relay_offer_failed").toString() }
+            runOnUiThread { append("Signed relay offer created: " + result.optString("offerId")) }
+        }
 
         @JavascriptInterface
         fun listRelayOffers(): String = runCatching {
@@ -497,16 +559,24 @@ class MainActivity : Activity() {
         }.getOrElse { JSONObject().put("offers", JSONArray()).put("reason", it.message ?: "relay_offer_list_failed").toString() }
 
         @JavascriptInterface
-        fun withdrawSignedRelayOffer(offerId: String): String = runCatching {
-            meshService?.withdrawSignedRelayOffer(offerId)?.toString()
+        fun withdrawSignedRelayOffer(offerId: String): String = requireNativeConfirmation(
+            "Withdraw relay consent",
+            "Withdraw the signed consent for relay offer " + offerId + "? New allocations will be blocked."
+        ) {
+            val result = meshService?.withdrawSignedRelayOffer(offerId)
                 ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "relay_offer_withdrawal_failed").toString() }
+            runOnUiThread { append("Relay consent withdrawn: " + offerId + " · " + result.optString("state")) }
+        }
 
         @JavascriptInterface
-        fun publishSignedGatewayCapacity(quotaBytes: Long): String = runCatching {
-            meshService?.publishSignedGatewayCapacity(quotaBytes)?.toString()
+        fun publishSignedGatewayCapacity(quotaBytes: Long): String = requireNativeConfirmation(
+            "Publish gateway capacity",
+            "Publish a ten-minute capacity lease for " + quotaBytes + " bytes? This reserves capacity but does not start a gateway data-plane worker."
+        ) {
+            val result = meshService?.publishSignedGatewayCapacity(quotaBytes)
                 ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "gateway_capacity_publish_failed").toString() }
+            runOnUiThread { append("Signed gateway capacity published: " + result.optLong("quotaBytes") + " bytes") }
+        }
 
         @JavascriptInterface
         fun listGatewayCapacities(): String = runCatching {
@@ -514,26 +584,43 @@ class MainActivity : Activity() {
         }.getOrElse { JSONObject().put("capacities", JSONArray()).put("reason", it.message ?: "gateway_capacity_list_failed").toString() }
 
         @JavascriptInterface
-        fun allocateSignedGatewayCapacity(transferId: String, totalBytes: Long): String = runCatching {
-            meshService?.allocateSignedGatewayCapacity(transferId, totalBytes)?.toString()
+        fun allocateSignedGatewayCapacity(transferId: String, totalBytes: Long): String = requireNativeConfirmation(
+            "Reserve gateway capacity",
+            "Reserve " + totalBytes + " bytes across the active signed gateway pool for transfer " + transferId + "?"
+        ) {
+            val result = meshService?.allocateSignedGatewayCapacity(transferId, totalBytes)
                 ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "gateway_capacity_allocate_failed").toString() }
+            runOnUiThread {
+                append("Gateway bytes reserved: " + result.optLong("totalBytes") +
+                    " · data-plane configured: " + result.optBoolean("dataPlaneConfigured"))
+            }
+        }
 
         @JavascriptInterface
         fun recordBilateralSettlementConsent(
             orderId: String, buyerDeviceId: String, providerDeviceId: String, amountBaseUnits: Long, evidenceHash: String
-        ): String = runCatching {
-            meshService?.recordBilateralSettlementConsent(orderId, buyerDeviceId, providerDeviceId, amountBaseUnits, evidenceHash)?.toString()
-                ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "settlement_consent_failed").toString() }
+        ): String = requireNativeConfirmation(
+            "Sign settlement consent",
+            "Sign consent for order " + orderId + " and amount " + amountBaseUnits +
+                "? This is not proof of payment; chain finality is still required."
+        ) {
+            val result = meshService?.recordBilateralSettlementConsent(
+                orderId, buyerDeviceId, providerDeviceId, amountBaseUnits, evidenceHash
+            ) ?: throw IllegalStateException("Mesh service is not connected")
+            runOnUiThread { append("Settlement consent recorded: " + result.optString("state")) }
+        }
 
         @JavascriptInterface
         fun recordSignedReceiverUsage(
             sessionId: String, transferId: String, bytesAccepted: Long, bytesDelivered: Long
-        ): String = runCatching {
-            meshService?.recordSignedReceiverUsage(sessionId, transferId, bytesAccepted, bytesDelivered)?.toString()
+        ): String = requireNativeConfirmation(
+            "Sign receiver delivery receipt",
+            "Attest that " + bytesDelivered + " of " + bytesAccepted + " accepted bytes were delivered for transfer " + transferId + "?"
+        ) {
+            val result = meshService?.recordSignedReceiverUsage(sessionId, transferId, bytesAccepted, bytesDelivered)
                 ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "receiver_attestation_failed").toString() }
+            runOnUiThread { append("Signed receiver usage receipt recorded: " + result.optString("transferId")) }
+        }
 
         @JavascriptInterface
         fun settlementReconciliation(orderId: String): String = runCatching {
@@ -550,11 +637,16 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun uploadEncryptedDisputeEvidence(
             caseId: String, evidenceId: String, digest: String, ciphertextB64: String, visibleToCsv: String
-        ): String = runCatching {
-            val visibleTo = visibleToCsv.split(',', ';', '\\n').map { it.trim() }.filter { it.isNotEmpty() }
-            meshService?.uploadEncryptedDisputeEvidence(caseId, evidenceId, digest, ciphertextB64, visibleTo)?.toString()
+        ): String = requireNativeConfirmation(
+            "Upload encrypted dispute evidence",
+            "Upload encrypted evidence " + evidenceId + " to dispute case " + caseId +
+                "? Only the selected case parties and frozen arbitrators may retrieve it."
+        ) {
+            val visibleTo = visibleToCsv.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+            val result = meshService?.uploadEncryptedDisputeEvidence(caseId, evidenceId, digest, ciphertextB64, visibleTo)
                 ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "dispute_evidence_upload_failed").toString() }
+            runOnUiThread { append("Encrypted dispute evidence stored: " + result.optString("evidenceId")) }
+        }
 
         @JavascriptInterface
         fun accessEncryptedDisputeEvidence(caseId: String, evidenceId: String, expiresAt: Long): String = runCatching {
@@ -563,19 +655,28 @@ class MainActivity : Activity() {
         }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "dispute_evidence_access_failed").toString() }
 
         @JavascriptInterface
-        fun submitSignedDisputeAppeal(caseId: String, appealId: String, evidenceId: String, digest: String): String = runCatching {
-            meshService?.submitSignedDisputeAppeal(caseId, appealId, evidenceId, digest)?.toString()
-                ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "dispute_appeal_failed").toString() }
+        fun submitSignedDisputeAppeal(caseId: String, appealId: String, evidenceId: String, digest: String): String =
+            requireNativeConfirmation(
+                "Submit signed dispute appeal",
+                "Submit an appeal as a named party for evidence " + evidenceId + " in case " + caseId + "?"
+            ) {
+                val result = meshService?.submitSignedDisputeAppeal(caseId, appealId, evidenceId, digest)
+                    ?: throw IllegalStateException("Mesh service is not connected")
+                runOnUiThread { append("Signed appeal submitted: " + result.optString("appealId")) }
+            }
 
         @JavascriptInterface
         fun replaceTimedOutArbitrationRound(
             caseId: String, expectedGeneration: Long, proposalId: String, panelCsv: String, endsAtSeconds: Long
-        ): String = runCatching {
+        ): String = requireNativeConfirmation(
+            "Replace timed-out arbitration panel",
+            "Replace the arbitrators for case " + caseId + "? The service accepts this only after timeout without quorum."
+        ) {
             val panel = panelCsv.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
-            meshService?.replaceTimedOutArbitrationRound(caseId, expectedGeneration, proposalId, panel, endsAtSeconds)?.toString()
+            val result = meshService?.replaceTimedOutArbitrationRound(caseId, expectedGeneration, proposalId, panel, endsAtSeconds)
                 ?: throw IllegalStateException("Mesh service is not connected")
-        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "arbitration_replacement_failed").toString() }
+            runOnUiThread { append("Arbitration panel replaced: round " + result.optLong("round")) }
+        }
 
         @JavascriptInterface
         fun arbitrationRounds(caseId: String): String = runCatching {
