@@ -901,9 +901,9 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
             str(accepted),"649",session_id)).encode()
         altered["signature"]=receiver.sign_detached("meshnet.receiver-usage.v1",altered_canonical)
         receiver.request("POST",f"/v1/groups/{group}/gateway/sessions/{session_id}/receiver-usage",altered,expected=409)
-        overrun={**payload,"bytesDelivered":701}
+        overrun={**payload,"bytesAccepted":800,"bytesDelivered":701}
         overrun_canonical="|".join(("meshnet.receiver-usage.v1",transfer,receiver.device,
-            str(accepted),"701",session_id)).encode()
+            "800","701",session_id)).encode()
         overrun["signature"]=receiver.sign_detached("meshnet.receiver-usage.v1",overrun_canonical)
         receiver.request("POST",f"/v1/groups/{group}/gateway/sessions/{session_id}/receiver-usage",overrun,expected=409)
 
