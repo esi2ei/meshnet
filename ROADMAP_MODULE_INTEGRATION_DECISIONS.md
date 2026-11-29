@@ -1,7 +1,7 @@
-# MeshNet module integration decisions — v26
+# MeshNet module integration decisions — v27
 
-**Date:** 2026-11-29  
-**Scope:** source integration continuation over v25, prioritizing live composition and completed code; no v26 tests/builds were run.  
+**Date:** 2026-11-30  
+**Scope:** v27 source integration continuation over v26, prioritizing live runtime composition, safe local adapters and truthful supersession; tests were added but have not yet been run.  
 **Meaning of “connected”:** a source module is counted as connected only when the active Android/runtime composition calls it (or uses a production adapter that supersedes it). Presence in the Android source set, a test reference, or a documentation link alone does not count.
 
 ## Current integration graph
@@ -158,6 +158,6 @@ Of the 27 modules previously marked source-only, **15 are now classified `SUPERS
 
 ## Count and validation boundary
 
-The synchronized root and nested registers contain **240** unique work-product records and retain **151/151** original roadmap slots. The roadmap scaffold contains **104 Kotlin main sources** and **64 Kotlin test sources**. The source-wiring register marks **77/104** main-source modules as live, runtime-adapter wired, experimental or release-gated; **15/104** are intentionally superseded by active implementations; **12/104** remain genuinely unconnected/source-only. Two pre-existing, fully wired modules—E2EE edit/delete and owner-signed manager lifecycle—are now correctly classified. These paths do not imply that every feature is complete, authoritative or production-ready.
+The synchronized root and nested registers contain **241** unique work-product records and retain **151/151** original roadmap slots. The roadmap scaffold contains **104 Kotlin main sources** and **65 Kotlin test sources**. The source-wiring register marks **77/104** main-source modules as live, runtime-adapter wired, experimental or release-gated; **15/104** are intentionally superseded by active implementations; **12/104** remain genuinely unconnected/source-only. Pre-existing E2EE edit/delete and owner-signed manager lifecycle paths remain correctly classified; v27 additionally wires local wallet reconciliation and an owner-signed local device-approval cache. These paths do not imply that every feature is complete, authoritative or production-ready.
 
-**No v26 tests, source validators, compiles or builds were run**, per the user's explicit instruction. v25 validation results are historical only. Android/Gradle and device instrumentation, Rust/JNI/Anchor, production web build, external owner/moderator/arbitrator authority, public gateway deployment, billing/settlement rails, global consensus, and independent security/financial audits remain external acceptance gates.
+**No v27 tests, source validators, compiles or builds have been run yet.** The Android instrumentation and roadmap-JVM regression tests added in this branch are source additions only until exact-head CI succeeds. v26/v25 validation results remain historical and do not verify v27. Android/Gradle and device instrumentation, Rust/JNI/Anchor, production web build, external owner/moderator/arbitrator authority, public gateway deployment, billing/settlement rails, global consensus, and independent security/financial audits remain external acceptance gates.
