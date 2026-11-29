@@ -1,1 +1,1 @@
-Trigger extraction workflow, third attempt.
+Run the archive extraction workflow using the latest extraction script.
