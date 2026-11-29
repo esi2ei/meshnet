@@ -282,6 +282,67 @@ class Handler(BaseHTTPRequestHandler):
         actor, signature = self._auth(body)
         data = self._json(body)
         try:
+            if method == "POST" and path == "/v1/devices/recovery-grants":
+                return 201, self._create_recovery_grant(actor, data)
+            match = re.fullmatch(r"/v1/devices/([A-Za-z0-9_-]{16,64})/owner-link", path)
+            if method == "PUT" and match:
+                return 200, self._approve_owned_device(actor, match.group(1), data)
+            match = re.fullmatch(r"/v1/devices/([A-Za-z0-9_-]{16,64})/revocation-preview", path)
+            if method == "GET" and match:
+                return 200, self._preview_owned_device_revocation(actor, match.group(1))
+            match = re.fullmatch(r"/v1/devices/([A-Za-z0-9_-]{16,64})/revoke", path)
+            if method == "POST" and match:
+                return 200, self._revoke_owned_device(actor, match.group(1), data)
+            if method == "GET" and path == "/v1/devices/owned":
+                return 200, {"devices": self._list_owned_devices(actor)}
+            if method == "GET" and path == "/v1/devices/revocations/pending":
+                return 200, {"events": self._pending_device_revocations(actor)}
+            match = re.fullmatch(r"/v1/devices/revocations/([A-Za-z0-9_-]{16,96})/ack", path)
+            if method == "POST" and match:
+                return 200, self._ack_device_revocation(actor, match.group(1))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/relay-offers", path)
+            if method == "POST" and match:
+                return 201, self._create_relay_offer(actor, signature, match.group(1), data)
+            if method == "GET" and match:
+                return 200, {"offers": self._list_relay_offers(actor, match.group(1))}
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/relay-offers/([A-Za-z0-9_-]{8,96})/withdraw", path)
+            if method == "POST" and match:
+                return 200, self._withdraw_relay_offer(actor, match.group(1), match.group(2), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/gateway/capacity", path)
+            if method == "POST" and match:
+                return 200, self._publish_gateway_capacity(actor, match.group(1), data)
+            if method == "GET" and match:
+                return 200, {"capacities": self._list_gateway_capacities(actor, match.group(1))}
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/gateway/allocate", path)
+            if method == "POST" and match:
+                return 201, self._allocate_gateway_capacity(actor, match.group(1), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/settlements/([1-9A-HJ-NP-Za-km-z]{32,100})/consent", path)
+            if method == "POST" and match:
+                return 200, self._record_settlement_consent(actor, match.group(1), match.group(2), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/gateway/sessions/([A-Za-z0-9_-]{16,64})/receiver-usage", path)
+            if method == "POST" and match:
+                return 201, self._record_receiver_usage(actor, match.group(1), match.group(2), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/settlements/([1-9A-HJ-NP-Za-km-z]{32,100})/reconciliation", path)
+            if method == "GET" and match:
+                return 200, self._settlement_reconciliation(actor, match.group(1), match.group(2))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/settlements/([1-9A-HJ-NP-Za-km-z]{32,100})/ledger", path)
+            if method == "GET" and match:
+                return 200, self._settlement_ledger(actor, match.group(1), match.group(2))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/cases/([A-Za-z0-9_-]{8,96})/evidence", path)
+            if method == "POST" and match:
+                return 201, self._create_dispute_evidence(actor, match.group(1), match.group(2), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/cases/([A-Za-z0-9_-]{8,96})/evidence/([A-Za-z0-9_-]{8,96})/access", path)
+            if method == "POST" and match:
+                return 200, self._access_dispute_evidence(actor, match.group(1), match.group(2), match.group(3), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/cases/([A-Za-z0-9_-]{8,96})/appeals", path)
+            if method == "POST" and match:
+                return 201, self._submit_dispute_appeal(actor, match.group(1), match.group(2), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/arbitrations/([A-Za-z0-9_-]{8,96})/replace", path)
+            if method == "POST" and match:
+                return 201, self._replace_arbitration_round(actor, signature, match.group(1), match.group(2), data)
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/arbitrations/([A-Za-z0-9_-]{8,96})/rounds", path)
+            if method == "GET" and match:
+                return 200, {"rounds": self._list_arbitration_rounds(actor, match.group(1), match.group(2))}
             if method == "POST" and path == "/v1/groups":
                 return 201, self._create_group(actor, signature, data)
             match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/members(?:/([A-Za-z0-9_-]{16,64}))?", path)
@@ -340,6 +401,22 @@ class Handler(BaseHTTPRequestHandler):
                 return
             path = urllib.parse.urlsplit(self.path).path
             actor, _ = self._auth(b"")
+            match = re.fullmatch(r"/v1/devices/([A-Za-z0-9_-]{16,64})/revocation-preview", path)
+            if match:
+                return self._respond(200, self._preview_owned_device_revocation(actor, match.group(1)))
+            if path == "/v1/devices/owned":
+                return self._respond(200, {"devices": self._list_owned_devices(actor)})
+            if path == "/v1/devices/revocations/pending":
+                return self._respond(200, {"events": self._pending_device_revocations(actor)})
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/gateway/capacity", path)
+            if match:
+                return self._respond(200, {"capacities": self._list_gateway_capacities(actor, match.group(1))})
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/relay-offers", path)
+            if match:
+                return self._respond(200, {"offers": self._list_relay_offers(actor, match.group(1))})
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/arbitrations/([A-Za-z0-9_-]{8,96})/rounds", path)
+            if match:
+                return self._respond(200, {"rounds": self._list_arbitration_rounds(actor, match.group(1), match.group(2))})
             match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/members", path)
             if match:
                 return self._respond(200, {"members":self._group_members(actor, match.group(1))})
@@ -392,6 +469,8 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             if self.path == "/v1/devices/enroll":
                 return self._respond(201, self._enroll(body))
+            if self.path == "/v1/devices/recover":
+                return self._respond(201, self._redeem_recovery_grant(body))
             if self.path == "/internal/enrollment-tokens":
                 return self._respond(201, self._create_enrollment_token(body))
             if self.path == "/internal/gateway/claim":
