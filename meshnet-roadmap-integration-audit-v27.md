@@ -75,3 +75,19 @@ These cannot be truthfully closed by wiring a callback to an absent server, fabr
 **Not yet verified:** no Android compile, Kotlin/JVM test, instrumentation test, Python control-plane test, Gradle build, web build or physical-device test was run during this v27 source pass. Tests were added, not passed. The next acceptance step is the exact-head GitHub Actions run on this branch, followed by fixing any real failures and re-running the affected checks.
 
 Even after CI passes, owner recovery/revocation ceremonies, a real multi-gateway deployment, independent financial/cryptographic audits, chain finality, and physical Android radio/VPN/device validation remain external acceptance gates.
+
+
+## v27 follow-up: remaining-module adapter work (2026-11-30)
+
+This section supersedes the preceding "Twelve genuine external blockers" source-only classification. The root and nested status registers now report the same state.
+
+**Ten modules now have partial server/control-plane and Android-service/UI adapters:** DeviceRecovery, DeviceRevocation, SybilResistance, ServiceOffersAndConsent, RelaySplitAndGateway, DualSignatureExchange, ReceiverPayloadAccounting, WalletSettlementReconciliation, EvidencePrivacyAndAppeal and QuorumTimeoutAndReplacement. The new infrastructure integration tests exercise the API/storage contracts and the Android bridge exposes native-confirmed workflows.
+
+**Two items are intentionally not represented as completed product functions:**
+- PendingConfirmedReversedLedger: the new online bilateral settlement ledger is finality-gated, but the offline local-unit voucher ledger remains separate and non-monetary.
+- ClusterMintConfirmation: not applicable to the active native SOL Devnet transfer path; there is no SPL-token instruction path to protect yet.
+
+Important boundaries remain: root registration is not proof of physical-human uniqueness; recovery does not export or replace the lost root Keystore key or restore group memberships; revocation delivery requires peers to poll and ACK; relay allocation is control-plane capacity reservation only and has no deployed multi-gateway data plane; receiver attestation is not payable on its own; bilateral consent is not payment; chain finality depends on the configured program/mint/indexer; evidence remains client-encrypted; and arbitration outcomes are not independent or legally binding.
+
+**Current validation:** the latest source additions include retry/idempotency and expired-capacity renewal tests. Exact-head CI is running on the current Draft PR; do not infer Android instrumentation success from the earlier source revision whose Android job was cancelled. Production deployment, physical-device testing, external legal/security/financial authority and audits remain acceptance gates.
+
