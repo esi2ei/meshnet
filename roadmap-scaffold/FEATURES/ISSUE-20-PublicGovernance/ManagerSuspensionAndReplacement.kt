@@ -17,7 +17,7 @@ data class ManagerTransitionAuthorization(
     companion object {
         const val DOMAIN = "meshnet.manager.transition.v1"
 
-        fun create(
+        internal fun create(
             identity: com.meshnet.app.MeshDeviceIdentity,
             targetManagerId: String,
             expectedGeneration: Long,
