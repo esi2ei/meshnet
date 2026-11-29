@@ -360,6 +360,10 @@ class MeshForegroundService : Service() {
     fun acknowledgeDeviceRevocation(eventId: String): JSONObject {
         require(eventId.matches(Regex("[A-Za-z0-9_-]{16,96}"))) { "Invalid revocation event ID" }
         val (_, client) = activeSignedGroupControlPlane()
+        val verifiedPending = pendingDeviceRevocationsJson().optJSONArray("events") ?: JSONArray()
+        val verifiedEvent = (0 until verifiedPending.length()).mapNotNull { verifiedPending.optJSONObject(it) }
+            .any { it.optString("eventId") == eventId && it.optBoolean("signatureVerified") }
+        check(verifiedEvent) { "A revocation can be acknowledged only after its owner signature is verified locally" }
         return client.acknowledgeDeviceRevocation(eventId)
     }
 
