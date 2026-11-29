@@ -14,6 +14,7 @@ class JSONObject {
     fun getJSONArray(key: String): JSONArray = JSONArray()
     fun getJSONObject(key: String): JSONObject = JSONObject()
     fun optJSONObject(key: String): JSONObject? = null
+    fun isNull(key: String): Boolean = true
     fun remove(key: String): Any? = null
     override fun toString(): String = "{}"
     companion object { val NULL: Any = Any() }
@@ -24,6 +25,7 @@ class JSONArray {
     constructor(value: String)
     fun length(): Int = 0
     fun getJSONObject(index: Int): JSONObject = JSONObject()
+    fun optJSONObject(index: Int): JSONObject? = null
     fun optString(index: Int): String = ""
     fun getString(index: Int): String = ""
     fun put(value: Any?): JSONArray = this
