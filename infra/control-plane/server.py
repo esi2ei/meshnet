@@ -429,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._respond(200, self._manager_records(actor, match.group(1)))
             match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/sybil-readiness", path)
             if match:
-                return self._sybil_readiness(actor, match.group(1))
+                return self._respond(200, self._sybil_readiness(actor, match.group(1)))
             match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/e2ee-readiness", path)
             if match:
                 return self._respond(200, self._e2ee_readiness(actor, match.group(1)))
