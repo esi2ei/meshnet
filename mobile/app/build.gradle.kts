@@ -3,6 +3,8 @@ import org.gradle.api.GradleException
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
@@ -13,6 +15,37 @@ import javax.inject.Inject
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+
+abstract class PrepareRoadmapKotlinSources : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @get:Input
+    abstract val includeTests: Property<Boolean>
+
+    @get:Inject
+    abstract val fileSystemOperations: FileSystemOperations
+
+    @TaskAction
+    fun prepareSources() {
+        fileSystemOperations.sync {
+            from(sourceDirectory.get().asFile) {
+                if (includeTests.get()) {
+                    include("**/tests/**/*.kt", "**/*Test.kt", "**/*Tests.kt")
+                } else {
+                    include("**/*.kt")
+                    exclude("**/tests/**", "**/*Test.kt", "**/*Tests.kt")
+                }
+            }
+            into(outputDirectory.get().asFile)
+        }
+    }
 }
 
 abstract class BundleWebDashboard : DefaultTask() {
@@ -175,22 +208,28 @@ android {
 
 }
 
-// Roadmap work products are real source files, not a display-only archive. Keep the
-// implementation package isolated from legacy production classes; tests compile only
-// into androidTest and never enter the release APK.
+// Roadmap Kotlin source products are copied into separate task outputs. This avoids
+// treating individual Markdown files as Android source directories and keeps tests out
+// of the production APK.
 val roadmapSourceDirectory = repositoryRoot.resolve("roadmap-scaffold")
-// Gradle's AndroidSourceDirectorySet does not expose include/exclude directly.
-// Attach filtered FileTrees so production sources and instrumentation tests stay isolated.
-android.sourceSets.getByName("main").java.srcDir(
-    fileTree(roadmapSourceDirectory) {
-        exclude("**/tests/**", "**/*Test.kt", "**/*Tests.kt")
-    }
-)
-android.sourceSets.getByName("androidTest").java.srcDir(
-    fileTree(roadmapSourceDirectory) {
-        include("**/tests/**", "**/*Test.kt", "**/*Tests.kt")
-    }
-)
+val roadmapMainSources = tasks.register<PrepareRoadmapKotlinSources>("prepareRoadmapMainSources") {
+    sourceDirectory.set(roadmapSourceDirectory)
+    outputDirectory.set(layout.buildDirectory.dir("generated/roadmap-kotlin/main"))
+    includeTests.set(false)
+}
+val roadmapAndroidTestSources = tasks.register<PrepareRoadmapKotlinSources>("prepareRoadmapAndroidTestSources") {
+    sourceDirectory.set(roadmapSourceDirectory)
+    outputDirectory.set(layout.buildDirectory.dir("generated/roadmap-kotlin/androidTest"))
+    includeTests.set(true)
+}
+androidComponents.onVariants { variant ->
+    variant.sources.kotlin?.addGeneratedSourceDirectory(
+        roadmapMainSources, PrepareRoadmapKotlinSources::outputDirectory
+    )
+    variant.androidTest?.sources?.kotlin?.addGeneratedSourceDirectory(
+        roadmapAndroidTestSources, PrepareRoadmapKotlinSources::outputDirectory
+    )
+}
 
 kotlin {
     compilerOptions {
