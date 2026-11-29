@@ -217,6 +217,9 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         owner.request('POST',f'/v1/groups/{group}/members/{member3.device}',{'role':'arbitrator'})
         members=owner.request('GET',f'/v1/groups/{group}/members')['members']
         self.assertEqual({item['deviceId'] for item in members},{owner.device,member2.device,member3.device})
+        public_keys={item['deviceId']:item['publicKey'] for item in members}
+        self.assertEqual(public_keys,{owner.device:owner.public,member2.device:member2.public,member3.device:member3.public})
+        self.assertEqual(outsider.request('GET',f'/v1/groups/{group}/members',expected=403)['error'],'active group membership required')
         owner.request('DELETE',f'/v1/groups/{group}/members/{member3.device}')
         members=owner.request('GET',f'/v1/groups/{group}/members')['members']
         self.assertNotIn(member3.device,{item['deviceId'] for item in members})
