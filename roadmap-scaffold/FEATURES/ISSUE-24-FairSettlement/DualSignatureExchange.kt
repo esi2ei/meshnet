@@ -28,7 +28,7 @@ data class SignedSettlementConsent(
     companion object {
         const val DOMAIN = "meshnet.settlement.consent.v1"
 
-        fun create(
+        internal fun create(
             identity: com.meshnet.app.MeshDeviceIdentity,
             orderId: String,
             amount: Long,
