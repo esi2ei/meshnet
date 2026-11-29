@@ -112,7 +112,7 @@ def main() -> None:
         fail(f"Kotlin files do not use isolated package: {wrong_packages[:10]}")
 
     gradle_text = GRADLE.read_text(encoding="utf-8")
-    for token in ("roadmapSourceDirectory", 'srcDir(roadmapSourceDirectory)', 'exclude("**/tests/**", "**/*Test.kt", "**/*Tests.kt")', 'include("**/tests/**", "**/*Test.kt", "**/*Tests.kt")'):
+    for token in ("roadmapSourceDirectory", "prepareRoadmapMainSources", "prepareRoadmapAndroidTestSources", "addGeneratedSourceDirectory", "variant.sources.kotlin", "variant.androidTest?.sources?.kotlin", 'exclude("**/tests/**", "**/*Test.kt", "**/*Tests.kt")', 'include("**/tests/**/*.kt", "**/*Test.kt", "**/*Tests.kt")'):
         if token not in gradle_text:
             fail(f"Android Gradle source-set integration missing: {token}")
 
