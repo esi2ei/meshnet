@@ -11,7 +11,7 @@ import java.util.UUID
 
 class AndroidDeviceTrustRuntimeTest {
     @Test
-    fun ownerApprovalIsEncryptedLocallyAndMirrorsAuthoritativeRemoval() {
+    fun ownerApprovalIsEncryptedLocallyAndCacheIsClearedAfterAuthoritativeRemoval() {
         val context: Context = ApplicationProvider.getApplicationContext()
         val directory = File(context.cacheDir, "device-trust-${UUID.randomUUID()}")
         val owner = MeshDeviceIdentity.generateEphemeral()
@@ -25,7 +25,7 @@ class AndroidDeviceTrustRuntimeTest {
             assertFalse(runtime.recordOwnerApprovedMember(member.nodeId, member.publicKey, false))
             assertTrue(runtime.recordOwnerApprovedMember(member.nodeId, member.publicKey, true))
             assertTrue(runtime.isApprovedMember(member.nodeId, member.publicKey))
-            assertTrue(runtime.mirrorControlPlaneRevocation(member.nodeId, true))
+            assertTrue(runtime.forgetAfterControlPlaneRemoval(member.nodeId, true))
             assertFalse(runtime.isApprovedMember(member.nodeId, member.publicKey))
         } finally {
             directory.deleteRecursively()
