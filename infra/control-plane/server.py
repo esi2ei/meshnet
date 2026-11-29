@@ -71,6 +71,26 @@ def verify_request_signature(public_key_b64: str, signature_b64: str, payload: b
         return False
 
 
+
+def verify_detached_device_signature(db: Database, conn, device_id: str, domain: str, payload: bytes, signature_b64: str) -> bool:
+    """Verify the same domain-separated P-256 transcript emitted by MeshDeviceIdentity."""
+    if not re.fullmatch(r"[a-z0-9.-]{1,80}", domain) or not 1 <= len(payload) <= 64 * 1024:
+        return False
+    try:
+        row = db.fetchone(conn, "SELECT public_key_b64,state FROM devices WHERE device_id=?", (device_id,))
+        if not row or row["state"] != "ACTIVE":
+            return False
+        key, derived_id = p256_public_key(row["public_key_b64"])
+        if derived_id != device_id:
+            return False
+        signature = b64u_decode(signature_b64)
+        if not 8 <= len(signature) <= 128 or b64u(signature) != signature_b64:
+            return False
+        key.verify(signature, b"meshnet-detached-v1|" + domain.encode("ascii") + b"|" + payload, ec.ECDSA(hashes.SHA256()))
+        return True
+    except (ValueError, InvalidSignature, TypeError):
+        return False
+
 def json_bytes(value) -> bytes:
     return json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
