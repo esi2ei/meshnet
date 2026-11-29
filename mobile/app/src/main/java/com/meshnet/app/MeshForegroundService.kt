@@ -69,7 +69,7 @@ class MeshForegroundService : Service() {
     /** Durable v7 stores are available to the reviewed v7 path; v6 Router remains unchanged. */
     private var roadmapDeliveryRuntime: AndroidGroupDeliveryRuntime? = null
     private var groupPolicyJournal: com.meshnet.app.roadmap.SignedGroupPolicyJournal? = null
-    /** Local owner-signed device trust cache; control-plane membership remains authoritative. */
+    /** Local owner-signature-verified device approval cache; control-plane membership remains authoritative. */
     private var deviceTrustRuntime: AndroidDeviceTrustRuntime? = null
     private var privateFileAccessRuntime: AndroidPrivateFileAccessRuntime? = null
     private var authenticatedRouteControl: AuthenticatedRouteControlPlane? = null
@@ -239,13 +239,17 @@ class MeshForegroundService : Service() {
         // Cache the exact enrolled public key only after the server confirms owner-authorized
         // membership. The cache is encrypted and group-scoped; it is not a replacement for
         // the control-plane's authoritative membership registry.
-        val members = client.listMembers(groupId).optJSONArray("members") ?: JSONArray()
-        val publicKey = (0 until members.length()).mapNotNull { members.optJSONObject(it) }
-            .firstOrNull { it.optString("deviceId") == deviceId }?.optString("publicKey").orEmpty()
+        val members = runCatching {
+            client.listMembers(groupId).optJSONArray("members") ?: JSONArray()
+        }.getOrNull()
+        val publicKey = members?.let { rows ->
+            (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+                .firstOrNull { it.optString("deviceId") == deviceId }?.optString("publicKey").orEmpty()
+        }.orEmpty()
         val trustCached = publicKey.isNotBlank() &&
             deviceTrustRuntime?.recordOwnerApprovedMember(deviceId, publicKey, ownerAuthorityConfirmed) == true
         emit(if (trustCached) {
-            "Owner-authorized group membership added and locally cached as an owner-signed device approval: $deviceId ($role)"
+            "Owner-authorized group membership added and locally cached after owner-signature verification: $deviceId ($role)"
         } else {
             "Owner-authorized group membership added: $deviceId ($role); encrypted local device-trust cache could not be updated"
         })
