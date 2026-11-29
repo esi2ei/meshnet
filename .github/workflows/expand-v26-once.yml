@@ -5,10 +5,13 @@ on:
     branches: [release/meshnet-v26-offline]
     paths:
       - .github/workflows/expand-v26-once.yml
-      - v26-extraction-trigger.txt
 
 permissions:
   contents: write
+
+concurrency:
+  group: meshnet-v26-extraction
+  cancel-in-progress: false
 
 jobs:
   extract-and-replace:
@@ -19,37 +22,30 @@ jobs:
         with:
           ref: release/meshnet-v26-offline
           fetch-depth: 0
-      - name: Validate archive
+      - name: Validate and extract uploaded archive
         run: |
           python3 - <<'PY'
           import zipfile, pathlib
-          p=pathlib.Path("meshnet-roadmap-infrastructure-v26.zip")
-          assert p.is_file() and p.stat().st_size > 0, "archive missing"
-          with zipfile.ZipFile(p) as z:
-              assert z.testzip() is None, "zip integrity failure"
+          archive=pathlib.Path("meshnet-roadmap-infrastructure-v26.zip")
+          assert archive.is_file() and archive.stat().st_size > 0, "archive missing"
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None, "ZIP integrity error"
               names=z.namelist()
               assert names and all(n=="work_meshnet_v26/" or n.startswith("work_meshnet_v26/") for n in names), "unexpected archive root"
-          PY
-      - name: Extract archive
-        run: |
-          python3 - <<'PY'
-          import zipfile, pathlib
-          with zipfile.ZipFile("meshnet-roadmap-infrastructure-v26.zip") as z:
               z.extractall("/tmp/meshnet-v26")
-          p=pathlib.Path("/tmp/meshnet-v26/work_meshnet_v26")
-          assert p.is_dir() and any(p.iterdir()), "empty extraction"
-          print("extracted",sum(x.is_file() for x in p.rglob("*")),"files")
+          source=pathlib.Path("/tmp/meshnet-v26/work_meshnet_v26")
+          assert source.is_dir() and any(source.iterdir()), "empty extraction"
+          print("Validated and extracted",sum(p.is_file() for p in source.rglob("*")),"files")
           PY
-      - name: Remove old branch files except active workflow
+      - name: Remove old branch files except temporary workflow
         run: git rm -r -q --ignore-unmatch -- . ':!.github/workflows/expand-v26-once.yml'
-      - name: Copy extracted project to branch root
+      - name: Copy archive contents to branch root
         run: cp -a /tmp/meshnet-v26/work_meshnet_v26/. .
-      - name: Stage extracted project
-        run: git add -f -A
-      - name: Commit extracted project
+      - name: Commit full replacement
         run: |
+          git add -f -A
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Replace branch contents with extracted MeshNet v26 source"
-      - name: Push replacement commit
+      - name: Push full replacement
         run: git push origin HEAD:refs/heads/release/meshnet-v26-offline
