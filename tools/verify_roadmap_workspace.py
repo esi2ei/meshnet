@@ -112,9 +112,12 @@ def main() -> None:
         fail(f"Kotlin files do not use isolated package: {wrong_packages[:10]}")
 
     gradle_text = GRADLE.read_text(encoding="utf-8")
-    for token in ("roadmapSourceDirectory", "prepareRoadmapMainSources", "prepareRoadmapAndroidTestSources", "addGeneratedSourceDirectory", "variant.sources.kotlin", "variant.androidTest?.sources?.kotlin", 'exclude("**/tests/**", "**/*Test.kt", "**/*Tests.kt")', 'include("**/tests/**/*.kt", "**/*Test.kt", "**/*Tests.kt")'):
+    for token in ("roadmapSourceDirectory", "prepareRoadmapMainSources", "prepareRoadmapAndroidTestSources", "addGeneratedSourceDirectory", "variant.sources.kotlin", "variant.androidTest?.sources?.kotlin", "BuildNativeE2ee", "variant.sources.jniLibs", "BuildNativeE2ee::outputDirectory", 'exclude("**/tests/**", "**/*Test.kt", "**/*Tests.kt")', 'include("**/tests/**/*.kt", "**/*Test.kt", "**/*Tests.kt")'):
         if token not in gradle_text:
             fail(f"Android Gradle source-set integration missing: {token}")
+
+    if 'jniLibs.srcDir(nativeE2eeJniLibs)' in gradle_text:
+        fail("JNI libraries must use the Variant API, not AndroidSourceSet.srcDir(Provider)")
 
     expected_include = 'include!("../../../../roadmap-scaffold/P1/PAY-01/solana/program/lib.rs");'
     if expected_include not in RUST_ENTRY.read_text(encoding="utf-8"):
