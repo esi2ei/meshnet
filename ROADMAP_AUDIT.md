@@ -240,3 +240,13 @@ v7 group data/receipt plane, per-device forward-secret end-to-end sessions, mess
 
 - Added explicit regression coverage that a newly-created route control plane cannot replay a route accepted by a prior instance when sharing the durable watermark store, and that failed watermark commits reject routes.
 - The service persists watermarks by a SHA-256 digest of group ID, origin, and destination; it bounds records to 4,096 and commits before accepting advertisements.
+
+
+## v27 remaining-module follow-up (2026-11-30)
+
+The earlier v27 status that listed twelve modules as entirely source-only has been superseded. Ten now have partial signed control-plane adapters and Android service/WebView flows: device recovery, global device revocation/ACK, root identity registry/Sybil cap, signed relay offers and withdrawal, multi-gateway capacity reservation, bilateral settlement consent, receiver usage attestation, chain-finality-gated online settlement ledger, encrypted dispute evidence/party appeals, and persisted arbitration quorum/timeout/replacement rounds.
+
+The offline local-unit wallet remains separate and non-monetary; its Pending/Confirmed/Reversed module is not treated as a global financial ledger. ClusterMintConfirmation is intentionally not applied because the active wallet path performs native SOL Devnet transfers and has no SPL-token instruction path.
+
+All partial statuses are recorded in both implementation registers. This is not a production completion claim: recovery does not restore group memberships or transfer a lost root key, revocation polling is not guaranteed background delivery, multi-gateway allocation has no multi-gateway data plane, receiver receipts are not independently payable, settlement requires an externally configured finalized escrow event, encrypted evidence key distribution is client-side, and arbitration is not a binding ruling. Exact-head CI is pending; physical-device, production, legal, and independent security/financial acceptance remain open.
+
