@@ -31,7 +31,10 @@ class MeshQueueStoreTest {
     @Test
     fun authenticatedReceiptRetiresMessageButKeepsReceiptQueuedUntilPeerAcceptsIt() {
         val message = frame("message_01", MeshFrame.KIND_MESSAGE).copy(destination = "destination_01")
-        val receipt = frame("receipt_01", MeshFrame.KIND_ACK, "message_01").copy(origin = "destination_01")
+        val receipt = frame("receipt_01", MeshFrame.KIND_ACK, "message_01").copy(
+            origin = "destination_01",
+            hops = listOf("destination_01")
+        )
         store.recordDestination(message.id, "destination_01")
 
         assertTrue(store.enqueue(message.encode()))
