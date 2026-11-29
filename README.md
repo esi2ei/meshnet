@@ -99,3 +99,9 @@ This is still not a production-complete release. Governance is server-coordinate
 ## Infrastructure deployment (v20 service stack, v22 global-overlay source)
 
 The repository now contains a Compose-based optional online control plane with PostgreSQL 18, Caddy HTTPS/WebSocket edge, expiring single-use enrollment invites, Coturn TURN, one-to-one WebRTC Android signalling/media, restricted metered TCP 80/443 CONNECT egress and a read-only finalized Solana settlement indexer. All external services are opt-in; see [infra/README.md](infra/README.md) for bootstrap, production guards, TLS/firewall configuration, Devnet-only escrow steps, backup/restore and security boundaries. This source bundle was validated offline; Docker deployment, APK compilation, physical devices and Devnet chain execution remain operator acceptance tasks.
+
+
+## v27 remaining roadmap module adapters (2026-11-30)
+
+Ten previously source-only security, relay, settlement and arbitration modules now have partial signed control-plane APIs and Android service/dashboard workflows. Both Roadmap registers record the exact boundaries. The offline local-unit wallet remains non-monetary and separate from online chain settlement; ClusterMintConfirmation remains reserved because the active wallet path uses native SOL Devnet, not SPL tokens. Multi-gateway data-plane deployment, production escrow, background revocation delivery, physical-device validation and external legal/security/financial acceptance are still open. See [the v27 integration audit](meshnet-roadmap-integration-audit-v27.md) and [module decisions](ROADMAP_MODULE_INTEGRATION_DECISIONS.md).
+
