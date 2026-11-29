@@ -1663,6 +1663,18 @@ class Handler(BaseHTTPRequestHandler):
             require_member(self.db,conn,group_id,actor)
             if not verify_detached_device_signature(self.db,conn,actor,"meshnet.relay.consent.v1",canonical,consent_signature):
                 raise ApiError(403,"relay offer lacks provider-signed consent")
+            existing=self.db.fetchone(conn,"SELECT * FROM relay_offers WHERE offer_id=?",(offer_id,))
+            if existing:
+                same=(existing["group_id"]==group_id and existing["provider_device_id"]==actor and
+                      int(existing["max_bytes"])==max_bytes and int(existing["expires_at"])==expires_at and
+                      existing["legal_policy_version"]==policy and existing["consent_receipt_id"]==receipt and
+                      int(existing["consented_at"])==consented_at)
+                if not same:
+                    raise ApiError(409,"relay offer ID is already bound to different immutable terms")
+                return {"offerId":offer_id,"providerDeviceId":actor,"maxBytes":max_bytes,
+                        "expiresAt":expires_at,"legalPolicyVersion":policy,"consentReceiptId":receipt,
+                        "state":existing["state"],"idempotent":True,
+                        "consentIsPolicyAcknowledgement":True,"legalComplianceCertified":False}
             self.db.execute(conn,
                 "INSERT INTO relay_offers(offer_id,group_id,provider_device_id,max_bytes,expires_at,legal_policy_version,consent_receipt_id,consented_at,consent_signature_b64,state,created_at) "
                 "VALUES(?,?,?,?,?,?,?,?,?,'ACTIVE',?)",
@@ -1757,6 +1769,18 @@ class Handler(BaseHTTPRequestHandler):
         now=now_ms()
         with self.db.session(write=True) as conn:
             require_member(self.db,conn,group_id,actor)
+            existing=self.db.fetchall(conn,
+                "SELECT gateway_device_id,assigned_bytes,expires_at FROM relay_allocations WHERE group_id=? AND transfer_id=? ORDER BY gateway_device_id",
+                (group_id,transfer_id))
+            if existing:
+                reserved=sum(int(row["assigned_bytes"]) for row in existing)
+                if reserved!=total or any(int(row["expires_at"])<=now for row in existing):
+                    raise ApiError(409,"transfer ID already has a different or expired capacity reservation")
+                return {"transferId":transfer_id,"totalBytes":total,
+                        "allocations":[{"gatewayId":row["gateway_device_id"],"assignedBytes":int(row["assigned_bytes"])} for row in existing],
+                        "expiresAt":min(int(row["expires_at"]) for row in existing),
+                        "conserved":reserved==total,"dataPlaneConfigured":False,"idempotent":True,
+                        "note":"Existing capacity reservation returned without changing gateway counters."}
             rows=self.db.fetchall(conn,
                 "SELECT gateway_device_id,quota_bytes,assigned_bytes,issued_at,expires_at FROM gateway_capacity_leases "
                 "WHERE group_id=? AND expires_at>? AND issued_at>=? ORDER BY gateway_device_id",
@@ -1825,9 +1849,9 @@ class Handler(BaseHTTPRequestHandler):
                 slot="buyer" if actor==buyer else "provider"
                 old_sig=existing[slot+"_signature_b64"]
                 if old_sig:
-                    if old_sig==signature:
-                        return {"orderId":order_id,"state":existing["state"],"idempotent":True}
-                    raise ApiError(409,"counterparty consent is immutable")
+                    # Terms and submitting party were verified above. ECDSA signatures may be
+                    # randomized, so the same immutable consent is idempotent even if re-signed.
+                    return {"orderId":order_id,"state":existing["state"],"idempotent":True}
                 column="buyer_signature_b64" if slot=="buyer" else "provider_signature_b64"
                 time_column="buyer_created_at" if slot=="buyer" else "provider_created_at"
                 self.db.execute(conn,f"UPDATE settlement_agreements SET {column}=?,{time_column}=?,updated_at=? WHERE group_id=? AND order_id=?",
@@ -1878,7 +1902,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(403,"receiver usage signature is invalid")
             prior=self.db.fetchone(conn,"SELECT * FROM receiver_usage_attestations WHERE session_id=? AND transfer_id=?",(session_id,transfer))
             if prior:
-                if (int(prior["bytes_accepted"])==accepted and int(prior["bytes_delivered"])==delivered and prior["signature_b64"]==signature):
+                if int(prior["bytes_accepted"])==accepted and int(prior["bytes_delivered"])==delivered:
                     return {"sessionId":session_id,"transferId":transfer,"bytesDelivered":delivered,"idempotent":True}
                 raise ApiError(409,"receiver usage attestation is immutable")
             self.db.execute(conn,
