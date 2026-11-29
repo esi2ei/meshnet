@@ -162,7 +162,7 @@ fn dispatch_inner(request: &Value) -> Result<Value, String> {
             let encoded = request["sessionKey"].as_str().ok_or_else(|| "sessionKey required".to_owned())?;
             let key = SessionKey::from_base64(encoded).map_err(|_| "invalid Megolm session key".to_owned())?;
             let inbound = InboundGroupSession::new(&key, MegolmConfig::version_1());
-            Ok(json!({"sessionId":key.session_id(),"sessionPickle":pickle_json(&inbound.pickle())?}))
+            Ok(json!({"sessionId":inbound.session_id(),"sessionPickle":pickle_json(&inbound.pickle())?}))
         }
         "megolm_decrypt" => {
             let pickle: vodozemac::megolm::InboundGroupSessionPickle = serde_json::from_str(request["sessionPickle"].as_str().ok_or_else(|| "sessionPickle required".to_owned())?)
