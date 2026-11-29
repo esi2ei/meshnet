@@ -1,7 +1,7 @@
 # MeshNet module integration decisions — v27
 
 **Date:** 2026-11-30  
-**Scope:** v27 source integration continuation over v26, prioritizing live runtime composition, safe local adapters and truthful supersession; tests were added but have not yet been run.  
+**Scope:** merged v27 source integration and exact-head CI reconciliation. PR #51 merged into `main`; focused validation results are recorded below.  
 **Meaning of “connected”:** a source module is counted as connected only when the active Android/runtime composition calls it (or uses a production adapter that supersedes it). Presence in the Android source set, a test reference, or a documentation link alone does not count.
 
 ## Current integration graph
@@ -160,7 +160,7 @@ Of the 27 modules previously marked source-only, **15 are now classified `SUPERS
 
 The synchronized root and nested registers contain **241** unique work-product records and retain **151/151** original roadmap slots. The roadmap scaffold contains **104 Kotlin main sources** and **65 Kotlin test sources**. The source-wiring register marks **77/104** main-source modules as live, runtime-adapter wired, experimental or release-gated; **15/104** are intentionally superseded by active implementations; **12/104** remain genuinely unconnected/source-only. Pre-existing E2EE edit/delete and owner-signed manager lifecycle paths remain correctly classified; v27 additionally wires local wallet reconciliation and an owner-signed local device-approval cache. These paths do not imply that every feature is complete, authoritative or production-ready.
 
-**No v27 tests, source validators, compiles or builds have been run yet.** The Android instrumentation and roadmap-JVM regression tests added in this branch are source additions only until exact-head CI succeeds. v26/v25 validation results remain historical and do not verify v27. Android/Gradle and device instrumentation, Rust/JNI/Anchor, production web build, external owner/moderator/arbitrator authority, public gateway deployment, billing/settlement rails, global consensus, and independent security/financial audits remain external acceptance gates.
+**Exact merged-head validation:** PR #51 merged into `main` as `d423e462f782fdc7d02348a1321a9c3d0f5da412`. Web typecheck/production build and offline infrastructure/roadmap validation passed; native E2EE Rust tests passed 6/6; focused Android API 36 instrumentation passed 236/236 with zero failures. APK signature/checksum and `arm64-v8a`/`x86_64` native artifacts were verified. The complete Android instrumentation suite was not run. These checks supersede earlier pre-CI statements in this file. Production service deployment, physical-device interop, legal/financial authority and independent security/financial audits remain open.
 
 
 ## v27 remaining-module integration follow-up (2026-11-30)
