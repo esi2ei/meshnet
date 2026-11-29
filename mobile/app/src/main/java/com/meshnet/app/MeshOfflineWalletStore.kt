@@ -208,6 +208,9 @@ class MeshOfflineWalletStore(context: Context, walletId: String = "primary") {
         require(entries.length() < MAX_OUTGOING_ENTRIES) {
             "Offline outgoing history is full; export or reconcile it before creating more vouchers"
         }
+        // Re-verify the complete local voucher journal before extending it. This is a
+        // device-local consistency check only; it cannot detect spends on disconnected peers.
+        reconcileOutgoingSpendClaims(entries, payload, System.currentTimeMillis())
         entries.put(JSONObject()
             .put("id", id)
             .put("recipient", recipient)
@@ -221,6 +224,103 @@ class MeshOfflineWalletStore(context: Context, walletId: String = "primary") {
             .putLong(KEY_SPENT_TODAY, nextSpent)
             .commit()) {
             "Could not atomically persist outgoing transfer and daily budget usage"
+        }
+    }
+
+    /**
+     * Runs the roadmap spend reconciliation over the exact signed vouchers held in this
+     * device's outgoing journal. It rejects tampered persisted metadata, duplicate nonces,
+     * conflicting destinations/assets and invalid sender signatures before another voucher
+     * is committed. This does not establish global/offline double-spend prevention.
+     */
+    private fun reconcileOutgoingSpendClaims(entries: JSONArray, candidatePayload: String, now: Long) {
+        val claims = ArrayList<com.meshnet.app.roadmap.SpendClaim>(entries.length() + 1)
+        val publicKeysByWallet = linkedMapOf<String, ByteArray>()
+
+        fun appendClaim(
+            signedPayload: String,
+            expectedId: String? = null,
+            expectedRecipient: String? = null,
+            expectedAmount: Long? = null,
+            expectedCreatedAt: Long? = null
+        ) {
+            val json = verifyPaymentPayload(signedPayload)
+            val id = json.getString("id")
+            val sender = json.getString("sender")
+            val recipient = json.getString("recipient")
+            val amount = json.getLong("amountMinor")
+            val createdAt = json.getLong("createdAt")
+            require(sender == address()) { "Outgoing voucher journal contains a different wallet identity" }
+            require((expectedId == null || expectedId == id) &&
+                (expectedRecipient == null || expectedRecipient == recipient) &&
+                (expectedAmount == null || expectedAmount == amount) &&
+                (expectedCreatedAt == null || expectedCreatedAt == createdAt)) {
+                "Outgoing voucher metadata does not match its sender-signed payload"
+            }
+
+            val senderPublicKey = decodeCanonicalBase64(json.getString("senderPublicKey"))
+            val priorKey = publicKeysByWallet.putIfAbsent(sender, senderPublicKey)
+            require(priorKey == null || priorKey.contentEquals(senderPublicKey)) {
+                "Outgoing voucher journal contains conflicting public keys for one wallet"
+            }
+            val signature = decodeCanonicalBase64(json.getString("signature"))
+            val unsigned = JSONObject(json.toString()).apply { remove("signature") }
+            claims += com.meshnet.app.roadmap.SpendClaim(
+                nonce = id,
+                walletId = sender,
+                amount = amount,
+                createdAt = createdAt,
+                signatureVerified = false,
+                signature = signature,
+                recipientId = recipient,
+                asset = json.getString("asset"),
+                signedPayload = canonical(unsigned)
+            )
+        }
+
+        for (index in 0 until entries.length()) {
+            val row = entries.optJSONObject(index)
+                ?: throw IllegalArgumentException("Outgoing voucher journal contains an invalid row")
+            val state = row.optString("status")
+            require(state == "QUEUED" || state == "RECEIVED") {
+                "Outgoing voucher journal contains an unsupported state"
+            }
+            appendClaim(
+                signedPayload = row.getString("payload"),
+                expectedId = row.getString("id"),
+                expectedRecipient = row.getString("recipient"),
+                expectedAmount = row.getLong("amountMinor"),
+                expectedCreatedAt = row.getLong("createdAt")
+            )
+        }
+        appendClaim(candidatePayload)
+
+        val resolutions = com.meshnet.app.roadmap.DoubleSpendReconciliation().resolveVerified(
+            claims = claims,
+            now = now,
+            // Local history does not expire with the wall clock; signature and future-clock
+            // checks still apply. A global ledger would need its own explicit expiry policy.
+            maxClaimAgeMs = Long.MAX_VALUE,
+            verifier = com.meshnet.app.roadmap.SpendClaimSignatureVerifier { walletAddress, transcript, signature ->
+                val keyBytes = publicKeysByWallet[walletAddress]
+                if (keyBytes == null || addressFor(keyBytes) != walletAddress) {
+                    false
+                } else {
+                    runCatching {
+                        val publicKey = KeyFactory.getInstance(KEY_ALGORITHM)
+                            .generatePublic(X509EncodedKeySpec(keyBytes))
+                        Signature.getInstance(SIGNATURE_ALGORITHM).run {
+                            initVerify(publicKey)
+                            update(transcript)
+                            verify(signature)
+                        }
+                    }.getOrDefault(false)
+                }
+            }
+        )
+        require(resolutions.size == claims.size &&
+            resolutions.all { it.status == com.meshnet.app.roadmap.SpendClaimStatus.UNIQUE_LOCAL_CLAIM }) {
+            "Outgoing voucher journal contains a duplicate, conflicting or unverifiable local spend claim"
         }
     }
 

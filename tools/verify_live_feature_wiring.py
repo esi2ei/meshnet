@@ -102,6 +102,39 @@ checks = {
         "GCMParameterSpec",
         "fun unprotect(",
     ],
+    "infra/control-plane/server.py": [
+        "def verify_detached_device_signature(",
+        "def _redeem_recovery_grant(",
+        "def _revoke_owned_device(",
+        "def _sybil_readiness(",
+        "def _create_relay_offer(",
+        "def _allocate_gateway_capacity(",
+        "def _record_settlement_consent(",
+        "def _record_receiver_usage(",
+        "def _create_dispute_evidence(",
+        "def _replace_arbitration_round(",
+    ],
+    "mobile/app/src/main/java/com/meshnet/app/MeshControlPlaneClient.kt": [
+        "fun sybilReadiness(groupId: String)",
+        "fun createDeviceRecoveryGrant(",
+        "fun redeemDeviceRecovery(",
+        "fun revokeOwnedDevice(",
+        "fun createRelayOffer(",
+        "fun publishGatewayCapacity(",
+        "fun recordSettlementConsent(",
+        "fun recordReceiverUsage(",
+        "fun createDisputeEvidence(",
+        "fun replaceArbitrationRound(",
+    ],
+    "mobile/app/src/main/java/com/meshnet/app/MainActivity.kt": [
+        "private fun requireNativeConfirmation(",
+        "fun createDeviceRecoveryCode(): String = requireNativeConfirmation(",
+        "fun approveOwnedDevice(deviceId: String, fingerprint: String): String = requireNativeConfirmation(",
+        "fun revokeOwnedDevice(deviceId: String): String = requireNativeConfirmation(",
+        "fun createSignedRelayOffer(maxBytes: Long, legalPolicyVersion: String): String = requireNativeConfirmation(",
+        "fun recordBilateralSettlementConsent(",
+        "fun submitSignedDisputeAppeal(",
+    ],
 }
 contents = {}
 assertions = 0
@@ -115,6 +148,44 @@ for relative, needles in checks.items():
     if missing:
         raise SystemExit(f"FAIL: {relative} is missing live wiring: {missing}")
     assertions += len(needles)
+
+service = contents["mobile/app/src/main/java/com/meshnet/app/MeshForegroundService.kt"]
+for token in (
+    "fun sybilReadinessJson()",
+    "fun createDeviceRecoveryCode()",
+    "fun redeemDeviceRecoveryCode(",
+    "fun revokeOwnedDevice(",
+    "fun pendingDeviceRevocationsJson()",
+    "fun createSignedRelayOffer(",
+    "fun publishSignedGatewayCapacity(",
+    "fun recordBilateralSettlementConsent(",
+    "fun recordSignedReceiverUsage(",
+    "fun uploadEncryptedDisputeEvidence(",
+    "fun submitSignedDisputeAppeal(",
+    "fun replaceTimedOutArbitrationRound(",
+):
+    if token not in service:
+        raise SystemExit(f"FAIL: Android service does not expose {token}")
+    assertions += 1
+
+activity = contents["mobile/app/src/main/java/com/meshnet/app/MainActivity.kt"]
+recovery_start = activity.index("fun createDeviceRecoveryCode(): String")
+recovery_end = activity.find("\n        @JavascriptInterface", recovery_start)
+recovery_body = activity[recovery_start:recovery_end if recovery_end >= 0 else len(activity)]
+if "requireNativeConfirmation(" not in recovery_body or 'put("code"' in recovery_body:
+    raise SystemExit("FAIL: one-time recovery secret must be displayed only by native UI, never returned to WebView")
+assertions += 2
+
+bridge = contents["src/components/PhoneWorkspace.tsx"]
+for heading in (
+    "Root-device identity, recovery and global revocation",
+    "Signed relay offers and multi-gateway capacity",
+    "Bilateral settlement and chain-finalized wallet reconciliation",
+    "Private dispute evidence, appeals and arbitration rounds",
+):
+    if heading not in bridge:
+        raise SystemExit(f"FAIL: dashboard is missing roadmap workflow: {heading}")
+    assertions += 1
 
 service = contents["mobile/app/src/main/java/com/meshnet/app/MeshForegroundService.kt"]
 for function_name, dispatch in (

@@ -35,6 +35,14 @@ jobs:
           python3 -m pip install --disable-pip-version-check -r infra/control-plane/requirements.txt PyYAML==6.0.3
       - name: Validate infrastructure, security tests and roadmap integrity
         run: ./infra/scripts/validate-offline.sh
+      - name: Upload validated roadmap bundle
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: meshnet-roadmap-scaffold-${{ github.sha }}
+          path: roadmap-scaffold.zip
+          if-no-files-found: error
+          retention-days: 7
 
   web:
     name: Typecheck and production build (Node 22)
@@ -159,7 +167,7 @@ jobs:
           working-directory: mobile
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: MESHNET_PREBUILT_WEB_ASSETS=true bash -o pipefail -c 'gradle --no-daemon --stacktrace :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.meshnet.app.MeshTransferReceiptStoreTest,com.meshnet.app.MeshOfflineWalletStoreTest,com.meshnet.app.MeshGroupMembershipStoreTest,com.meshnet.app.MeshMembershipSyncProtocolTest,com.meshnet.app.BundledDashboardAssetsTest,com.meshnet.app.MeshRouterReceiptTest,com.meshnet.app.MeshGroupDeliveryLedgerTest,com.meshnet.app.MeshOfflineLibraryTest,com.meshnet.app.MeshSecretStoreTest,com.meshnet.app.MeshQueueStoreTest,com.meshnet.app.MeshRouteRegistryTest,com.meshnet.app.MeshIpPacketRouterTest,com.meshnet.app.MeshFileTransferTest,com.meshnet.app.MeshOfflinePortalServerTest,com.meshnet.app.MeshPeerRegistryTest,com.meshnet.app.MeshDeviceIdentityTest,com.meshnet.app.MeshCryptoTest,com.meshnet.app.MeshFrameTest,com.meshnet.app.MeshServiceContractTest,com.meshnet.app.MeshWalletAuthorizationStoreTest,com.meshnet.app.MeshOfflineWalletEnvelopeTest,com.meshnet.app.MeshSocketPolicyTest 2>&1 | tee "$RUNNER_TEMP/meshnet-android-tests.log"'
+          script: MESHNET_PREBUILT_WEB_ASSETS=true bash -o pipefail -c 'gradle --no-daemon --stacktrace :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.meshnet.app.MeshTransferReceiptStoreTest,com.meshnet.app.MeshOfflineWalletStoreTest,com.meshnet.app.MeshGroupMembershipStoreTest,com.meshnet.app.MeshMembershipSyncProtocolTest,com.meshnet.app.BundledDashboardAssetsTest,com.meshnet.app.MeshRouterReceiptTest,com.meshnet.app.MeshGroupDeliveryLedgerTest,com.meshnet.app.MeshOfflineLibraryTest,com.meshnet.app.MeshSecretStoreTest,com.meshnet.app.MeshQueueStoreTest,com.meshnet.app.MeshRouteRegistryTest,com.meshnet.app.MeshIpPacketRouterTest,com.meshnet.app.MeshFileTransferTest,com.meshnet.app.MeshOfflinePortalServerTest,com.meshnet.app.MeshPeerRegistryTest,com.meshnet.app.MeshDeviceIdentityTest,com.meshnet.app.MeshCryptoTest,com.meshnet.app.MeshFrameTest,com.meshnet.app.MeshServiceContractTest,com.meshnet.app.MeshWalletAuthorizationStoreTest,com.meshnet.app.MeshOfflineWalletEnvelopeTest,com.meshnet.app.MeshSocketPolicyTest,com.meshnet.app.AndroidDeviceTrustRuntimeTest,com.meshnet.app.roadmap.DoubleSpendReconciliationTest 2>&1 | tee "$RUNNER_TEMP/meshnet-android-tests.log"'
       - name: Run full Android instrumentation suite on API 36
         if: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.run_android_instrumentation) }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0

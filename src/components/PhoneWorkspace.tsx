@@ -204,6 +204,29 @@ type NativeBridge = {
   openOfflinePortal: () => void;
   forgetGroupCredentials: () => void;
   setOnlineIntegrationsEnabled: (enabled: boolean) => void;
+  sybilReadiness: () => string;
+  createDeviceRecoveryCode: () => string;
+  redeemDeviceRecoveryCode: (controlPlaneBaseUrl: string, recoveryId: string, code: string) => string;
+  listOwnedDevices: () => string;
+  approveOwnedDevice: (deviceId: string, fingerprint: string) => string;
+  revokeOwnedDevice: (deviceId: string) => string;
+  pendingDeviceRevocations: () => string;
+  acknowledgeDeviceRevocation: (eventId: string) => string;
+  createSignedRelayOffer: (maxBytes: number, legalPolicyVersion: string) => string;
+  listRelayOffers: () => string;
+  withdrawSignedRelayOffer: (offerId: string) => string;
+  publishSignedGatewayCapacity: (quotaBytes: number) => string;
+  listGatewayCapacities: () => string;
+  allocateSignedGatewayCapacity: (transferId: string, totalBytes: number) => string;
+  recordBilateralSettlementConsent: (orderId: string, buyerDeviceId: string, providerDeviceId: string, amountBaseUnits: number, evidenceHash: string) => string;
+  recordSignedReceiverUsage: (sessionId: string, transferId: string, bytesAccepted: number, bytesDelivered: number) => string;
+  settlementReconciliation: (orderId: string) => string;
+  settlementLedger: (orderId: string) => string;
+  uploadEncryptedDisputeEvidence: (caseId: string, evidenceId: string, digest: string, ciphertextB64: string, visibleToCsv: string) => string;
+  accessEncryptedDisputeEvidence: (caseId: string, evidenceId: string, expiresAt: number) => string;
+  submitSignedDisputeAppeal: (caseId: string, appealId: string, evidenceId: string, digest: string) => string;
+  replaceTimedOutArbitrationRound: (caseId: string, expectedGeneration: number, proposalId: string, panelCsv: string, endsAtSeconds: number) => string;
+  arbitrationRounds: (caseId: string) => string;
 };
 
 declare global {
@@ -291,6 +314,40 @@ export default function PhoneWorkspace() {
   const [gatewayQuotaMb, setGatewayQuotaMb] = useState('100');
   const [showGatewayToken, setShowGatewayToken] = useState(false);
   const [settlementOrderPda, setSettlementOrderPda] = useState('');
+  const [sybilReadiness, setSybilReadiness] = useState<{ available?: boolean; eligible?: boolean; identityCount?: number; deviceCount?: number; maxDevicesPerOwner?: number; violatingOwnerIds?: string[]; reason?: string }>({});
+  const [ownedDevices, setOwnedDevices] = useState<Array<{ deviceId: string; fingerprint: string; generation: number; source: string; deviceState: string }>>([]);
+  const [pendingRevocations, setPendingRevocations] = useState<Array<{ eventId: string; deviceId: string; generation: number; signatureVerified: boolean }>>([]);
+  const [linkedDeviceId, setLinkedDeviceId] = useState('');
+  const [linkedDeviceFingerprint, setLinkedDeviceFingerprint] = useState('');
+  const [recoveryIdInput, setRecoveryIdInput] = useState('');
+  const [recoveryCodeInput, setRecoveryCodeInput] = useState('');
+  const [relayMaxMiB, setRelayMaxMiB] = useState('100');
+  const [relayPolicyVersion, setRelayPolicyVersion] = useState('v1.legal.notice');
+  const [relayOffers, setRelayOffers] = useState<Array<{ offerId: string; providerDeviceId: string; maxBytes: number; expiresAt: number; consentReceiptId: string; state: string }>>([]);
+  const [gatewayCapacityMiB, setGatewayCapacityMiB] = useState('100');
+  const [gatewayCapacities, setGatewayCapacities] = useState<Array<{ gatewayId: string; quotaBytes: number; assignedBytes: number; expiresAt: number }>>([]);
+  const [gatewayTransferId, setGatewayTransferId] = useState('');
+  const [gatewayTransferMiB, setGatewayTransferMiB] = useState('10');
+  const [settlementBuyerId, setSettlementBuyerId] = useState('');
+  const [settlementProviderId, setSettlementProviderId] = useState('');
+  const [settlementAmountBaseUnits, setSettlementAmountBaseUnits] = useState('');
+  const [settlementEvidenceHash, setSettlementEvidenceHash] = useState('');
+  const [settlementProjection, setSettlementProjection] = useState<{ orderId?: string; status?: string; finalizedEventIndexed?: boolean; arithmeticallyBalanced?: boolean; txSignature?: string; financialAcceptance?: string; entries?: Array<{ side?: string; state?: string; amountBaseUnits?: string; ownerDeviceId?: string }> }>({});
+  const [receiverSessionId, setReceiverSessionId] = useState('');
+  const [receiverTransferId, setReceiverTransferId] = useState('');
+  const [receiverBytesAccepted, setReceiverBytesAccepted] = useState('');
+  const [receiverBytesDelivered, setReceiverBytesDelivered] = useState('');
+  const [disputeCaseId, setDisputeCaseId] = useState('');
+  const [disputeEvidenceId, setDisputeEvidenceId] = useState('');
+  const [disputeDigest, setDisputeDigest] = useState('');
+  const [disputeCiphertext, setDisputeCiphertext] = useState('');
+  const [disputeVisibleTo, setDisputeVisibleTo] = useState('');
+  const [disputeAppealId, setDisputeAppealId] = useState('');
+  const [arbitrationGeneration, setArbitrationGeneration] = useState('1');
+  const [replacementProposalId, setReplacementProposalId] = useState('');
+  const [replacementPanel, setReplacementPanel] = useState('');
+  const [replacementDeadline, setReplacementDeadline] = useState('');
+  const [arbitrationRounds, setArbitrationRounds] = useState<Array<{ round: number; state: string; quorum: number; yes: number; no: number; missing: number; generation: number }>>([]);
   const native = typeof window !== 'undefined' ? window.MeshNetNative : undefined;
 
   const refresh = () => {
@@ -632,6 +689,96 @@ export default function PhoneWorkspace() {
         <p className="text-[10px] leading-relaxed text-amber-200/80">A vote is signed by this device identity and immutable once accepted. The server finalizes only after the frozen voter set has voted or the deadline passes. The result is a server-recorded group decision record, not automatic execution of administrative, financial or legal actions. This path requires the control-plane service to be deployed and reachable; no network check is run automatically.</p>
       </section>
 
+
+      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+        <h3 className="text-sm font-semibold text-white">Private dispute evidence, appeals and arbitration rounds</h3>
+        <p className="text-[11px] leading-relaxed text-slate-400">Upload only client-encrypted ciphertext. The control plane verifies the ciphertext digest and limits retrieval to the named case parties and current frozen panel. Appeals are signed by a named party. Round replacement is accepted only after the previous round timed out without quorum and the owner/manager wins the generation check.</p>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-[10px] text-slate-400">Case ID
+            <input value={disputeCaseId} onChange={(event) => setDisputeCaseId(event.target.value.trim())} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+          <label className="block text-[10px] text-slate-400">Evidence ID
+            <input value={disputeEvidenceId} onChange={(event) => setDisputeEvidenceId(event.target.value.trim())} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+        </div>
+        <label className="block text-[10px] text-slate-400">Encrypted evidence SHA-256
+          <input value={disputeDigest} onChange={(event) => setDisputeDigest(event.target.value.trim().toLowerCase())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+        </label>
+        <label className="block text-[10px] text-slate-400">Pre-encrypted ciphertext (base64url, max 1 MiB decoded)
+          <textarea value={disputeCiphertext} onChange={(event) => setDisputeCiphertext(event.target.value.trim())} rows={3} className="mt-1 w-full rounded-lg border border-slate-700 bg-black p-2 font-mono text-[10px] text-white" placeholder="Paste ciphertext only, not plaintext or a private key" />
+        </label>
+        <label className="block text-[10px] text-slate-400">Visible-to case device IDs (comma/newline separated)
+          <textarea value={disputeVisibleTo} onChange={(event) => setDisputeVisibleTo(event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-700 bg-black p-2 font-mono text-[10px] text-white" />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || disputeCaseId.length < 8 || disputeEvidenceId.length < 8 || !/^[a-f0-9]{64}$/.test(disputeDigest) || !disputeCiphertext.trim() || !disputeVisibleTo.trim()} onClick={() => {
+            try {
+              const result = JSON.parse(native?.uploadEncryptedDisputeEvidence(
+                disputeCaseId, disputeEvidenceId, disputeDigest, disputeCiphertext, disputeVisibleTo
+              ) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Confirm encrypted evidence upload on Android' : 'Evidence upload was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Evidence upload failed'); }
+          }}>Upload encrypted evidence</button>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || disputeCaseId.length < 8 || disputeEvidenceId.length < 8} onClick={() => {
+            try {
+              const result = JSON.parse(native?.accessEncryptedDisputeEvidence(
+                disputeCaseId, disputeEvidenceId, Date.now() + 10 * 60 * 1000
+              ) || '{}') as { digest?: string; expiresAt?: number };
+              setLastEvent(result.digest ? 'Authorized encrypted evidence retrieved; server did not decrypt it' : 'Evidence is not accessible to this device');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Evidence access denied'); }
+          }}>Verify my evidence access</button>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-[10px] text-slate-400">Appeal ID
+            <input value={disputeAppealId} onChange={(event) => setDisputeAppealId(event.target.value.trim())} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+          <div className="flex items-end">
+            <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || disputeCaseId.length < 8 || disputeAppealId.length < 8 || disputeEvidenceId.length < 8 || !/^[a-f0-9]{64}$/.test(disputeDigest)} onClick={() => {
+              try {
+                const result = JSON.parse(native?.submitSignedDisputeAppeal(
+                  disputeCaseId, disputeAppealId, disputeEvidenceId, disputeDigest
+                ) || '{}') as { pendingConfirmation?: boolean };
+                setLastEvent(result.pendingConfirmation ? 'Confirm the party-signed appeal on Android' : 'Appeal submission was not accepted');
+              } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Appeal submission failed'); }
+            }}>Submit signed appeal</button>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || disputeCaseId.length < 8} onClick={() => {
+            try {
+              const result = JSON.parse(native?.arbitrationRounds(disputeCaseId) || '{}') as { rounds?: typeof arbitrationRounds };
+              setArbitrationRounds(Array.isArray(result.rounds) ? result.rounds : []);
+              setLastEvent('Loaded persisted arbitration rounds');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Arbitration rounds unavailable'); }
+          }}>Refresh arbitration rounds</button>
+        </div>
+        {arbitrationRounds.map((round) => <div key={round.round} className="rounded-lg border border-slate-800 bg-slate-950 p-2 text-[10px] text-slate-300">
+          Round {round.round} · {round.state} · YES {round.yes} / NO {round.no} · quorum {round.quorum} · missing {round.missing} · generation {round.generation}
+        </div>)}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-[10px] text-slate-400">Expected case generation
+            <input type="number" min="1" value={arbitrationGeneration} onChange={(event) => setArbitrationGeneration(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
+          </label>
+          <label className="block text-[10px] text-slate-400">Replacement proposal ID
+            <input value={replacementProposalId} onChange={(event) => setReplacementProposalId(event.target.value.trim())} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+        </div>
+        <label className="block text-[10px] text-slate-400">Replacement panel device IDs
+          <textarea value={replacementPanel} onChange={(event) => setReplacementPanel(event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-700 bg-black p-2 font-mono text-[10px] text-white" placeholder="Odd number of 3–21 eligible non-party device IDs" />
+        </label>
+        <label className="block text-[10px] text-slate-400">New round deadline (Unix seconds)
+          <input type="number" min="1" value={replacementDeadline} onChange={(event) => setReplacementDeadline(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
+        </label>
+        <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || disputeCaseId.length < 8 || !Number.isSafeInteger(Number(arbitrationGeneration)) || Number(arbitrationGeneration) < 1 || replacementProposalId.length < 8 || !replacementPanel.trim() || !Number.isSafeInteger(Number(replacementDeadline)) || Number(replacementDeadline) <= Math.floor(Date.now() / 1000)} onClick={() => {
+          try {
+            const result = JSON.parse(native?.replaceTimedOutArbitrationRound(
+              disputeCaseId, Number(arbitrationGeneration), replacementProposalId, replacementPanel, Number(replacementDeadline)
+            ) || '{}') as { pendingConfirmation?: boolean };
+            setLastEvent(result.pendingConfirmation ? 'Confirm replacement of the timed-out arbitration panel on Android' : 'Arbitration replacement was not accepted');
+          } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Arbitration replacement failed'); }
+        }}>Replace timed-out panel</button>
+      </section>
+
       <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Owner-authorized manager lifecycle</h3>
@@ -752,6 +899,96 @@ export default function PhoneWorkspace() {
         </div> : <p className="text-xs text-slate-500">Refresh the signed roster to see current group membership.</p>}
       </section>
 
+
+      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white">Root-device identity, recovery and global revocation</h3>
+          <span className="text-[10px] text-slate-500">{ownedDevices.length} linked device(s)</span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-slate-400">Each enrolled device is initially its own root. The root owner can sign links for at most nine additional devices (ten total), create a one-time 24-hour recovery code and globally revoke a linked device. Recovery registers a new key but never exports/restores the old Android Keystore key or automatically restores group membership. Sensitive actions require a native Android confirmation.</p>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => {
+            try {
+              const raw = native?.listOwnedDevices() || '';
+              const parsed = raw ? JSON.parse(raw) as { devices?: typeof ownedDevices } : {};
+              setOwnedDevices(Array.isArray(parsed.devices) ? parsed.devices : []);
+              setLastEvent('Loaded root-linked devices');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Owned-device registry unavailable'); }
+          }}>Refresh owned devices</button>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => {
+            try {
+              const raw = native?.sybilReadiness() || '';
+              const parsed = raw ? JSON.parse(raw) : {};
+              setSybilReadiness(parsed);
+              setLastEvent(parsed.available ? 'Loaded server root-identity / Sybil readiness' : (parsed.reason || 'Sybil readiness unavailable'));
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Sybil readiness unavailable'); }
+          }}>Check Sybil limits</button>
+          <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running} onClick={() => {
+            try {
+              const result = JSON.parse(native?.createDeviceRecoveryCode() || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Confirm on Android to create and display the one-time recovery code' : 'Recovery code request was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Recovery code creation failed'); }
+          }}>Create one-time recovery code</button>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => {
+            try {
+              const raw = native?.pendingDeviceRevocations() || '';
+              const parsed = raw ? JSON.parse(raw) as { events?: typeof pendingRevocations } : {};
+              setPendingRevocations(Array.isArray(parsed.events) ? parsed.events.filter((event) => event.signatureVerified) : []);
+              setLastEvent('Loaded locally verified pending revocation notices');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Revocation inbox unavailable'); }
+          }}>Refresh verified revocation inbox</button>
+        </div>
+        <div className="grid gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
+          <div className="text-xs font-semibold text-slate-200">Link another already-enrolled device</div>
+          <label className="block text-[10px] text-slate-400">Device ID
+            <input value={linkedDeviceId} onChange={(event) => setLinkedDeviceId(event.target.value.trim())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" placeholder="Enrolled P-256 device ID" />
+          </label>
+          <label className="block text-[10px] text-slate-400">Enrolled public-key SHA-256 fingerprint
+            <input value={linkedDeviceFingerprint} onChange={(event) => setLinkedDeviceFingerprint(event.target.value.trim().toLowerCase())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" placeholder="64 lowercase hexadecimal characters" />
+          </label>
+          <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || linkedDeviceId.length < 16 || !/^[a-f0-9]{64}$/.test(linkedDeviceFingerprint)} onClick={() => {
+            try {
+              const result = JSON.parse(native?.approveOwnedDevice(linkedDeviceId, linkedDeviceFingerprint) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Review the device ID and fingerprint in the native confirmation dialog' : 'Device link request was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Device linking failed'); }
+          }}>Owner-sign device link</button>
+        </div>
+        <div className="grid gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
+          <div className="text-xs font-semibold text-slate-200">Redeem a recovery code on this new device</div>
+          <label className="block text-[10px] text-slate-400">Recovery ID
+            <input value={recoveryIdInput} onChange={(event) => setRecoveryIdInput(event.target.value.trim())} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+          <label className="block text-[10px] text-slate-400">One-time code
+            <input value={recoveryCodeInput} onChange={(event) => setRecoveryCodeInput(event.target.value.trim())} type="password" autoCapitalize="none" className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+          <button type="button" className={actionClass} disabled={!runtime.native || !e2eeControlPlaneUrl.trim() || recoveryIdInput.length < 16 || recoveryCodeInput.length < 32} onClick={() => {
+            try {
+              const result = JSON.parse(native?.redeemDeviceRecoveryCode(e2eeControlPlaneUrl.trim(), recoveryIdInput, recoveryCodeInput) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Confirm recovery redemption on Android' : 'Recovery redemption was not accepted');
+              setRecoveryCodeInput('');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Recovery redemption failed'); }
+          }}>Redeem on this device</button>
+        </div>
+        {sybilReadiness.available && <p className={`text-[10px] ${sybilReadiness.eligible ? 'text-emerald-300' : 'text-amber-200'}`}>{sybilReadiness.identityCount} root identity/identities · {sybilReadiness.deviceCount} active device(s) · limit {sybilReadiness.maxDevicesPerOwner} per root{sybilReadiness.eligible ? ' · within configured limit' : ' · registry requires attention'}</p>}
+        {sybilReadiness.reason && !sybilReadiness.available && <p className="text-[10px] text-amber-200">{sybilReadiness.reason}</p>}
+        {ownedDevices.map((device) => <div key={device.deviceId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
+          <div className="min-w-0 flex-1"><div className="break-all font-mono text-[10px] text-slate-200">{device.deviceId}</div><div className="break-all font-mono text-[9px] text-slate-500">{device.fingerprint} · generation {device.generation} · {device.source}</div></div>
+          <button type="button" className="rounded border border-rose-500/30 px-2 py-1 text-[10px] text-rose-200" onClick={() => {
+            try {
+              const result = JSON.parse(native?.revokeOwnedDevice(device.deviceId) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Review the global revocation effect in the native confirmation dialog' : 'Revocation request was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Global device revocation failed'); }
+          }}>Globally revoke</button>
+        </div>)}
+        {pendingRevocations.map((event) => <div key={event.eventId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/20 bg-slate-950 p-2">
+          <div className="min-w-0 flex-1"><div className="break-all font-mono text-[10px] text-slate-200">{event.deviceId}</div><div className="text-[9px] text-emerald-300">Owner signature verified · generation {event.generation}</div></div>
+          <button type="button" className={actionClass} onClick={() => {
+            try { native?.acknowledgeDeviceRevocation(event.eventId); setLastEvent('Acknowledged verified revocation event'); }
+            catch (error) { setLastEvent(error instanceof Error ? error.message : 'Revocation acknowledgement failed'); }
+          }}>ACK verified event</button>
+        </div>)}
+      </section>
+
       <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Restricted Internet gateway</h3>
@@ -798,6 +1035,80 @@ export default function PhoneWorkspace() {
           </div>
         ) : null}
         <p className="text-[10px] leading-relaxed text-amber-200/80">The quota controls and session credentials require a reachable HTTPS control plane. Enabling the group setting does not deploy the operator gateway. Do not expose a plaintext proxy to a public interface.</p>
+      </section>
+
+
+      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+        <h3 className="text-sm font-semibold text-white">Signed relay offers and multi-gateway capacity</h3>
+        <p className="text-[11px] leading-relaxed text-slate-400">Provider offers require explicit native consent and can be withdrawn. Capacity leases are owner/manager signed and allocations are reserved atomically with exact byte conservation. This allocates the control-plane schedule only: no multi-gateway data-plane workers are deployed by this operation.</p>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-[10px] text-slate-400">Offer cap (MiB)
+            <input type="number" min="1" value={relayMaxMiB} onChange={(event) => setRelayMaxMiB(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 text-xs text-white" />
+          </label>
+          <label className="block text-[10px] text-slate-400">Legal notice version
+            <input value={relayPolicyVersion} onChange={(event) => setRelayPolicyVersion(event.target.value)} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 text-xs text-white" />
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || !Number.isFinite(Number(relayMaxMiB)) || Number(relayMaxMiB) <= 0 || !relayPolicyVersion.trim()} onClick={() => {
+            try {
+              const result = JSON.parse(native?.createSignedRelayOffer(Math.floor(Number(relayMaxMiB) * 1048576), relayPolicyVersion.trim()) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Review and confirm signed relay consent on Android' : 'Relay offer request was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Relay offer creation failed'); }
+          }}>Sign and publish offer</button>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => {
+            try {
+              const result = JSON.parse(native?.listRelayOffers() || '{}') as { offers?: typeof relayOffers };
+              setRelayOffers(Array.isArray(result.offers) ? result.offers : []);
+              setLastEvent('Loaded active signed relay offers');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Relay offers unavailable'); }
+          }}>Refresh offers</button>
+        </div>
+        {relayOffers.map((offer) => <div key={offer.offerId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
+          <div className="min-w-0 flex-1"><div className="break-all font-mono text-[10px] text-slate-200">{offer.offerId}</div><div className="text-[9px] text-slate-500">{offer.providerDeviceId} · {(offer.maxBytes / 1048576).toFixed(1)} MiB · expires {new Date(offer.expiresAt).toLocaleTimeString()}</div></div>
+          <button type="button" className="rounded border border-rose-500/30 px-2 py-1 text-[10px] text-rose-200" onClick={() => {
+            try {
+              const result = JSON.parse(native?.withdrawSignedRelayOffer(offer.offerId) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Confirm relay consent withdrawal on Android' : 'Withdrawal request was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Relay withdrawal failed'); }
+          }}>Withdraw</button>
+        </div>)}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-[10px] text-slate-400">Gateway capacity (MiB)
+            <input type="number" min="1" value={gatewayCapacityMiB} onChange={(event) => setGatewayCapacityMiB(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 text-xs text-white" />
+          </label>
+          <label className="block text-[10px] text-slate-400">Transfer ID
+            <input value={gatewayTransferId} onChange={(event) => setGatewayTransferId(event.target.value.trim())} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 font-mono text-xs text-white" />
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || !Number.isFinite(Number(gatewayCapacityMiB)) || Number(gatewayCapacityMiB) <= 0} onClick={() => {
+            try {
+              const result = JSON.parse(native?.publishSignedGatewayCapacity(Math.floor(Number(gatewayCapacityMiB) * 1048576)) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Confirm signed ten-minute gateway capacity lease on Android' : 'Capacity lease request was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Gateway capacity publish failed'); }
+          }}>Publish signed capacity</button>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => {
+            try {
+              const result = JSON.parse(native?.listGatewayCapacities() || '{}') as { capacities?: typeof gatewayCapacities };
+              setGatewayCapacities(Array.isArray(result.capacities) ? result.capacities : []);
+              setLastEvent('Loaded current signed gateway capacity leases');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Gateway capacities unavailable'); }
+          }}>Refresh capacity pool</button>
+        </div>
+        {gatewayCapacities.map((capacity) => <div key={capacity.gatewayId} className="break-all rounded-lg border border-slate-800 bg-slate-950 p-2 text-[10px] text-slate-400">
+          <div className="font-mono text-slate-200">{capacity.gatewayId}</div>
+          {(capacity.assignedBytes / 1048576).toFixed(1)} / {(capacity.quotaBytes / 1048576).toFixed(1)} MiB reserved · lease expires {new Date(capacity.expiresAt).toLocaleTimeString()}
+        </div>)}
+        <label className="block text-[10px] text-slate-400">Total transfer reservation (MiB)
+          <input type="number" min="0.01" step="0.01" value={gatewayTransferMiB} onChange={(event) => setGatewayTransferMiB(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 text-xs text-white" />
+        </label>
+        <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || gatewayTransferId.length < 8 || !Number.isFinite(Number(gatewayTransferMiB)) || Number(gatewayTransferMiB) <= 0} onClick={() => {
+          try {
+            const result = JSON.parse(native?.allocateSignedGatewayCapacity(gatewayTransferId, Math.floor(Number(gatewayTransferMiB) * 1048576)) || '{}') as { pendingConfirmation?: boolean };
+            setLastEvent(result.pendingConfirmation ? 'Confirm atomically reserved gateway capacity on Android' : 'Gateway allocation request was not accepted');
+          } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Gateway allocation failed'); }
+        }}>Reserve transfer across gateways</button>
       </section>
 
       <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
@@ -1134,6 +1445,80 @@ export default function PhoneWorkspace() {
               <div>Mint: {runtime.settlementLookup.record.mint || '—'}</div>
             </div>
           ) : null}
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-cyan-500/25 bg-slate-950/70 p-3">
+          <div className="text-xs font-semibold text-slate-200">Bilateral settlement and chain-finalized wallet reconciliation</div>
+          <p className="text-[10px] leading-relaxed text-slate-500">Both named parties must sign the same order, amount and evidence digest. The two ledger entries remain PENDING until the configured finalized escrow indexer reports the matching order and amount. This does not transfer funds or settle the offline local-unit wallet.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-[10px] text-slate-400">Buyer device ID
+              <input value={settlementBuyerId} onChange={(event) => setSettlementBuyerId(event.target.value.trim())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+            </label>
+            <label className="block text-[10px] text-slate-400">Provider device ID
+              <input value={settlementProviderId} onChange={(event) => setSettlementProviderId(event.target.value.trim())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+            </label>
+          </div>
+          <label className="block text-[10px] text-slate-400">Amount in configured token base units
+            <input type="number" min="1" value={settlementAmountBaseUnits} onChange={(event) => setSettlementAmountBaseUnits(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
+          </label>
+          <label className="block text-[10px] text-slate-400">Shared evidence SHA-256
+            <input value={settlementEvidenceHash} onChange={(event) => setSettlementEvidenceHash(event.target.value.trim().toLowerCase())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+          <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(settlementOrderPda) || settlementBuyerId.length < 16 || settlementProviderId.length < 16 || !Number.isSafeInteger(Number(settlementAmountBaseUnits)) || Number(settlementAmountBaseUnits) <= 0 || !/^[a-f0-9]{64}$/.test(settlementEvidenceHash)} onClick={() => {
+            try {
+              const result = JSON.parse(native?.recordBilateralSettlementConsent(
+                settlementOrderPda.trim(), settlementBuyerId, settlementProviderId, Number(settlementAmountBaseUnits), settlementEvidenceHash
+              ) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Review and confirm this bilateral consent on Android' : 'Settlement consent was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Settlement consent failed'); }
+          }}>Sign bilateral settlement consent</button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || !settlementOrderPda.trim()} onClick={() => {
+              try {
+                const result = JSON.parse(native?.settlementReconciliation(settlementOrderPda.trim()) || '{}') as typeof settlementProjection;
+                setSettlementProjection(result);
+                setLastEvent(result.finalizedEventIndexed ? 'Loaded chain-finalized bilateral reconciliation' : 'No finalized bilateral reconciliation is available');
+              } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Settlement reconciliation unavailable'); }
+            }}>Reconcile finalized event</button>
+            <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || !settlementOrderPda.trim()} onClick={() => {
+              try {
+                const result = JSON.parse(native?.settlementLedger(settlementOrderPda.trim()) || '{}') as { entries?: typeof settlementProjection.entries; moneyMovementProven?: boolean };
+                setSettlementProjection({ ...settlementProjection, entries: result.entries });
+                setLastEvent(result.moneyMovementProven ? 'Both chain-backed ledger entries are confirmed' : 'Ledger is pending or lacks chain proof');
+              } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Settlement ledger unavailable'); }
+            }}>Load my ledger entry</button>
+          </div>
+          {settlementProjection.orderId && <div className="space-y-1 rounded border border-slate-800 p-2 text-[10px] text-slate-300">
+            <div>Order {settlementProjection.orderId} · chain {settlementProjection.status || 'not finalized'}</div>
+            <div>Arithmetic balance: {settlementProjection.arithmeticallyBalanced ? 'balanced' : 'not confirmed'}</div>
+            {settlementProjection.entries?.map((entry, index) => <div key={index} className="break-all">{entry.side || (entry.ownerDeviceId === settlementBuyerId ? 'DEBIT' : 'CREDIT')} · {entry.state} · {entry.amountBaseUnits || ''} base units · {entry.ownerDeviceId}</div>)}
+          </div>}
+        </div>
+        <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+          <div className="text-xs font-semibold text-slate-200">Receiver-signed delivery attestation</div>
+          <p className="text-[10px] leading-relaxed text-slate-500">The receiving enrolled device signs the transfer/session byte counts. The server checks the session cap and gateway-observed downstream bytes. This attestation alone is not payable.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-[10px] text-slate-400">Gateway session ID
+              <input value={receiverSessionId} onChange={(event) => setReceiverSessionId(event.target.value.trim())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+            </label>
+            <label className="block text-[10px] text-slate-400">Transfer ID
+              <input value={receiverTransferId} onChange={(event) => setReceiverTransferId(event.target.value.trim())} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+            </label>
+            <label className="block text-[10px] text-slate-400">Bytes accepted
+              <input type="number" min="0" value={receiverBytesAccepted} onChange={(event) => setReceiverBytesAccepted(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
+            </label>
+            <label className="block text-[10px] text-slate-400">Bytes delivered
+              <input type="number" min="0" value={receiverBytesDelivered} onChange={(event) => setReceiverBytesDelivered(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
+            </label>
+          </div>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || receiverSessionId.length < 16 || receiverTransferId.length < 8 || !Number.isSafeInteger(Number(receiverBytesAccepted)) || !Number.isSafeInteger(Number(receiverBytesDelivered)) || Number(receiverBytesAccepted) < 0 || Number(receiverBytesDelivered) < 0 || Number(receiverBytesDelivered) > Number(receiverBytesAccepted)} onClick={() => {
+            try {
+              const result = JSON.parse(native?.recordSignedReceiverUsage(
+                receiverSessionId, receiverTransferId, Number(receiverBytesAccepted), Number(receiverBytesDelivered)
+              ) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Confirm the signed receiver delivery receipt on Android' : 'Receiver attestation was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Receiver attestation failed'); }
+          }}>Sign receiver usage receipt</button>
         </div>
         {(runtime.offlineWalletTransfers.length > 0 || runtime.offlineWalletReceipts.length > 0) && (
           <div className="space-y-2 border-t border-slate-800 pt-3">

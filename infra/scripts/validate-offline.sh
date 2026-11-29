@@ -26,6 +26,7 @@ else
   echo "SKIP: Kotlin P-256 protocol harness, E2EE source compile check and roadmap JVM suite (kotlinc unavailable)"
 fi
 python3 tools/verify_roadmap_sql.py
+python3 tools/rebuild_roadmap_scaffold_zip.py
 python3 tools/verify_roadmap_workspace.py
 python3 tools/verify_source_bundle.py
 python3 - <<'PYCODE'
