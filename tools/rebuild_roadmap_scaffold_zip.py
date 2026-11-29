@@ -21,7 +21,11 @@ def main() -> None:
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as output:
             for path in files:
                 relative = path.relative_to(SCAFFOLD).as_posix()
-                output.write(path, f"roadmap-scaffold/{relative}")
+                info = zipfile.ZipInfo(f"roadmap-scaffold/{relative}", date_time=(2024, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                output.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
         with zipfile.ZipFile(temporary) as output:
             bad = output.testzip()
             expected = {f"roadmap-scaffold/{path.relative_to(SCAFFOLD).as_posix()}" for path in files}
