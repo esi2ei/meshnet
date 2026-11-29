@@ -727,6 +727,12 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
             "consentSignature":owner.sign_detached("meshnet.relay.consent.v1",canonical)
         },expected=201)
         self.assertEqual(created["state"],"ACTIVE")
+        retry=owner.request("POST",f"/v1/groups/{group}/relay-offers",{
+            "offerId":offer_id,"maxBytes":max_bytes,"expiresAt":expires,"legalPolicyVersion":policy,
+            "consentReceiptId":receipt,"consentedAt":now,
+            "consentSignature":owner.sign_detached("meshnet.relay.consent.v1",canonical)
+        },expected=201)
+        self.assertTrue(retry["idempotent"])
         now2=int(time.time()*1000)
         withdraw_payload="|".join(("meshnet.relay.consent.withdraw.v1",offer_id,owner.device,receipt,str(now2))).encode()
         withdrawn=owner.request("POST",f"/v1/groups/{group}/relay-offers/{offer_id}/withdraw",{
@@ -751,6 +757,11 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         self.assertTrue(allocation["conserved"])
         self.assertEqual(sum(x["assignedBytes"] for x in allocation["allocations"]),900)
         self.assertFalse(allocation["dataPlaneConfigured"])
+        retry=owner.request("POST",f"/v1/groups/{group}/gateway/allocate",{
+            "transferId":"transfer_0001","totalBytes":900
+        },expected=201)
+        self.assertTrue(retry["idempotent"])
+        self.assertEqual(retry["allocations"],allocation["allocations"])
 
     def test_bilateral_settlement_requires_matching_finalized_chain_event_for_ledger_confirmation(self):
         buyer,provider=SignedClient(self.base),SignedClient(self.base)
@@ -766,6 +777,13 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
                 "amountBaseUnits":amount,"evidenceHash":evidence,"createdAt":created,
                 "signature":client.sign_detached("meshnet.settlement.consent.v1",payload)
             })
+            if client is buyer:
+                retry=client.request("POST",f"/v1/groups/{group}/settlements/{order}/consent",{
+                    "buyerDeviceId":buyer.device,"providerDeviceId":provider.device,
+                    "amountBaseUnits":amount,"evidenceHash":evidence,"createdAt":created,
+                    "signature":client.sign_detached("meshnet.settlement.consent.v1",payload)
+                })
+                self.assertTrue(retry["idempotent"])
         self.assertEqual(response["state"],"BILATERALLY_CONSENTED")
         with api.DB.session() as conn:
             rows=api.DB.fetchall(conn,"SELECT state FROM wallet_ledger_entries WHERE order_id=?",(order,))
@@ -894,7 +912,8 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         first=receiver.request("POST",f"/v1/groups/{group}/gateway/sessions/{session_id}/receiver-usage",payload,expected=201)
         self.assertTrue(first["signatureVerified"])
         self.assertFalse(first["payableByItself"])
-        duplicate=receiver.request("POST",f"/v1/groups/{group}/gateway/sessions/{session_id}/receiver-usage",payload,expected=201)
+        retry_payload={**payload,"signature":receiver.sign_detached("meshnet.receiver-usage.v1",canonical)}
+        duplicate=receiver.request("POST",f"/v1/groups/{group}/gateway/sessions/{session_id}/receiver-usage",retry_payload,expected=201)
         self.assertTrue(duplicate["idempotent"])
         altered={**payload,"bytesDelivered":649}
         altered_canonical="|".join(("meshnet.receiver-usage.v1",transfer,receiver.device,
