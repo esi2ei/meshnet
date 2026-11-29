@@ -188,7 +188,7 @@ class SqliteAtomicGroupOutbox(
         val db = store.writableDatabase
         db.execSQL(
             "UPDATE v7_group_outbox SET attempts = attempts + 1, last_attempt_at = ? WHERE message_id = ? AND status = ? AND expires_at > ?",
-            arrayOf(attemptedAt, messageId, STATUS_OPEN, attemptedAt)
+            arrayOf<Any?>(attemptedAt, messageId, STATUS_OPEN, attemptedAt)
         )
         return db.rawQuery("SELECT changes()", null).use { it.moveToFirst() && it.getInt(0) == 1 }
     }
