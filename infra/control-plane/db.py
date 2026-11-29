@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent
 
 class Database:
     def __init__(self, url: str | None = None):
-        self.url = url or os.environ.get("DATABASE_URL", "sqlite:////data/meshnet-control-plane.sqlite3")
+        self.url = url or os.environ.get("DATABASE_URL", f"sqlite:///{ROOT / 'data' / 'meshnet-control-plane.sqlite3'}")
         self.postgres = self.url.startswith(("postgres://", "postgresql://"))
         if not self.postgres and not self.url.startswith("sqlite:///"):
             raise ValueError("DATABASE_URL must use postgresql:// or sqlite:///")
