@@ -31,7 +31,7 @@ The adapter checks the exact canonical bytes covered by each sender ECDSA signat
 
 ### Owner-approved device trust cache
 
-After the active group owner successfully adds an already-enrolled device through the signed control plane, `MeshForegroundService` obtains that member's public P-256 key from the authenticated group member endpoint. The service passes the group ID, device ID, key fingerprint, challenge and timestamp through `AndroidDeviceTrustRuntime` and `DeviceOnboarding`, verifies the owner's signature, and stores the resulting approval through `FileDeviceTrustPersistence` over the active encrypted group-scoped SQLite/Android-Keystore blob adapter.
+After the active group owner successfully adds an already-enrolled device through the signed control plane, `MeshForegroundService` obtains that member's public P-256 key from the authenticated group member endpoint. `AndroidDeviceTrustRuntime` creates a fresh group-bound approval request and requires a current-owner P-256 signature every time, including when the same device and key were previously cached. `DeviceOnboarding` verifies the signature before persistence. The local cache stores fingerprint, state, timestamps and generation; it does **not** retain signature bytes as a durable audit artifact.
 
 After a successful owner-authorized group removal, the service clears only the matching local group-approval cache record.
 
