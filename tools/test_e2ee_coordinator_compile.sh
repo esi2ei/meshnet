@@ -18,6 +18,8 @@ kotlinc \
   mobile/app/src/main/java/com/meshnet/app/MeshE2eeEpochGate.kt \
   mobile/app/src/main/java/com/meshnet/app/MeshE2eeCoordinator.kt \
   roadmap-scaffold/P0/CORE/RoadmapPrimitives.kt \
+  roadmap-scaffold/FEATURES/ISSUE-19-Messaging/MessageEditDeleteExpiry.kt \
+  roadmap-scaffold/FEATURES/ISSUE-20-PublicGovernance/ManagerSuspensionAndReplacement.kt \
   roadmap-scaffold/FEATURES/ISSUE-22-DistributedStorage/PrivateContentEncryption.kt \
   mobile/app/src/main/java/com/meshnet/app/MeshE2eePrivateContentKeyProtector.kt \
   -d "$OUT/e2ee-coordinator-check.jar"
