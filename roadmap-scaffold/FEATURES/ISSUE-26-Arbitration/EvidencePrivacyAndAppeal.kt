@@ -25,7 +25,7 @@ data class EvidenceAccessGrant(
     companion object {
         const val DOMAIN = "meshnet.dispute.evidence-acl.v1"
 
-        fun create(
+        internal fun create(
             identity: com.meshnet.app.MeshDeviceIdentity,
             evidenceId: String,
             expiresAt: Long,
