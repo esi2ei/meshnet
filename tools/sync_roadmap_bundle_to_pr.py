@@ -43,7 +43,7 @@ def main() -> None:
     if not token or not repository or not branch or not archive.is_file():
         raise SystemExit("missing GitHub token, repository, PR branch or rebuilt ZIP")
     owner, name = repository.split("/", 1)
-    ref_path = f"/repos/{owner}/{name}/git/ref/heads/{urllib.parse.quote(branch, safe='')}"
+    ref_path = f"/repos/{owner}/{name}/git/ref/heads/{urllib.parse.quote(branch, safe='/')}"
     ref = api("GET", ref_path, token)
     parent_sha = ref["object"]["sha"]
     parent = api("GET", f"/repos/{owner}/{name}/git/commits/{parent_sha}", token)
