@@ -1,6 +1,5 @@
 package com.meshnet.app.roadmap
 
-
 data class SpendClaim(
     val nonce: String,
     val walletId: String,
@@ -8,11 +7,19 @@ data class SpendClaim(
     val createdAt: Long,
     /** Compatibility hint only; never trusted by resolveVerified. */
     val signatureVerified: Boolean,
-    val signature: ByteArray = byteArrayOf()
+    val signature: ByteArray = byteArrayOf(),
+    /** Optional signed-voucher bindings used by the Android offline-wallet adapter. */
+    val recipientId: String = "",
+    val asset: String = "",
+    /** Exact canonical bytes covered by the voucher signature, when adapting an existing voucher protocol. */
+    val signedPayload: ByteArray = byteArrayOf()
 ) {
-    fun canonicalPayload(): ByteArray = listOf(
-        DOMAIN, nonce, walletId, amount.toString(), createdAt.toString()
-    ).joinToString("|").toByteArray(Charsets.UTF_8)
+    fun canonicalPayload(): ByteArray = if (signedPayload.isNotEmpty()) {
+        signedPayload.copyOf()
+    } else {
+        listOf(DOMAIN, nonce, walletId, amount.toString(), createdAt.toString())
+            .joinToString("|").toByteArray(Charsets.UTF_8)
+    }
 
     companion object {
         const val DOMAIN = "meshnet.offline.spend-claim.v1"
@@ -72,9 +79,15 @@ class DoubleSpendReconciliation {
             val timestampValid = claim.createdAt > 0L &&
                 (claim.createdAt <= now || claim.createdAt - now <= MAX_CLOCK_SKEW_MS) &&
                 (claim.createdAt >= now || now - claim.createdAt <= maxClaimAgeMs)
+            val voucherBindingPresent = claim.recipientId.isNotEmpty() || claim.asset.isNotEmpty() || claim.signedPayload.isNotEmpty()
+            val voucherBindingValid = !voucherBindingPresent ||
+                (RoadmapPrimitives.isSha256(claim.recipientId) &&
+                    claim.asset.matches(Regex("[A-Za-z0-9._-]{1,32}")) &&
+                    claim.signedPayload.size in 1..MAX_SIGNED_PAYLOAD_BYTES)
             val signatureValid = timestampValid && RoadmapPrimitives.isIdentifier(claim.nonce, 96) &&
                 RoadmapPrimitives.isIdentifier(claim.walletId, 64) &&
-                claim.amount in 1..MAX_LOCAL_VOUCHER_AMOUNT && claim.signature.size in 8..128 &&
+                claim.amount in 1..MAX_LOCAL_VOUCHER_AMOUNT &&
+                claim.signature.size in 8..128 && voucherBindingValid &&
                 runCatching { verifier.verify(claim.walletId, claim.canonicalPayload(), claim.signature) }.getOrDefault(false)
             claim.copy(signatureVerified = signatureValid)
         }
@@ -94,7 +107,11 @@ class DoubleSpendReconciliation {
             if (!RoadmapPrimitives.isIdentifier(nonce, 96) || candidates.any { !valid(it) }) {
                 SpendClaimResolution(nonce, SpendClaimStatus.INVALID, null)
             } else {
-                val spendIdentity = candidates.map { it.walletId to it.amount }.distinct()
+                // Recipient and asset are part of the spend identity too. Reusing one nonce
+                // for a different destination or asset is a conflict, even when amount matches.
+                val spendIdentity = candidates.map {
+                    listOf(it.walletId, it.amount.toString(), it.recipientId, it.asset)
+                }.distinct()
                 if (spendIdentity.size != 1) {
                     SpendClaimResolution(nonce, SpendClaimStatus.CONFLICTING_SPEND, null)
                 } else {
@@ -108,14 +125,20 @@ class DoubleSpendReconciliation {
             }
         }
 
-    private fun valid(claim: SpendClaim): Boolean =
-        claim.signatureVerified && RoadmapPrimitives.isIdentifier(claim.nonce, 96) &&
+    private fun valid(claim: SpendClaim): Boolean {
+        val voucherBindingPresent = claim.recipientId.isNotEmpty() || claim.asset.isNotEmpty() || claim.signedPayload.isNotEmpty()
+        return claim.signatureVerified && RoadmapPrimitives.isIdentifier(claim.nonce, 96) &&
             RoadmapPrimitives.isIdentifier(claim.walletId, 64) && claim.amount in 1..MAX_LOCAL_VOUCHER_AMOUNT &&
-            claim.createdAt > 0L
+            claim.createdAt > 0L && (!voucherBindingPresent ||
+            (RoadmapPrimitives.isSha256(claim.recipientId) &&
+                claim.asset.matches(Regex("[A-Za-z0-9._-]{1,32}")) &&
+                claim.signedPayload.size in 1..MAX_SIGNED_PAYLOAD_BYTES))
+    }
 
     companion object {
         const val MAX_LOCAL_VOUCHER_AMOUNT = 9_000_000_000_000L
         private const val MAX_CLAIMS_PER_BATCH = 4096
+        private const val MAX_SIGNED_PAYLOAD_BYTES = 16 * 1024
         private const val MAX_CLOCK_SKEW_MS = 5L * 60L * 1000L
     }
 }
