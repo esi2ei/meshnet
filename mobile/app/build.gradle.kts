@@ -179,14 +179,18 @@ android {
 // implementation package isolated from legacy production classes; tests compile only
 // into androidTest and never enter the release APK.
 val roadmapSourceDirectory = repositoryRoot.resolve("roadmap-scaffold")
-android.sourceSets.getByName("main").java.apply {
-    srcDir(roadmapSourceDirectory)
-    exclude("**/tests/**", "**/*Test.kt", "**/*Tests.kt")
-}
-android.sourceSets.getByName("androidTest").java.apply {
-    srcDir(roadmapSourceDirectory)
-    include("**/tests/**", "**/*Test.kt", "**/*Tests.kt")
-}
+// Gradle's AndroidSourceDirectorySet does not expose include/exclude directly.
+// Attach filtered FileTrees so production sources and instrumentation tests stay isolated.
+android.sourceSets.getByName("main").java.srcDir(
+    fileTree(roadmapSourceDirectory) {
+        exclude("**/tests/**", "**/*Test.kt", "**/*Tests.kt")
+    }
+)
+android.sourceSets.getByName("androidTest").java.srcDir(
+    fileTree(roadmapSourceDirectory) {
+        include("**/tests/**", "**/*Test.kt", "**/*Tests.kt")
+    }
+)
 
 kotlin {
     compilerOptions {
