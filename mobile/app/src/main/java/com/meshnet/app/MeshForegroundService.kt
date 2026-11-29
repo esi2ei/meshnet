@@ -69,6 +69,8 @@ class MeshForegroundService : Service() {
     /** Durable v7 stores are available to the reviewed v7 path; v6 Router remains unchanged. */
     private var roadmapDeliveryRuntime: AndroidGroupDeliveryRuntime? = null
     private var groupPolicyJournal: com.meshnet.app.roadmap.SignedGroupPolicyJournal? = null
+    /** Local owner-signed device trust cache; control-plane membership remains authoritative. */
+    private var deviceTrustRuntime: AndroidDeviceTrustRuntime? = null
     private var privateFileAccessRuntime: AndroidPrivateFileAccessRuntime? = null
     private var authenticatedRouteControl: AuthenticatedRouteControlPlane? = null
     private lateinit var routeControlPreferences: SharedPreferences
@@ -229,12 +231,25 @@ class MeshForegroundService : Service() {
         require(deviceId.matches(Regex("[A-Za-z0-9_-]{16,64}"))) { "Invalid device ID" }
         require(role in setOf("member", "manager", "arbitrator")) { "Role must be member, manager or arbitrator" }
         val (groupId, client) = activeSignedGroupControlPlane()
-        check(client.listManagerRecords(groupId).optBoolean("isOwner")) {
+        val ownerAuthorityConfirmed = client.listManagerRecords(groupId).optBoolean("isOwner")
+        check(ownerAuthorityConfirmed) {
             "Only the active group owner can approve a device into this group"
         }
         val result = client.addMember(groupId, deviceId, role)
-        emit("Owner-authorized group membership added: $deviceId ($role)")
-        return result
+        // Cache the exact enrolled public key only after the server confirms owner-authorized
+        // membership. The cache is encrypted and group-scoped; it is not a replacement for
+        // the control-plane's authoritative membership registry.
+        val members = client.listMembers(groupId).optJSONArray("members") ?: JSONArray()
+        val publicKey = (0 until members.length()).mapNotNull { members.optJSONObject(it) }
+            .firstOrNull { it.optString("deviceId") == deviceId }?.optString("publicKey").orEmpty()
+        val trustCached = publicKey.isNotBlank() &&
+            deviceTrustRuntime?.recordOwnerApprovedMember(deviceId, publicKey, ownerAuthorityConfirmed) == true
+        emit(if (trustCached) {
+            "Owner-authorized group membership added and locally cached as an owner-signed device approval: $deviceId ($role)"
+        } else {
+            "Owner-authorized group membership added: $deviceId ($role); encrypted local device-trust cache could not be updated"
+        })
+        return result.put("localTrustCacheRecorded", trustCached)
     }
 
     /** Revokes group membership without globally revoking the device's enrollment. */
@@ -242,12 +257,22 @@ class MeshForegroundService : Service() {
         val deviceId = deviceIdInput.trim()
         require(deviceId.matches(Regex("[A-Za-z0-9_-]{16,64}"))) { "Invalid device ID" }
         val (groupId, client) = activeSignedGroupControlPlane()
-        check(client.listManagerRecords(groupId).optBoolean("isOwner")) {
+        val ownerAuthorityConfirmed = client.listManagerRecords(groupId).optBoolean("isOwner")
+        check(ownerAuthorityConfirmed) {
             "Only the active group owner can revoke group membership"
         }
         val result = client.removeMember(groupId, deviceId)
-        emit("Owner-authorized group membership revoked: $deviceId")
-        return result
+        // This mirrors the already-committed control-plane revocation in the local cache.
+        // Per-recipient signed revocation delivery/ACKs remain a separate open workstream.
+        val localTrustRevoked = deviceTrustRuntime?.mirrorControlPlaneRevocation(
+            deviceId, ownerAuthorityConfirmed
+        ) == true
+        emit(if (localTrustRevoked) {
+            "Owner-authorized group membership revoked and local device trust cache updated: $deviceId"
+        } else {
+            "Owner-authorized group membership revoked: $deviceId; no local approval cache row required update"
+        })
+        return result.put("localTrustCacheRevoked", localTrustRevoked)
     }
 
     /** Owner-signed manager lifecycle transition with local roadmap policy verification and server CAS. */
@@ -3131,6 +3156,11 @@ class MeshForegroundService : Service() {
         }.getOrNull()
         groupPolicyJournal = roadmapDeliveryRuntime?.let { runtime ->
             com.meshnet.app.roadmap.SignedGroupPolicyJournal(runtime.blobs, expectedGroupId = crypto.groupId)
+        }
+        deviceTrustRuntime = roadmapDeliveryRuntime?.let { runtime ->
+            runCatching { AndroidDeviceTrustRuntime(crypto.groupId, identity, runtime.blobs) }
+                .onFailure { error -> emit("Encrypted owner-device trust cache is unavailable: ${error.message}") }
+                .getOrNull()
         }
         if (roadmapDeliveryRuntime != null) {
             emit("Encrypted group policy journal and signed v7 message stores initialized; experimental v7 remains opt-in")
