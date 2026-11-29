@@ -17,7 +17,7 @@ data class SpendClaim(
     companion object {
         const val DOMAIN = "meshnet.offline.spend-claim.v1"
 
-        fun create(
+        internal fun create(
             identity: com.meshnet.app.MeshDeviceIdentity,
             nonce: String,
             amount: Long,
