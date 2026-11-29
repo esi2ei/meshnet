@@ -19,7 +19,7 @@ fun interface RelayConsentVerifier {
 
 data class SignedRelayOfferConsent(val offer: RelayOffer, val signature: ByteArray) {
     companion object {
-        fun create(identity: com.meshnet.app.MeshDeviceIdentity, offer: RelayOffer): SignedRelayOfferConsent {
+        internal fun create(identity: com.meshnet.app.MeshDeviceIdentity, offer: RelayOffer): SignedRelayOfferConsent {
             require(identity.nodeId == offer.providerId && offer.consentedByUser && offer.consentedAt > 0L &&
                 offer.expiresAt > offer.consentedAt)
             val canonical = ServiceOffersAndConsent.consentCanonicalPayload(offer, offer.consentedAt)
@@ -45,7 +45,7 @@ data class RelayConsentWithdrawal(
     companion object {
         const val DOMAIN = "meshnet.relay.consent.withdraw.v1"
 
-        fun create(
+        internal fun create(
             identity: com.meshnet.app.MeshDeviceIdentity,
             offer: RelayOffer,
             withdrawnAt: Long
