@@ -28,6 +28,13 @@ class FileDeviceTrustPersistence(
 
     override fun get(deviceId: String): DeviceApproval? = synchronized(lock) { readState()?.approvals?.get(deviceId) }
 
+    override fun delete(deviceId: String): Boolean = synchronized(lock) {
+        if (!RoadmapPrimitives.isIdentifier(deviceId, 64)) return false
+        val state = readState() ?: if (!blobs.exists(STORE_KEY)) State(linkedMapOf(), linkedMapOf()) else return false
+        if (state.approvals.remove(deviceId) == null) return true
+        blobs.writeAtomically(STORE_KEY, encode(state))
+    }
+
     override fun putIfGenerationMatches(record: DeviceApproval, expectedGeneration: Long?): Boolean = synchronized(lock) {
         if (!valid(record)) return false
         val state = readState() ?: if (!blobs.exists(STORE_KEY)) State(linkedMapOf(),linkedMapOf()) else return false
