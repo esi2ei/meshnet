@@ -27,7 +27,7 @@ data class SignedReportTransition(
     companion object {
         const val DOMAIN = "meshnet.report.transition.v1"
 
-        fun create(
+        internal fun create(
             identity: com.meshnet.app.MeshDeviceIdentity,
             reportId: String,
             expectedState: ReportState,
