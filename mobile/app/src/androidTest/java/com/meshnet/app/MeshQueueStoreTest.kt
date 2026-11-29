@@ -29,12 +29,14 @@ class MeshQueueStoreTest {
 
     @Test
     fun authenticatedReceiptRetiresMessageButKeepsReceiptQueuedUntilPeerAcceptsIt() {
-        val message = frame("message_01", MeshFrame.KIND_MESSAGE)
-        val receipt = frame("receipt_01", MeshFrame.KIND_ACK, "message_01")
+        val message = frame("message_01", MeshFrame.KIND_MESSAGE).copy(destination = "destination_01")
+        val receipt = frame("receipt_01", MeshFrame.KIND_ACK, "message_01").copy(origin = "destination_01")
+        store.recordDestination(message.id, "destination_01")
 
         assertTrue(store.enqueue(message.encode()))
         assertTrue(store.enqueue(receipt.encode()))
-        assertEquals(1, store.acknowledge("message_01"))
+        assertTrue(store.receiptMatches(message.id, receipt.origin))
+        assertEquals(1, store.acknowledge(message.id, receipt.origin))
         assertFalse(store.containsFrame(message.encode()))
 
         val pending = store.pending().map { MeshFrame.decode(it) }
@@ -247,7 +249,7 @@ class MeshQueueStoreTest {
         store.recordDestination("directed_message_01", "destination_01")
         assertFalse(store.receiptMatches("directed_message_01", "attacker_01"))
         assertTrue(store.receiptMatches("directed_message_01", "destination_01"))
-        assertEquals(1, store.acknowledge("directed_message_01"))
+        assertEquals(1, store.acknowledge("directed_message_01", "destination_01"))
         // Once the directed target record is retired, no later receipt may be trusted.
         assertFalse(store.receiptMatches("directed_message_01", "attacker_01"))
     }
@@ -261,6 +263,110 @@ class MeshQueueStoreTest {
         // intended recipient set or prove delivery to every group member.
         assertFalse(store.receiptMatches("group_message_01", "any_group_member"))
         assertEquals(1, store.pending().size)
+    }
+
+    @Test
+    fun staleDirectedTargetCannotAuthorizeOrRetireQueuedBroadcast() {
+        val broadcast = frame("group_message_stale_target_01", MeshFrame.KIND_MESSAGE)
+        assertTrue(store.enqueue(broadcast.encode()))
+        // The public writer itself must refuse to attach a directed destination to a broadcast.
+        store.recordDestination(broadcast.id, "attacker_01")
+        // Simulate a stale/corrupt row that predates the guard or was written externally.
+        store.writableDatabase.insertOrThrow("directed_targets", null, ContentValues().apply {
+            put("message_id", broadcast.id)
+            put("destination", "attacker_01")
+            put("created_at", System.currentTimeMillis())
+        })
+
+        assertFalse(store.receiptMatches(broadcast.id, "attacker_01"))
+        assertEquals(0, store.acknowledge(broadcast.id, "attacker_01"))
+        assertTrue(store.pending().any { MeshFrame.decode(it).id == broadcast.id })
+    }
+
+    @Test
+    fun conflictingDestinationMarkerIsNotSilentlyReplaced() {
+        val directed = frame("directed_message_conflicting_target_01", MeshFrame.KIND_MESSAGE)
+            .copy(destination = "new_target_01")
+        store.recordDestination(directed.id, "old_target_01")
+        store.recordDestination(directed.id, "new_target_01")
+        assertTrue(store.enqueue(directed.encode()))
+
+        // A disagreement between the pre-send target marker and durable frame is
+        // treated as corruption/conflict, not silently rewritten into a valid ACK.
+        assertFalse(store.receiptMatches(directed.id, "new_target_01"))
+        assertEquals(0, store.acknowledge(directed.id, "new_target_01"))
+        assertTrue(store.pending().any { MeshFrame.decode(it).id == directed.id })
+    }
+
+    @Test
+    fun queuedDirectedFrameStillRequiresItsExactDestination() {
+        val directed = frame("directed_message_ack_guard_01", MeshFrame.KIND_MESSAGE)
+            .copy(destination = "destination_ack_guard")
+        assertTrue(store.enqueue(directed.encode()))
+        assertFalse(store.receiptMatches(directed.id, "attacker_ack_guard"))
+        assertTrue(store.receiptMatches(directed.id, "destination_ack_guard"))
+        // The SQLite deletion boundary independently rechecks the authenticated ACK origin.
+        assertEquals(0, store.acknowledge(directed.id, "attacker_ack_guard"))
+        assertTrue(store.pending().any { MeshFrame.decode(it).id == directed.id })
+        assertEquals(1, store.acknowledge(directed.id, "destination_ack_guard"))
+        assertFalse(store.pending().any { MeshFrame.decode(it).id == directed.id })
+    }
+
+    @Test
+    fun globalBridgeQueueIsDurableIdempotentAndRejectsConflictingMessageIds() {
+        val group = "a".repeat(64)
+        val now = System.currentTimeMillis()
+        val payload = "encrypted-global-frame".toByteArray(Charsets.UTF_8)
+        val expiry = now + 60_000L
+
+        assertTrue(store.enqueueGlobalBridgeMessage("bridge_msg_001", group, null, "FRAME", payload, expiry, now))
+        assertTrue(store.enqueueGlobalBridgeMessage("bridge_msg_001", group, null, "FRAME", payload.copyOf(), expiry, now))
+        assertTrue(store.enqueueGlobalBridgeMessage("bridge_msg_001", group, null, "FRAME", "different".toByteArray(), expiry + 1L, now))
+        assertEquals(1, store.globalBridgePendingCount(group, now))
+        assertArrayEquals(payload, store.pendingGlobalBridgeMessages(group, now = now).single().payload)
+        assertTrue(store.noteGlobalBridgeAttempt("bridge_msg_001"))
+        assertEquals(1, store.pendingGlobalBridgeMessages(group, now = now).single().attempts)
+        assertTrue(store.completeGlobalBridgeMessage("bridge_msg_001"))
+        assertEquals(0, store.globalBridgePendingCount(group, now))
+    }
+
+    @Test
+    fun globalBridgeQueueAndReplayMarkersSurviveStoreReopen() {
+        val group = "d".repeat(64)
+        val now = System.currentTimeMillis()
+        val payload = "durable-global-envelope".toByteArray(Charsets.UTF_8)
+        assertTrue(store.enqueueGlobalBridgeMessage(
+            "bridge_msg_reopen_01", group, "0123456789abcdefghij", "FRAME", payload, now + 60_000L, now
+        ))
+        assertTrue(store.markGlobalBridgeSeen(group, "frame_global_reopen", now, now + 60_000L))
+
+        store.close()
+        store = MeshQueueStore(ApplicationProvider.getApplicationContext<Context>())
+
+        assertArrayEquals(payload, store.pendingGlobalBridgeMessages(group, now = now).single().payload)
+        assertTrue(store.hasGlobalBridgeSeen(group, "frame_global_reopen", now))
+    }
+
+    @Test
+    fun globalBridgeReplayMarkersArePersistentAndExpire() {
+        val group = "b".repeat(64)
+        val now = System.currentTimeMillis()
+        assertTrue(store.markGlobalBridgeSeen(group, "frame_global_001", now, now + 1_000L))
+        assertTrue(store.hasGlobalBridgeSeen(group, "frame_global_001", now + 500L))
+        assertFalse(store.markGlobalBridgeSeen(group, "frame_global_001", now + 500L, now + 1_000L))
+        assertFalse(store.hasGlobalBridgeSeen(group, "frame_global_001", now + 1_001L))
+    }
+
+    @Test
+    fun globalBridgeOutboxExpiresRowsWithoutExpandingBeyondConfiguredLifetime() {
+        val group = "c".repeat(64)
+        val now = System.currentTimeMillis()
+        assertFalse(store.enqueueGlobalBridgeMessage(
+            "bridge_msg_002", group, null, "FRAME", byteArrayOf(1), now, now
+        ))
+        assertFalse(store.enqueueGlobalBridgeMessage(
+            "bridge_msg_003", group, null, "FRAME", byteArrayOf(1), now + 8L * 24L * 60L * 60L * 1000L, now
+        ))
     }
 
     @Test

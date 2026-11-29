@@ -1,0 +1,11 @@
+{$MESHNET_PUBLIC_DOMAIN:localhost} {
+    tls internal
+    encode zstd gzip
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        Permissions-Policy "camera=(self), microphone=(self)"
+        -Server
+    }
+    reverse_proxy control-plane:8080
+}

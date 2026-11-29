@@ -13,8 +13,8 @@ internal class MeshRouter(
     private val hasReceived: (String) -> Boolean,
     /** Atomically persists the received frame ID; true means it was already seen. */
     private val markReceived: (String, Long) -> Boolean,
-    /** Removes the original group message after an authenticated group receipt. */
-    private val acknowledge: (String) -> Int,
+    /** Retires a directed v6 message only after an authenticated ACK from its exact destination. */
+    private val acknowledge: (String, String) -> Int,
     /** Returns true when an authenticated plaintext payload is consumed by an application protocol. */
     private val onPayload: (String) -> Boolean = { false },
     private val onFramePayload: (String, String) -> Boolean = { _, _ -> false },
@@ -30,7 +30,11 @@ internal class MeshRouter(
     private val validateAcknowledgement: (String, String) -> Boolean = { _, _ -> false },
     private val recordDestination: (String, String) -> Unit = { _, _ -> },
     private val forgetDestination: (String) -> Unit = {},
-    private val identity: MeshDeviceIdentity? = null
+    private val identity: MeshDeviceIdentity? = null,
+    /** Additional app-level authorization after encryption and the origin device signature verify. */
+    private val authorizeInboundFrame: (MeshFrame, String, String?) -> Boolean = { _, _, _ -> true },
+    /** Receives authenticated app-control payloads with the physical ingress peer for route learning. */
+    private val onAuthenticatedControlPayload: (String, String, String?) -> Boolean = { _, _, _ -> false }
 ) {
     private val seen = LinkedHashSet<String>()
     private val displayed = LinkedHashSet<String>()
@@ -110,25 +114,29 @@ internal class MeshRouter(
             return false
         }
         markReceived(id, createdAt)
-        onMessage(if (destination == null) "Message encrypted and queued; waiting for a group receipt" else "Directed message encrypted and queued for $destination")
+        onMessage(if (destination == null) "Message encrypted and queued; per-member group delivery confirmation is not available yet" else "Directed message encrypted and queued for $destination")
         return true
     }
 
     @Synchronized
-    fun receive(bytes: ByteArray, viaPeer: String? = null) {
+    fun receive(bytes: ByteArray, viaPeer: String? = null): Boolean {
         val frame = try { MeshFrame.decode(bytes) } catch (error: Exception) {
             onMessage("Rejected malformed frame: ${error.message}")
-            return
+            return false
         }
         val plaintext = try {
             crypto.decrypt(frame.nonce, frame.ciphertext, MeshFrame.aad(frame))
         } catch (_: Exception) {
             onMessage("Rejected frame: authentication failed")
-            return
+            return false
         }
         if (identity != null && !MeshDeviceIdentity.verify(frame, plaintext)) {
             onMessage("Rejected frame: device identity signature is missing or invalid")
-            return
+            return false
+        }
+        if (!authorizeInboundFrame(frame, plaintext, viaPeer)) {
+            onMessage("Rejected frame: sender is not authorized by the current group membership")
+            return false
         }
 
         // The hop list is mutable by any holder of the shared group key; it is not a path proof.
@@ -143,57 +151,60 @@ internal class MeshRouter(
                 if (frame.kind == MeshFrame.KIND_EPHEMERAL) relayDirectedEphemeral(frame, plaintext, viaPeer)
                 else relayDirected(frame, plaintext, viaPeer)
             }
-            return
+            return true
         }
 
         if (frame.kind == MeshFrame.KIND_EPHEMERAL) {
             // Media is best-effort: no durable replay cache, chat display, or group ACK.
             if (frame.origin == nodeId) {
                 remember(seen, frame.id)
-                return
+                return true
             }
             val duplicate = frame.id in seen
             remember(seen, frame.id)
-            if (!duplicate) onEphemeralPayload(frame.origin, plaintext)
+            if (!duplicate) {
+                val consumed = onAuthenticatedControlPayload(frame.origin, plaintext, viaPeer)
+                if (!consumed) onEphemeralPayload(frame.origin, plaintext)
+            }
             if (rememberBestRoute(frame)) relayIfNeeded(frame, plaintext, viaPeer)
-            return
+            return true
         }
 
         if (frame.kind == MeshFrame.KIND_ACK) {
             if (frame.origin == nodeId) {
                 markReceived(frame.id, frame.createdAt)
                 remember(seen, frame.id)
-                return
+                return true
             }
             if (frame.id in seen || hasReceived(frame.id)) {
                 if (rememberBestRoute(frame)) relayIfNeeded(frame, plaintext, viaPeer)
-                return
+                return true
             }
-            val target = frame.ackFor ?: return
+            val target = frame.ackFor ?: return false
             if (!validateAcknowledgement(target, frame.origin)) {
                 onMessage("Rejected receipt for directed message $target from unexpected device ${frame.origin}")
-                return
+                return false
             }
-            val removed = acknowledge(target)
+            val removed = acknowledge(target, frame.origin)
             if (rememberBestRoute(frame)) relayIfNeeded(frame, plaintext, viaPeer)
             markReceived(frame.id, frame.createdAt)
             remember(seen, frame.id)
-            if (removed > 0) onMessage("Group receipt received for message $target")
-            return
+            if (removed > 0) onMessage("Directed delivery receipt received for message $target")
+            return true
         }
 
         if (frame.id in seen || hasReceived(frame.id)) {
             // Retry both paths: an earlier receipt or relay may have been queued while no peer was connected.
             if (frame.origin != nodeId) sendReceipt(frame.id, frame.origin)
             if (rememberBestRoute(frame)) relayIfNeeded(frame, plaintext, viaPeer)
-            return
+            return true
         }
 
         if (frame.origin == nodeId) {
             // Never treat our own frame returning through a relay as a remote delivery receipt.
             markReceived(frame.id, frame.createdAt)
             remember(seen, frame.id)
-            return
+            return true
         }
 
         val handled = onFramePayload(frame.origin, plaintext) || onPayload(plaintext)
@@ -206,8 +217,9 @@ internal class MeshRouter(
         sendReceipt(frame.id, frame.origin)
         if (rememberBestRoute(frame)) relayIfNeeded(frame, plaintext, viaPeer)
 
-        if (markReceived(frame.id, frame.createdAt)) return
+        if (markReceived(frame.id, frame.createdAt)) return true
         remember(seen, frame.id)
+        return true
     }
 
     private fun sendReceipt(messageId: String, destination: String) {

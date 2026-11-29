@@ -39,6 +39,16 @@ abstract class BundleWebDashboard : DefaultTask() {
 // Runtime code serves the bundled assets through AndroidX WebViewAssetLoader; no hosted website is required.
 val repositoryRoot = rootProject.projectDir.parentFile
 val bundledWebAssets = layout.buildDirectory.dir("generated/meshnet-web-assets")
+val nativeE2eeJniLibs = layout.buildDirectory.dir("generated/meshnet-jniLibs")
+val buildNativeE2ee = tasks.register<Exec>("buildMeshnetE2eeNative") {
+    group = "build"
+    description = "Build audited vodozemac Olm/Megolm JNI libraries for Android ABIs."
+    workingDir(repositoryRoot.resolve("mobile/native/meshnet-e2ee"))
+    commandLine("bash", repositoryRoot.resolve("mobile/native/scripts/build-android.sh").absolutePath,
+        nativeE2eeJniLibs.get().asFile.absolutePath)
+    inputs.files(fileTree(repositoryRoot.resolve("mobile/native/meshnet-e2ee")))
+    outputs.dir(nativeE2eeJniLibs)
+}
 val npmExecutable = if (System.getProperty("os.name").lowercase().contains("windows")) "npm.cmd" else "npm"
 
 val buildWebDashboard = tasks.register<Exec>("buildWebDashboard") {
@@ -107,7 +117,10 @@ val validateMeshnetReleaseSigning = tasks.register("validateMeshnetReleaseSignin
     }
 }
 
-tasks.named("preBuild").configure { dependsOn(bundleWebDashboard) }
+tasks.named("preBuild").configure {
+    dependsOn(bundleWebDashboard)
+    dependsOn(buildNativeE2ee)
+}
 
 tasks.configureEach {
     val releasePackagingTask = name.contains("Release", ignoreCase = true) &&
@@ -129,6 +142,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
     }
 
     signingConfigs {
@@ -151,6 +165,27 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    sourceSets.getByName("main").jniLibs.srcDir(nativeE2eeJniLibs)
+
+    packaging {
+        resources {
+            excludes += setOf("libsignal_jni*.dylib", "signal_jni*.dll")
+        }
+    }
+
+}
+
+// Roadmap work products are real source files, not a display-only archive. Keep the
+// implementation package isolated from legacy production classes; tests compile only
+// into androidTest and never enter the release APK.
+val roadmapSourceDirectory = repositoryRoot.resolve("roadmap-scaffold")
+android.sourceSets.getByName("main").java.apply {
+    srcDir(roadmapSourceDirectory)
+    exclude("**/tests/**", "**/*Test.kt", "**/*Tests.kt")
+}
+android.sourceSets.getByName("androidTest").java.apply {
+    srcDir(roadmapSourceDirectory)
+    include("**/tests/**", "**/*Test.kt", "**/*Tests.kt")
 }
 
 kotlin {
@@ -159,10 +194,27 @@ kotlin {
     }
 }
 
+val enableSignalProtocol = providers.gradleProperty("meshnet.enableSignalProtocol").orNull == "true"
+val acceptSignalAgpl = providers.gradleProperty("meshnet.acceptSignalAgpl").orNull == "true"
+if (enableSignalProtocol && !acceptSignalAgpl) {
+    throw GradleException("Signal Protocol integration is AGPLv3; set -Pmeshnet.acceptSignalAgpl=true only after legal review.")
+}
+
 dependencies {
+    implementation("androidx.annotation:annotation:1.9.1")
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.2.1")
+    // WebRTC media plane; signalling and TURN credentials are provided by MeshNet infra.
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Signal is deliberately opt-in: both Android and client artifacts are required and
+    // AGPLv3 implications must be accepted by the project owner before bundling.
+    if (enableSignalProtocol) {
+        implementation("org.signal:libsignal-android:0.86.5")
+        implementation("org.signal:libsignal-client:0.86.5")
+    }
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("junit:junit:4.13.2")
 }

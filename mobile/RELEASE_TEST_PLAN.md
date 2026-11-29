@@ -22,7 +22,7 @@ The `MeshNet CI` workflow builds the Android debug APK, verifies its debug signa
 
 ## 3. Local toolchain and build
 
-Use JDK 17, Android SDK Platform 36, Android Gradle Plugin 8.9.1, Kotlin Gradle Plugin 2.2.21, and Gradle 8.13 for the CI-equivalent build.
+Use the active versions declared by `mobile/app/build.gradle.kts`, `mobile/build.gradle.kts`, `mobile/gradle/wrapper/gradle-wrapper.properties` and `OFFLINE_DEPENDENCIES.md`: JDK 17+, Android SDK Platform 37 (compile SDK), Android Gradle Plugin 9.1.1, Kotlin Gradle Plugin 2.4.21, Gradle 9.3.1, and Node.js 22+. The Android target SDK remains API 36. Do not use the superseded toolchain versions from older release-test notes.
 
 From `mobile/`:
 
@@ -88,7 +88,7 @@ Test with files of 1 byte, a few hundred bytes, exactly/around a chunk boundary,
 - Remove the receiving peer's route or interrupt the active transport while traffic is flowing. Confirm that a packet the mesh does not fully accept increments the cumulative VPN packet-drop diagnostic and that repeated reports are rate-limited (at most one event per five seconds).
 - Restore the route and retry the application transfer. Record whether the application protocol recovers; do not assume the VPN itself retransmits UDP or that a reported packet was delivered.
 - Verify that the diagnostic count is cumulative for the current VPN reader session and that stopping/restarting the VPN starts a fresh session count.
-- **Current limitation:** this diagnostic reports rejected packets but does not add a durable queue, backpressure to the originating socket, fragment retry, or packet retransmission. Unaccepted traffic may still be lost. The end-to-end VPN delivery/recovery gate remains open until bounded queuing, retry/expiry semantics, and physical-device evidence are implemented and reviewed.
+- **Current source boundary:** the overlay has a bounded group-scoped, Android Keystore AES-GCM SQLite retry queue (32 packets, 64 KiB aggregate encoded state, 1,500 bytes per packet, four total attempts and 15-second age), receiver ACKs, duplicate suppression and one retry dispatch per service tick. Initial send/retry claims are persisted before network I/O and ACK removal is committed before dropping the in-memory pending row. This is short-lived best-effort overlay retry, not TCP reliability or proof of remote application acceptance. The pure-JVM codec/policy tests pass locally; Android SQLite/Keystore process-death, reboot, clock-change, OEM background restrictions and physical-device loss/reordering/relay-churn tests remain pending. Validate queue pressure, missing-fragment recovery, ACK loss, duplicate suppression, expiry and process/service recreation with the test matrix below.
 
 ## 8. Solana Devnet wallet transfer
 

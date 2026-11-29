@@ -109,7 +109,7 @@ internal class MeshMembershipSyncProtocol(
             "H" -> {
                 if (fields.size != 4 || !isStoreId(fields[3])) return true
                 val remoteStoreId = fields[3]
-                val cursor = store.syncCursor(origin, remoteStoreId)
+                val cursor = store.syncCursor(groupId, origin, remoteStoreId)
                 val previous = pendingRequests[origin]
                 if (previous != null && previous.storeId != remoteStoreId) clearPeerState(origin)
                 requestPage(origin, remoteStoreId, cursor, now)
@@ -136,7 +136,7 @@ internal class MeshMembershipSyncProtocol(
                     (hasMore && eventCount == 0)) return true
                 val pending = pendingRequests[origin] ?: return true
                 if (pending.storeId != remoteStoreId || pending.cursor != cursor ||
-                    store.syncCursor(origin, remoteStoreId) != cursor) return true
+                    store.syncCursor(groupId, origin, remoteStoreId) != cursor) return true
 
                 val key = pageKey(origin, cursor)
                 val existing = pages[key]
@@ -309,7 +309,7 @@ internal class MeshMembershipSyncProtocol(
         if (page.completedTokens.size != page.expectedEvents ||
             page.completedTokens.values.toSet().size != page.expectedEvents ||
             (page.expectedEvents > 0 && page.completedTokens.values.maxOrNull() != page.nextCursor)) return
-        store.advanceSyncCursor(origin, page.storeId, page.nextCursor)
+        store.advanceSyncCursor(groupId, origin, page.storeId, page.nextCursor)
         pages.remove(key)
         completedEventsByPage.remove(key)
         completedAtByPage.remove(key)

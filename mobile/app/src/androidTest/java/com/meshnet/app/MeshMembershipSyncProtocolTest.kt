@@ -21,6 +21,7 @@ class MeshMembershipSyncProtocolTest {
     private val senderDatabase = "meshnet-membership-sender-test.db"
     private val receiverDatabase = "meshnet-membership-receiver-test.db"
     private val legacyDatabase = "meshnet-membership-legacy-v1-test.db"
+    private val legacyV2Database = "meshnet-membership-legacy-v2-test.db"
 
     private data class Packet(val from: String, val payload: String)
 
@@ -30,6 +31,7 @@ class MeshMembershipSyncProtocolTest {
         context.deleteDatabase(senderDatabase)
         context.deleteDatabase(receiverDatabase)
         context.deleteDatabase(legacyDatabase)
+        context.deleteDatabase(legacyV2Database)
         senderStore = MeshGroupMembershipStore(context, senderDatabase)
         receiverStore = MeshGroupMembershipStore(context, receiverDatabase)
         sender = MeshDeviceIdentity.generateEphemeral()
@@ -44,6 +46,7 @@ class MeshMembershipSyncProtocolTest {
         context.deleteDatabase(senderDatabase)
         context.deleteDatabase(receiverDatabase)
         context.deleteDatabase(legacyDatabase)
+        context.deleteDatabase(legacyV2Database)
     }
 
     @Test
@@ -70,12 +73,62 @@ class MeshMembershipSyncProtocolTest {
     }
 
     @Test
-    fun peerCursorIsScopedToRemoteStoreAndNeverMovesBackward() {
+    fun peerCursorIsScopedToGroupAndRemoteStoreAndNeverMovesBackward() {
         val remoteStoreId = senderStore.storeId()
-        receiverStore.advanceSyncCursor(sender.nodeId, remoteStoreId, 25L)
-        receiverStore.advanceSyncCursor(sender.nodeId, remoteStoreId, 10L)
-        assertEquals(25L, receiverStore.syncCursor(sender.nodeId, remoteStoreId))
-        assertEquals(0L, receiverStore.syncCursor(sender.nodeId, "f".repeat(24)))
+        receiverStore.advanceSyncCursor(group, sender.nodeId, remoteStoreId, 25L)
+        receiverStore.advanceSyncCursor(group, sender.nodeId, remoteStoreId, 10L)
+        assertEquals(25L, receiverStore.syncCursor(group, sender.nodeId, remoteStoreId))
+        assertEquals(0L, receiverStore.syncCursor(group, sender.nodeId, "f".repeat(24)))
+    }
+
+    @Test
+    fun peerCursorIsIsolatedByGroupAndNeverMovesBackward() {
+        val remoteStoreId = senderStore.storeId()
+        val otherGroup = "c".repeat(64)
+        receiverStore.advanceSyncCursor(group, sender.nodeId, remoteStoreId, 25L)
+        receiverStore.advanceSyncCursor(group, sender.nodeId, remoteStoreId, 10L)
+        receiverStore.advanceSyncCursor(otherGroup, sender.nodeId, remoteStoreId, 3L)
+
+        assertEquals(25L, receiverStore.syncCursor(group, sender.nodeId, remoteStoreId))
+        assertEquals(3L, receiverStore.syncCursor(otherGroup, sender.nodeId, remoteStoreId))
+    }
+
+    @Test
+    fun versionTwoUnscopedCursorIsQuarantinedAndDoesNotSkipGroupHistory() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val remoteStoreId = "d".repeat(24)
+        val legacy = SQLiteDatabase.openOrCreateDatabase(context.getDatabasePath(legacyV2Database), null)
+        try {
+            legacy.execSQL("CREATE TABLE membership_events (group_id TEXT NOT NULL, event_id TEXT NOT NULL, member_id TEXT NOT NULL, public_key TEXT NOT NULL, counter INTEGER NOT NULL, event_type TEXT NOT NULL, created_at INTEGER NOT NULL, signature TEXT NOT NULL, encoded TEXT NOT NULL, PRIMARY KEY(group_id, event_id))")
+            legacy.execSQL("CREATE TABLE membership_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
+            legacy.insertOrThrow("membership_meta", null, ContentValues().apply {
+                put("key", "store_id"); put("value", "e".repeat(24))
+            })
+            legacy.execSQL("CREATE TABLE membership_sync_cursors (peer_id TEXT PRIMARY KEY NOT NULL, remote_store_id TEXT NOT NULL, cursor INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
+            legacy.insertOrThrow("membership_sync_cursors", null, ContentValues().apply {
+                put("peer_id", sender.nodeId); put("remote_store_id", remoteStoreId)
+                put("cursor", 77L); put("updated_at", 123L)
+            })
+            legacy.version = 2
+        } finally { legacy.close() }
+
+        val upgraded = MeshGroupMembershipStore(context, legacyV2Database)
+        try {
+            assertEquals(0L, upgraded.syncCursor(group, sender.nodeId, remoteStoreId))
+            assertEquals(0L, upgraded.syncCursor("c".repeat(64), sender.nodeId, remoteStoreId))
+            val quarantined = upgraded.writableDatabase.rawQuery(
+                "SELECT cursor, reason FROM membership_sync_cursors_quarantine WHERE peer_id = ? AND remote_store_id = ?",
+                arrayOf(sender.nodeId, remoteStoreId)
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                cursor.getLong(0) to cursor.getString(1)
+            }
+            assertEquals(77L, quarantined.first)
+            assertTrue(quarantined.second.contains("no group scope"))
+        } finally {
+            upgraded.close()
+            context.deleteDatabase(legacyV2Database)
+        }
     }
 
     @Test
@@ -104,7 +157,7 @@ class MeshMembershipSyncProtocolTest {
 
         assertEquals(130, receiverStore.events(group).size)
         assertEquals((1L..130L).toList(), receiverStore.events(group).map { it.counter })
-        assertTrue(receiverStore.syncCursor(sender.nodeId, senderStore.storeId()) > 0L)
+        assertTrue(receiverStore.syncCursor(group, sender.nodeId, senderStore.storeId()) > 0L)
 
         // A fresh protocol instance simulates process recreation. The durable cursor means
         // the responder returns an empty final page instead of replaying the full history.
@@ -143,8 +196,8 @@ class MeshMembershipSyncProtocolTest {
         assertEquals(2, receiverStore.events(group).size)
         assertTrue(senderStore.events(group).any { it.memberId == receiver.nodeId })
         assertTrue(receiverStore.events(group).any { it.memberId == sender.nodeId })
-        assertTrue(senderStore.syncCursor(receiver.nodeId, receiverStore.storeId()) > 0L)
-        assertTrue(receiverStore.syncCursor(sender.nodeId, senderStore.storeId()) > 0L)
+        assertTrue(senderStore.syncCursor(group, receiver.nodeId, receiverStore.storeId()) > 0L)
+        assertTrue(receiverStore.syncCursor(group, sender.nodeId, senderStore.storeId()) > 0L)
     }
 
     @Test
@@ -169,7 +222,7 @@ class MeshMembershipSyncProtocolTest {
         response.drop(1).reversed().forEach { receiverProtocol.accept(sender.nodeId, it) }
 
         assertEquals(1, receiverStore.events(group).size)
-        assertTrue(receiverStore.syncCursor(sender.nodeId, senderStore.storeId()) > 0L)
+        assertTrue(receiverStore.syncCursor(group, sender.nodeId, senderStore.storeId()) > 0L)
     }
 
     @Test
@@ -203,7 +256,7 @@ class MeshMembershipSyncProtocolTest {
         }
 
         assertTrue(receiverStore.events(group).isEmpty())
-        assertEquals(0L, receiverStore.syncCursor(sender.nodeId, senderStore.storeId()))
+        assertEquals(0L, receiverStore.syncCursor(group, sender.nodeId, senderStore.storeId()))
     }
 
     @Test
@@ -226,7 +279,7 @@ class MeshMembershipSyncProtocolTest {
             else senderProtocol.accept(receiver.nodeId, packet.payload)
             if (packet.payload.startsWith("~GM2|C|")) break
         }
-        assertEquals(0L, receiverStore.syncCursor(sender.nodeId, senderStore.storeId()))
+        assertEquals(0L, receiverStore.syncCursor(group, sender.nodeId, senderStore.storeId()))
 
         receiverStore.close()
         receiverStore = MeshGroupMembershipStore(
@@ -247,7 +300,7 @@ class MeshMembershipSyncProtocolTest {
 
         assertEquals(70, receiverStore.events(group).size)
         assertEquals((1L..70L).toList(), receiverStore.events(group).map { it.counter })
-        assertTrue(receiverStore.syncCursor(sender.nodeId, senderStore.storeId()) > 0L)
+        assertTrue(receiverStore.syncCursor(group, sender.nodeId, senderStore.storeId()) > 0L)
     }
 
     @Test
@@ -303,7 +356,7 @@ class MeshMembershipSyncProtocolTest {
             assertEquals(listOf(event), upgraded.events(group))
             val storeId = upgraded.storeId()
             assertTrue(storeId.matches(Regex("[a-f0-9]{24}")))
-            assertEquals(0L, upgraded.syncCursor(receiver.nodeId, storeId))
+            assertEquals(0L, upgraded.syncCursor(group, receiver.nodeId, storeId))
         } finally {
             upgraded.close()
             context.deleteDatabase(legacyDatabase)

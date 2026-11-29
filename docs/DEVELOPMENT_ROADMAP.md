@@ -1,10 +1,19 @@
 # MeshNet development roadmap
 
+## Current audited progress — v23 (2026-11-29)
+
+- Last formally reconciled progress baseline: detailed engineering **38/84 (45.2%)** and product acceptance **12/48 (25.0%)**. These percentages have not been re-scored in v23; they are not claims of complete source coverage or release readiness.
+- New focused pure-JVM regression tests: **8 passed, 0 failed** for global-bridge inbox ordering/retry and DNS wire validation. Existing Python source validators passed: 17 bridge checks, 85 live-feature wiring assertions, 38 private-file assertions, 21 E2EE assertions, plus roadmap/SQL/source-bundle checks.
+- The experimental Android v7 sender/receiver path is source-connected behind explicit per-group opt-in, fresh signed peer capability and a complete local membership projection. v6 remains the default; v7 is not release-approved.
+- VPN DNS now requires a validated non-VPN network, refuses raw DNS while Android Private DNS is active, and permits one same-network/same-resolver TCP fallback only for timeout or truncation.
+- Full Android Gradle/JNI compilation, Rust native build, Android SQLite/Keystore Instrumentation and physical-device/multi-region tests were not run in this environment. No release/device success is claimed.
+
+
 This document is the working source of truth for the completion branch. It distinguishes code present in main, CI-verified behavior, work in progress, and gates requiring physical devices or independent reviewers.
 
 ## Branch and delivery policy
 
-- Stable baseline: main at PR #46 squash merge `54765162ad7970de843c1c608268ac3cd5098dc2` (2026-11-28; includes crash-resumable paged membership synchronization).
+- Recorded stable baseline: main after PR #47 at `0c93cfc0500fe751efc52c12d642c9c051f1c74b` (2026-11-29; includes the PR #46 crash-resumable paged membership synchronization). This is historical archive metadata, not a live remote check.
 - Trial artifact only: release/trial-apk (PR #15). Do not put feature work on this branch.
 - PR #46 on `work/membership-sync-pagination` is merged as `54765162ad7970de843c1c608268ac3cd5098dc2` after exact-head CI run #294 passed. The full Android product completion scope remains broader; continue the dependency-ordered roadmap without treating this merge as proof that unrelated product areas are finished.
 - Keep future changes reviewable in dependency-ordered PRs with exact-head checks; never merge automatically or bypass required repository controls.
@@ -17,6 +26,10 @@ This document is the working source of truth for the completion branch. It disti
 - **Device validation required**: must be exercised on physical Android hardware.
 - **External gate**: requires an independent audit, owner-provided credentials, legal/store decision, or deployment evidence.
 - **Not implemented**: do not advertise as available.
+
+## Latest offline source audit (2026-11-29)
+
+`ROADMAP_AUDIT.md` is the archive-level reconciliation of source, tests, build files and this roadmap. It supersedes older point-in-time notes wherever they conflict. MSG-01a (single Outbox transaction for frame + immutable snapshot + recipient rows) and paged crash-resumable membership synchronization are present. The service now sends/accepts signed capability previews and supports an experimental v7 application path when per-group opt-in, complete local membership and fresh signed peer profiles are present. v6 remains the default; v7 payloads still use a shared group key and are not release-approved E2E. The audit is offline; GitHub PR/branch state is not revalidated.
 
 ## Baseline already in main
 
@@ -45,10 +58,12 @@ This document is the working source of truth for the completion branch. It disti
 ### NET-02 — DNS upstream correctness
 
 - [x] Bind upstream UDP DNS socket to the selected non-VPN Android Network.
-- [x] Connect the socket to the selected DNS server and validate transaction ID / response flag.
-- [x] Add tests for malformed, mismatched and non-response packets.
-- [ ] Validate private DNS, captive portals, multi-network devices and OEM network transitions.
-- [ ] Decide whether TCP DNS fallback is in scope; it is currently unsupported.
+- [x] Connect the socket to a validated non-VPN Android Network and its configured DNS server.
+- [x] Fail closed while Android Private DNS is active; unvalidated/captive-portal networks are not used.
+- [x] Validate transaction ID, response/opcode flags and exact question name/type/class.
+- [x] Add one bounded TCP fallback for UDP timeout or a valid truncated response; revalidate the same Network and resolver before retry.
+- [x] Add pure-JVM regression tests for exact DNS question, malformed/compressed question, response flags and truncation policy.
+- [ ] Validate Private DNS/captive-portal behavior and network transitions on physical OEM devices; static source and JVM tests are not OS behavior evidence.
 
 ### NET-03 — VPN lifecycle and failure handling
 
@@ -60,10 +75,16 @@ This document is the working source of truth for the completion branch. It disti
 
 ### NET-04 — Packet plane reliability and limits
 
-- [ ] Test packet sizes 1 byte, MTU-1, MTU, oversized, malformed headers, invalid checksums and truncated UDP frames.
-- [ ] Add bounded retry/back-pressure or clearly document best-effort loss semantics.
+- [x] Add instrumentation regression source for 1-byte, MTU-1, MTU, oversized, malformed-header, invalid-checksum and truncated DNS/UDP packet boundaries.
+- [ ] Execute the packet-boundary suite on a configured Android SDK/emulator and supported API levels.
+- [x] Add bounded packet retry/ACK, duplicate suppression, expiry and queue back-pressure; retry work is capped per service tick.
+- [x] Persist pending outbound packets through the active group's Android Keystore AES-GCM SQLite blob namespace, committing initial send/retry claims before network I/O and ACK removal before dropping in-memory state.
+- [x] Validate the durable queue with a versioned codec, per-packet/aggregate bounds, fragment binding, canonical unpadded Base64, duplicate-ID rejection and fail-closed corruption/write handling.
+- [x] Add pure-JVM regression coverage for durable queue round-trip, TTL cleanup, corruption, fragment identity, capacity, time bounds and failed writes; 106 pure-JVM test methods passed in the v16 offline harness; this is not Android Instrumentation.
+- [x] Document the actual boundary: a short bounded retry survives process/service recreation while the encrypted queue and group key remain available; it is still best-effort, expires after 15 seconds and does not guarantee delivery.
 - [ ] Add destination-aware route expiry/measurement and loop prevention tests.
-- [ ] Test fragment duplicates, conflicting duplicates, incomplete assembly expiry and sender abuse.
+- [x] Add instrumentation cases for duplicate fragments, conflicting duplicate rejection, incomplete assembly expiry, empty/oversized fragments and ACK/retry behavior.
+- [ ] Add sender-flood/assembly-exhaustion abuse tests and execute the fragment suite on Android.
 - [ ] Record measured throughput, latency, memory and CPU with three physical devices.
 
 ### SEC-01 — Device trust and session security
@@ -75,19 +96,30 @@ This document is the working source of truth for the completion branch. It disti
 - [x] Local append-only per-member receipt evidence with signed ACCEPTED/DELIVERED/READ states, snapshot binding, recipient/key validation, idempotent retries, monotonic state and bounded transactional SQLite persistence.
 - [x] Derive a stable domain-separated group ID from the derived group encryption key (without exposing the passphrase); append signed local JOIN on service startup and signed LEAVE on graceful stop; republish JOIN and exchange signed membership events in bounded chunks over v6 ephemeral frames when peers connect.
 - [x] Replace best-effort latest-64 event sync with paged, crash-resumable reconciliation: stable per-install store identity, durable per-peer remote rowid cursor, rowid-bound page events, bounded chunk assembly, idempotent event persistence, and foreground-service retry after packet loss/restart. Merged in PR #46; exact-head run #294 passed Node 22, Android debug APK assembly/signature verification and focused API 36 instrumentation. Full Android instrumentation was skipped; physical-device convergence remains required.
-- [ ] Bind membership events, immutable delivery snapshots and per-member receipts into protocol-v7 frames; integrate delivery snapshots/receipts with router/outbox/UI and atomically persist the original message with its snapshot. The local databases are not encrypted at rest and do not provide a globally authoritative roster.
-- [x] Trace the current MSG-01 send/receipt path and persistence boundaries before runtime changes; the findings and safe MSG-01a–e sequence are recorded in [GROUP_DELIVERY_PROTOCOL.md §9](GROUP_DELIVERY_PROTOCOL.md#9-msg-01-implementation-preflight--2026-11-29). The audit confirms that the local delivery ledger is not yet wired into production and that outbox, membership and delivery currently use separate SQLite databases.
+- [x] Scope durable membership-sync cursors by `(groupId, peerId, remoteStoreId)`. Version-2 cursors did not record a group and are quarantined during the v3 database upgrade rather than incorrectly reused; each group safely restarts from cursor zero.
+- [x] Source-connect the experimental v7 sender/receiver path through `AndroidGroupDeliveryRuntime`: explicit per-group opt-in, signed capability readiness, current complete membership projection, durable snapshot/recipient state, and signed per-member receipt progress. Default sends remain v6; v7 remains fail-closed until all recorded ACTIVE members are ready.
+- [ ] Finalize protocol review and prove compatibility/interoperability on real devices; retain the design document's draft status until review is signed off. Membership and delivery stores are locally observed, not a globally authoritative roster; Android build and hardware acceptance remain open.
+- [x] Trace the current MSG-01 send/receipt path and persistence boundaries before runtime changes; findings and the safe MSG-01a–e sequence are recorded in [GROUP_DELIVERY_PROTOCOL.md §9–10](GROUP_DELIVERY_PROTOCOL.md#10-v23-runtime-integration-status--2026-11-29). The outbox and delivery-ledger tables share `meshnet-outbox.db`; the append-only membership journal remains in `meshnet-group-membership.db`.
+- [x] MSG-01a persistence contract: `enqueueGroupMessage` commits the original v6 frame, immutable signed snapshot and recipient rows in one Outbox SQLite transaction. `MeshGroupDeliveryLedger` delegates to the same helper. Instrumentation source covers rollback and restart recovery; runtime router/service integration is not implied.
+- [x] Harden the generic directed-ACK storage boundary: `recordDestination`, `receiptMatches` and `acknowledge(messageId, receiptOrigin)` reject group snapshots/broadcast frames even when stale directed-target metadata exists; the authenticated ACK origin is rechecked against the durable destination inside SQLite. Regression source covers injected stale rows, wrong-origin ACKs and exact-destination unicast behavior. Focused Kotlin type-shape compilation passed with temporary API stubs; Android instrumentation remains unexecuted.
+- [x] Bind signed receipt chronology to the immutable message snapshot: snapshot timestamps beyond the five-minute future-skew window are rejected, and a member receipt timestamp earlier than its snapshot cannot advance delivery. Focused Kotlin type-shape compilation covers the ledger and regression test source; Android instrumentation remains unexecuted.
+- [x] Add signed, expiring, key-bound v6-only capability preview over the authenticated ephemeral overlay, with active-roster validation, per-key lease fingerprint and monotonic issue-time replay protection. This is diagnostic plumbing only and does not advertise v7 readiness.
+- [x] Wire experimental MSG-01c/01d sender/receiver paths into the service: opted-in sends use `AndroidGroupDeliveryRuntime`; received v7 `GROUP_PACKET` and `RECEIPT` chunks are allowed only after local opt-in, fresh signed sender capability and complete membership checks. Default v6 sends and generic v6 ACK behavior remain unchanged; v7 acceptance and cross-device validation are still open.
 - [ ] Design and implement explicit onboarding, fingerprint verification, device approval and revocation.
-- [ ] Integrate an audited session protocol (vodozemac is a candidate only; it is not integrated).
-- [ ] Add per-device ratchets, forward secrecy, secure group key distribution and rotation.
+- [x] Source-integrate pinned vodozemac 0.11.2 through Rust/JNI and the Android E2EE coordinator, including Olm direct sessions and Megolm group key distribution. Native build, two-phone interoperability, recovery semantics and independent cryptographic audit remain pending. `docs/SECURITY_THREAT_MODEL.md` is a source-derived working draft, not an approved threat model.
+- [x] Source-integrate per-device Olm sessions/ratchets, Megolm group-key distribution and roster-bound epoch rotation through pinned vodozemac 0.11.2. Native build, device recovery/rotation tests and independent cryptographic review remain open.
 - [ ] Add downgrade/replay/recovery/interoperability tests and an independent cryptographic review.
 
 ### DATA-01 — Offline library and content sharing
 
 - [x] Explicit publish; content-addressed SHA-256 IDs and metadata.
 - [x] Bounded resumable transfer and integrity verification before promotion.
-- [ ] Add clear group visibility / access warnings and reliable revoke/unpublish semantics.
-- [ ] Evaluate private unicast transfer instead of current group-visible transport.
+- [x] Add explicit group-visibility warning and best-effort, origin-bound catalogue revocation for currently connected peers; offline peers may retain advertisements until the 7-day TTL, and downloaded copies cannot be remotely erased.
+- [x] Persist publication-generation-bound offline-library revocation tombstones; replay them in bounded batches on reconnect over the authenticated ephemeral control channel, with v1 fallback, stale-generation protection and an eight-day retention window (longer than the seven-day remote-advertisement TTL). Per-peer delivery is not acknowledged by this layer.
+- [x] Namespace local/remote catalogues, downloaded blobs and revocation tombstones by a hashed active group ID; add a regression test proving group A content and tombstones are not visible in group B.
+- [ ] Complete the v16 partial source wiring of owner-signed grants and recipient approvals with confirmed human-readable recipient identity, authoritative installed-grant state, semantic per-peer revoke ACK/retry, recipient-side downloaded-copy disclosure and multi-device offline/online tests. The native/WebView UI now offers private publish and per-recipient grant/revoke controls; READ/DOWNLOAD hooks exist in source, while Android and external acceptance remain open.
+- [x] Route requested library responses and file-transfer frames to the authenticated requesting peer; validate directed ACK/cancel origin. This does not establish E2E confidentiality or a full private-file ACL.
+- [x] Clear only the previous group's membership events and sync cursors on group change; explicit credential forgetting clears all membership history and legacy cursor quarantine and rotates the local membership-store ID.
 - [ ] Test crash recovery, interruption, quota pressure, malicious catalogue records and relay changes on hardware.
 
 ### UX-01 — Product usability and disclosure
@@ -160,7 +192,7 @@ This matrix is intentionally conservative. “Partial” means that some code ex
 |---|---|---|---|---|
 | [#17](https://github.com/esi2ei/meshnet/issues/17) | Offline discovery and multi-hop routing | `MeshBleTransport.kt`, `MeshWifiDirectTransport.kt`, `MeshWifiAwareTransport.kt`, `MeshRouter.kt`, `MeshRouteRegistry.kt`, `MeshIpPacketRouter.kt` | Partial | Automatic cross-transport discovery/convergence, authenticated route control plane, loop/resource-abuse tests, physical multi-phone relay and Android background/OEM evidence |
 | [#18](https://github.com/esi2ei/meshnet/issues/18) | Device identity and end-to-end security | `MeshDeviceIdentity.kt`, `MeshCrypto.kt`, `MeshSecretStore.kt`, `SECURITY_AND_ESCROW.md` | Partial; security gate open | Per-device private-session encryption, audited ratchet/forward secrecy, secure group key distribution/rotation, onboarding/fingerprint verification, device export/recovery/revocation, downgrade/replay tests and independent audit |
-| [#19](https://github.com/esi2ei/meshnet/issues/19) | Messaging, groups and multimedia | `MeshRouter.kt`, `MeshQueueStore.kt`, `MeshGroupMembershipStore.kt`, `MeshMembershipSyncProtocol.kt`, `MeshGroupDeliveryLedger.kt`, `MeshFileTransfer.kt`, `MeshLiveVoiceCall.kt`, `PhoneWorkspace.tsx`; signed JOIN/LEAVE log, bounded v6 ephemeral chunk sync, immutable sender-signed snapshots and per-member signed receipt ledger | Partial; PR #46 adds CI-verified paged crash-resumable membership reconciliation over v6 ephemeral frames. Physical convergence remains unverified; snapshots/receipts remain local primitives with no router/outbox/UI integration; no outbox+snapshot atomic transaction, encrypted-at-rest storage or global roster guarantee; broadcast ACK remains fail-closed | Add paged crash-resumable membership reconciliation and stale-roster UX; bind events/snapshots/receipts into protocol v7; integrate receipt transport and verification with router; atomically bind message creation to snapshot/outbox; retire only when every snapshot recipient reaches terminal state; adversarial + 3-device physical tests; also enforce public/group/direct ACLs, private one-to-one/group E2EE, edit history/deletion/expiry, video calls and offline store-and-forward privacy/retention tests |
+| [#19](https://github.com/esi2ei/meshnet/issues/19) | Messaging, groups and multimedia | `MeshRouter.kt`, `MeshQueueStore.kt`, `MeshGroupMembershipStore.kt`, `MeshMembershipSyncProtocol.kt`, `MeshGroupDeliveryLedger.kt`, `MeshFileTransfer.kt`, `MeshLiveVoiceCall.kt`, `PhoneWorkspace.tsx`; signed JOIN/LEAVE log, paged crash-resumable v6 membership sync, `enqueueGroupMessage` atomic frame+snapshot+recipient persistence, signed immutable snapshots and local per-member receipt ledger | Partial. Membership pagination and MSG-01a atomic persistence exist in source; the sender/service still uses generic v6 `outbox.enqueue(frame)` and v6 ACKs. No protocol-v7 receipt transport or Router/service/UI integration; physical convergence remains unverified; local roster is not consensus and sensitive membership/delivery stores are not encrypted at rest. Broadcast ACK remains fail-closed | Specify v7 capability negotiation, frame binding, downgrade/replay policy and v6 interoperability; call `enqueueGroupMessage` from the real sender only with a complete, non-conflicted roster; persist receiver message before signed per-member receipt; route and verify receipts; expose pending/partial/delivered/offline/expired/cancelled UI states; retain message until every snapshot recipient reaches an allowed terminal state; add adversarial cross-layer tests and physical 3+ device validation; also enforce ACLs, private E2EE, edit/delete/expiry, video calls and store-forward privacy/retention |
 | [#20](https://github.com/esi2ei/meshnet/issues/20) | Public-channel governance | No complete governance implementation identified | Not implemented | Deterministic eligibility/quota/voting/quorum/tie/inactivity rules, manager suspension/replacement, Sybil resistance, audit trail and offline governance tests |
 | [#21](https://github.com/esi2ei/meshnet/issues/21) | Reputation and trust | Device-origin signatures are not a reputation system | Not implemented | Verifiable endorsements, abuse-resistant scoring/decay, reports/evidence/right of response/appeal, Sybil and collusion protections, privacy analysis and adversarial tests |
 | [#22](https://github.com/esi2ei/meshnet/issues/22) | Distributed file storage and search | `MeshOfflineLibrary.kt`, `MeshFileTransfer.kt`, `MeshOfflineLibraryTest.kt`; restored missing catalogue serializer after auto-build diagnostics | Partial; group-visible only; current-head build not verified | Private encrypted content and metadata, authorized discovery, bounded multi-hop search, owner quotas/revocation/expiry, encrypted peer backups, crash/recovery and abuse tests |
@@ -244,7 +276,7 @@ The user has confirmed that **all capabilities in the MeshNet requirements are t
 9. **Trust and governance:** abuse-resistant reputation/eligibility, public-channel quotas and elections, manager suspension/replacement, peer arbitration, quorum, evidence privacy, appeal and collusion/Sybil resistance.
 10. **Release readiness:** accessibility/onboarding/recovery, privacy and permission disclosures, physical-device/OEM matrix, performance/battery/thermal measurements, production signing keystore and signed AAB, independent audits, store/legal review and explicit release approval.
 
-### Current verified blockers and work in flight (2026-11-28)
+### Historical verified blockers and work in flight (2026-11-28; superseded by later updates)
 
 - Main baseline: 1958fdc6f53055cd6b904f30aafaab7598ff4130.
 - PR #45 (Android API 37 / AGP 9.1.1 / Gradle 9.3.1 / MWA 2.2.1) is open, non-draft and currently reported mergeable. Its exact head is 17ae04b32e24b75413b32560c9c74328cd67be1f, based on current main. The Node 22 typecheck/production build passed; Android APK/instrumentation job was still **in progress** at the time of this update. The generated dashboard assets path correction is included; do not merge until Android exact-head CI succeeds and head/base/mergeability are revalidated.
@@ -264,9 +296,9 @@ PR #45 was squash-merged after exact-head checks passed on `17ae04b32e24b75413b3
 
 This merge validates the Android toolchain/API 37 + MWA 2.2.1 upgrade and focused emulator test path only. It does not establish physical-device radio interoperability, full instrumentation coverage, production signing, cryptographic audit or release readiness.
 
-### Next implementation priority
+### Next implementation priority at that time (historical; completed by PR #46)
 
-Proceed with **crash-resumable membership synchronization** before integrating group delivery snapshots/receipts. Current `MeshMembershipSyncProtocol` responds with only the latest 64 events and reports partial history; chunks use best-effort ephemeral frames, there is no page cursor/pagination or durable per-peer sync progress, and process death can lose partial chunk assemblies. Build this as a bounded, authenticated, append-only, idempotent paged protocol with persisted per-peer cursors, retransmission/timeouts, replay/conflict handling, and tests for >64 events, out-of-order/lost chunks, duplicate pages, process restart, and two partitioned peers converging to the same roster projection. Preserve explicit non-consensus semantics: no replica may claim a globally authoritative roster.
+The following was the pre-PR-46 priority and is retained only as history: implement crash-resumable paged membership synchronization. This work is now present in source and its PR #46 focused CI passed; physical-device convergence, partition/reconnect behavior and stale-roster UX remain open. Preserve explicit non-consensus semantics: no replica may claim a globally authoritative roster.
 
 
 ## Execution update — PR #46 merged and verified (2026-11-28)
@@ -283,8 +315,8 @@ Proceed with **crash-resumable membership synchronization** before integrating g
 - Current main baseline: `0c93cfc0500fe751efc52c12d642c9c051f1c74b` (PR #47 merged). The workflow now runs the full Android instrumentation suite on pushes to main; PR checks still run the focused API 36 instrumentation path.
 - PR #29 / `work/offline-mesh-completion` remains Draft and non-mergeable; it is 130 commits ahead and 12 behind main. Its 32-file diff is not approved for wholesale integration. Reuse only individually reviewed changes that are absent from main and pass current tests.
 - The existing `MeshGroupDeliveryLedger`, signed recipient snapshots, receipt validation and focused tests are already present in main. Do not recreate them.
-- Next code priority remains MSG-01: define and implement the transaction boundary that binds message creation, immutable recipient snapshot and durable outbox state; then integrate signed per-member receipt frames through router/service and expose delivery progress in UI.
-- Before implementation, inspect message construction call sites, membership freshness guarantees, outbox schema/versioning and the existing ledger API. Tests must cover transaction rollback/crash recovery, duplicate/conflicting receipts, recipients outside the snapshot, late membership changes, queue saturation and migration.
+- MSG-01a subsequently implemented the transaction boundary that binds the original frame, immutable recipient snapshot and recipient rows in one Outbox transaction. Remaining work is protocol-v7 frame binding and production sender/receiver/router/service/UI receipt integration.
+- The preflight led to MSG-01a. The remaining implementation must preserve its transaction owner and cover duplicate/conflicting receipts, recipients outside the snapshot, late membership changes, queue saturation, crash/restart and forward schema evolution.
 - The exact-head PR #47 run `46187307143` succeeded before merge. This does not prove the post-merge full Android suite passed; the merge commit's push workflow must be checked separately.
 - Physical-device BLE/Wi-Fi/VPN tests, independent cryptographic review, production signing, wallet/escrow audit and release/legal gates remain open.
 
@@ -296,3 +328,24 @@ Proceed with **crash-resumable membership synchronization** before integrating g
 - `MeshGroupDeliveryLedger` now delegates to that same helper/database. The initial schema creates delivery tables directly; the project has no previously shipped app release or legacy delivery-database contract, so no old-install database copy migration is included. Future schema evolution uses normal forward SQLite upgrades.
 - Instrumentation coverage added for atomic commit, injected rollback, clean first-run schema and restart recovery. Existing v6 message/ACK behavior is unchanged; protocol/router/UI integration remains a later MSG-01 slice.
 - Android exact-head CI is pending; this item is implemented but not marked verified until that run succeeds.
+
+
+### Offline consolidation follow-up — local source pass
+
+- `MeshQueueStore.clearAll()` now clears the group-delivery receipt events, recipient rows and immutable snapshots in the same transaction as the outbox/replay state. It also clears quarantined outbox and replay evidence when the user explicitly forgets the group credentials.
+- Added `forgettingCredentialsClearsOutboxSnapshotRecipientsAndReceiptEvidence` as an Android instrumentation regression test.
+- Added `tools/verify_source_bundle.py` for network-free structural, JSON and XML validation.
+- This does **not** complete MSG-01 router integration. Generic v6 ACK frames are not signed per-member v7 receipt records; treating them as such would create false delivery claims. Protocol-v7 receipt transport, router/service/UI integration, and physical-device validation remain open.
+- Build prerequisites (Gradle wrapper binary/scripts/distribution, npm lockfile/dependencies, Android SDK/build tools, Gradle caches, Cargo lock/cache/toolchain) remain absent from this offline environment and are not fabricated.
+
+
+## Local offline continuation — 2026-11-29
+
+- Added instrumentation regression cases for the 1500-byte IPv4 MTU boundary, invalid IPv4 length/version/IHL, partial fragment transport failure, and empty/oversized fragments. These tests are source additions only until Android instrumentation is run on a configured SDK/emulator.
+- Confirmed the source validator passes for required source/configuration files, JSON and XML. The validator explicitly does not compile Kotlin or execute Android tests.
+- This checkout has Java 21 and Node 22, but no Gradle executable/wrapper JAR/scripts, Android SDK, npm lockfile/dependency tree, Cargo lockfile or Rust/Anchor toolchain. Therefore no Android/web/Solana build or instrumentation success is claimed from this offline environment.
+- Remaining physical-device, independent crypto/contract audit, production signing, legal/store, and release gates cannot be closed by source edits or emulation alone.
+
+### v13 implementation note — NET-03
+
+A bounded group-scoped encrypted SQLite retry queue was added for outbound VPN IP packets. The router commits before initial dispatch and retries, and commits ACK removal before dropping its in-memory row. The source and pure-JVM codec tests are present; Android Instrumentation and physical process-death/network tests remain acceptance gates. This note does not close NET-03 acceptance or change the project's overall completion ratios.

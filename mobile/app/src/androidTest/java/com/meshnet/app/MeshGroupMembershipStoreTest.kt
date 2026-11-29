@@ -1,5 +1,6 @@
 package com.meshnet.app
 
+import android.content.ContentValues
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
@@ -120,6 +121,51 @@ class MeshGroupMembershipStoreTest {
         )
         assertFalse(event.verify())
         assertTrue(runCatching { store.append(event) }.isFailure)
+    }
+
+    @Test
+    fun clearGroupRemovesOnlyThatGroupsEventsAndSyncCursors() {
+        val identity = MeshDeviceIdentity.generateEphemeral()
+        val otherGroup = "c".repeat(64)
+        val remoteStoreId = "d".repeat(24)
+        assertTrue(store.append(MeshMembershipEvent.create(identity, group, 1, MeshMembershipEvent.JOIN)))
+        assertTrue(store.append(MeshMembershipEvent.create(identity, otherGroup, 1, MeshMembershipEvent.JOIN)))
+        store.advanceSyncCursor(group, identity.nodeId, remoteStoreId, 15L)
+        store.advanceSyncCursor(otherGroup, identity.nodeId, remoteStoreId, 7L)
+        store.writableDatabase.insertOrThrow("membership_sync_cursors_quarantine", null, ContentValues().apply {
+            put("peer_id", identity.nodeId)
+            put("remote_store_id", "f".repeat(24))
+            put("cursor", 99L)
+            put("updated_at", 1L)
+            put("quarantined_at", 2L)
+            put("reason", "legacy test row")
+        })
+        val oldStoreId = store.storeId()
+
+        assertEquals(1, store.clearGroup(group))
+        val quarantinedCount = store.writableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM membership_sync_cursors_quarantine", null
+        ).use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        assertEquals(0, quarantinedCount)
+        assertFalse(oldStoreId == store.storeId())
+        assertTrue(store.events(group).isEmpty())
+        assertEquals(1, store.events(otherGroup).size)
+        assertEquals(0L, store.syncCursor(group, identity.nodeId, remoteStoreId))
+        assertEquals(7L, store.syncCursor(otherGroup, identity.nodeId, remoteStoreId))
+    }
+
+    @Test
+    fun clearAllRemovesMembershipHistoryAndRotatesStoreIdentity() {
+        val identity = MeshDeviceIdentity.generateEphemeral()
+        assertTrue(store.append(MeshMembershipEvent.create(identity, group, 1, MeshMembershipEvent.JOIN)))
+        val oldStoreId = store.storeId()
+        store.advanceSyncCursor(group, identity.nodeId, "e".repeat(24), 9L)
+
+        store.clearAll()
+
+        assertTrue(store.events(group).isEmpty())
+        assertEquals(0L, store.syncCursor(group, identity.nodeId, "e".repeat(24)))
+        assertFalse(oldStoreId == store.storeId())
     }
 
     @Test
