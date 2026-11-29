@@ -192,8 +192,8 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         cls.httpd.shutdown(); cls.httpd.server_close(); cls.thread.join(timeout=2); cls.tmp.cleanup()
 
     def test_end_to_end_service_paths(self):
-        owner,member2,member3=SignedClient(self.base),SignedClient(self.base),SignedClient(self.base)
-        for client in (owner,member2,member3):
+        owner,member2,member3,outsider=(SignedClient(self.base) for _ in range(4))
+        for client in (owner,member2,member3,outsider):
             token=issue_enrollment_token(self.base)
             token_hash=hashlib.sha256(token.encode()).hexdigest()
             self.assertEqual(client.enroll(token)['state'],'ACTIVE')
