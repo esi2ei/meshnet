@@ -1,0 +1,59 @@
+name: Expand uploaded MeshNet v26 archive
+
+on:
+  push:
+    branches:
+      - release/meshnet-v26-offline
+    paths:
+      - .github/workflows/expand-v26-once.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: expand-meshnet-v26-release-branch
+  cancel-in-progress: false
+
+jobs:
+  extract-and-replace:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out target branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: release/meshnet-v26-offline
+          fetch-depth: 0
+
+      - name: Replace branch tree with the uploaded archive contents
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          archive="$GITHUB_WORKSPACE/meshnet-roadmap-infrastructure-v26.zip"
+          test -s "$archive"
+
+          # Refuse unexpected archive layouts or path traversal.
+          if unzip -Z1 "$archive" | grep -Ev '^work_meshnet_v26(/|$)' | grep -q .; then
+            echo "Unexpected path outside work_meshnet_v26/ in archive" >&2
+            exit 1
+          fi
+
+          extract_dir="$RUNNER_TEMP/meshnet-v26-extracted"
+          mkdir -p "$extract_dir"
+          unzip -tq "$archive"
+          unzip -q "$archive" -d "$extract_dir"
+          source_root="$extract_dir/work_meshnet_v26"
+          test -d "$source_root"
+          test -n "$(find "$source_root" -mindepth 1 -print -quit)"
+
+          # Remove every tracked item currently in the branch, including this
+          # temporary workflow and the uploaded ZIP, then restore the archive.
+          git rm -r -q --ignore-unmatch .
+          cp -a "$source_root"/. "$GITHUB_WORKSPACE"/
+
+          # Stage all archive files, including intentionally ignored offline assets.
+          git add -f -A
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Replace branch contents with extracted MeshNet v26 source"
+          git push origin HEAD:release/meshnet-v26-offline
