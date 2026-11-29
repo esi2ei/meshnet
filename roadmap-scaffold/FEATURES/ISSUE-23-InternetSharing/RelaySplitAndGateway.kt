@@ -23,7 +23,7 @@ data class SignedGatewayCapacity(
     companion object {
         const val DOMAIN = "meshnet.relay.gateway-capacity.v1"
 
-        fun create(
+        internal fun create(
             identity: com.meshnet.app.MeshDeviceIdentity,
             quotaBytes: Long,
             assignedBytes: Long,
