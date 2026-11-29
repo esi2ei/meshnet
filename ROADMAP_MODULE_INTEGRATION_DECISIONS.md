@@ -101,7 +101,7 @@ The 27 modules below remain `SOURCE_ADDED_NOT_PRODUCTION_WIRED` in the status re
 
 - After the signed control plane confirms that the current device is the active group owner and commits a target device as an ACTIVE member, `MeshForegroundService.addAuthoritativeGroupMember` fetches that member's enrolled public key from the authenticated group member list.
 - `AndroidDeviceTrustRuntime` binds the owner-signed approval transcript to the group ID, target device ID, SHA-256 fingerprint, fresh challenge and timestamp. It invokes `DeviceOnboarding` and persists the resulting `DeviceApproval` through `FileDeviceTrustPersistence` over the existing encrypted group-scoped SQLite/Keystore blob adapter.
-- On a successful owner-authorized control-plane member removal, the app mirrors the revocation in this local cache. The control plane remains the authoritative membership source; the cache is not replicated and does not establish a human/account identity or a global Sybil-resistant registry.
+- On a successful owner-authorized control-plane member removal, the app clears only the matching local group-approval cache row. It does not mark the device globally revoked. The control plane remains the authoritative membership source; the cache is not replicated and does not establish a human/account identity or a global Sybil-resistant registry.
 - The signed `DeviceRevocation` per-recipient outbox and ACK pipeline, plus actual credential recovery, remain unconnected. The local mirror must not be mistaken for distributed revocation or account recovery.
 
 ### Owner-authorized device lifecycle not yet deployed
