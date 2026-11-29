@@ -70,7 +70,7 @@ These app-side connections reuse existing service/API/UI paths. The message-muta
 ## Remaining source modules and their real integration boundaries (v27)
 
 
-The 31 modules below remain `SOURCE_ADDED_NOT_PRODUCTION_WIRED` in the status register. This is intentional and individually reasoned; a module is not made “live” by adding a no-op reference or an unrelated constructor call. Some are alternative adapters superseded by a transactionally stronger active implementation. Others require infrastructure, identity authority, financial settlement, or legally valid consent that is absent from this offline bundle.
+The 27 modules below remain `SOURCE_ADDED_NOT_PRODUCTION_WIRED` in the status register. This is intentional and individually reasoned; a module is not made “live” by adding a no-op reference or an unrelated constructor call. Some are alternative adapters superseded by a transactionally stronger active implementation. Others require infrastructure, identity authority, financial settlement, or legally valid consent that is absent from this offline bundle.
 
 ### Superseded by an active adapter or transaction boundary
 
@@ -97,16 +97,19 @@ The 31 modules below remain `SOURCE_ADDED_NOT_PRODUCTION_WIRED` in the status re
 | `P0/SEC-01/crypto/PerDeviceRatchet.kt` | Active opt-in path uses maintained vodozemac Olm sessions; no custom ratchet is activated. |
 | `P0/SEC-01/crypto/SessionKeyManager.kt` | No `ReviewedSessionProtocol` implementation is configured for this generic adapter; the maintained provider is wired separately. |
 
+### Owner-device trust cache connected in v27
+
+- After the signed control plane confirms that the current device is the active group owner and commits a target device as an ACTIVE member, `MeshForegroundService.addAuthoritativeGroupMember` fetches that member's enrolled public key from the authenticated group member list.
+- `AndroidDeviceTrustRuntime` binds the owner-signed approval transcript to the group ID, target device ID, SHA-256 fingerprint, fresh challenge and timestamp. It invokes `DeviceOnboarding` and persists the resulting `DeviceApproval` through `FileDeviceTrustPersistence` over the existing encrypted group-scoped SQLite/Keystore blob adapter.
+- On a successful owner-authorized control-plane member removal, the app mirrors the revocation in this local cache. The control plane remains the authoritative membership source; the cache is not replicated and does not establish a human/account identity or a global Sybil-resistant registry.
+- The signed `DeviceRevocation` per-recipient outbox and ACK pipeline, plus actual credential recovery, remain unconnected. The local mirror must not be mistaken for distributed revocation or account recovery.
+
 ### Owner-authorized device lifecycle not yet deployed
 
 | Module | Missing prerequisite |
 |---|---|
-| `P0/SEC-01/onboarding/DeviceApprovalStore.kt` | Owner-authorized multi-device approval registry. |
-| `P0/SEC-01/onboarding/DeviceOnboarding.kt` | Owner-signed enrollment challenge and approval UI/transaction; self-asserted device signatures are insufficient. |
 | `P0/SEC-01/onboarding/DeviceRecovery.kt` | Full owner-controlled recovery ceremony, protected verifier storage and revocation lifecycle. |
 | `P0/SEC-01/onboarding/DeviceRevocation.kt` | Configured owner signer plus atomic revocation/outbox/recipient-ACK pipeline. |
-| `P0/SEC-01/onboarding/FileDeviceTrustPersistence.kt` | Production signer and the above device-trust authority/ACK lifecycle. |
-| `P0/SEC-01/onboarding/FingerprintVerification.kt` | Fingerprint is only a comparison helper; without an owner-approved enrollment ceremony it is not proof of trust. |
 
 ### Features requiring authority, external infrastructure, or verified semantics
 
@@ -139,7 +142,7 @@ The 31 modules below remain `SOURCE_ADDED_NOT_PRODUCTION_WIRED` in the status re
 - The group owner can set/disable the existing optional gateway's daily quota through the same signed control plane and explicitly request a one-use short-lived bearer credential. Credentials stay in the in-memory service status and are removed after expiry or any quota change. The Android client validates endpoint, port, expiry, cap and the server's descriptive HTTP CONNECT protocol string. The backend remains a restricted TCP 80/443 web proxy; it is not connected as a TUN/VPN transport, UDP relay or general NAT.
 - The Wallet view can query a finalized order event by Base58 order PDA through the signed control plane. This is read-only status from the optional Solana indexer; it does not send funds, establish a global balance, reconcile all counterparties or convert the offline local-unit ledger into money.
 - `my_vote` is returned only for the authenticated requester; the API does not expose an individual voter roster in the proposal-list response. Quota reconfiguration clears any previously displayed in-memory bearer token. A mismatch between the backend's descriptive protocol string and the client validator was found during source review and corrected to the actual HTTP CONNECT/TCP 80/443 contract.
-- The 73/104 source-wiring count includes the signed opt-in E2EE edit/delete path, owner-signed manager lifecycle UI, and the local outgoing-voucher adapter for `DoubleSpendReconciliation`. The remaining 31 source-only modules are either superseded by stronger active adapters or still require the external prerequisites listed above; owner device lifecycle, full arbitration case authority, multi-gateway split scheduling, payment-grade receiver attestation and global wallet reconciliation remain open.
+- The 77/104 source-wiring count includes the signed opt-in E2EE edit/delete path, owner-signed manager lifecycle UI, the local outgoing-voucher adapter for `DoubleSpendReconciliation`, and the owner-signed local device-approval cache. The remaining 27 source-only modules are either superseded by stronger active adapters or still require the external prerequisites listed above; distributed device revocation/ACK, recovery ceremony, full arbitration case authority, multi-gateway split scheduling, payment-grade receiver attestation and global wallet reconciliation remain open.
 
 ## v25 source changes recorded (historical)
 
@@ -155,6 +158,6 @@ The 31 modules below remain `SOURCE_ADDED_NOT_PRODUCTION_WIRED` in the status re
 
 ## Count and validation boundary
 
-The synchronized root and nested registers contain **240** unique work-product records and retain **151/151** original roadmap slots. The roadmap scaffold contains **104 Kotlin main sources** and **64 Kotlin test sources**. The source-wiring register marks **73/104** main-source modules as live, runtime-adapter wired, experimental or release-gated; **31/104** remain source-only. Two pre-existing, fully wired modules—E2EE edit/delete and owner-signed manager lifecycle—are now correctly classified. These paths do not imply that every feature is complete, authoritative or production-ready.
+The synchronized root and nested registers contain **240** unique work-product records and retain **151/151** original roadmap slots. The roadmap scaffold contains **104 Kotlin main sources** and **64 Kotlin test sources**. The source-wiring register marks **77/104** main-source modules as live, runtime-adapter wired, experimental or release-gated; **27/104** remain source-only. Two pre-existing, fully wired modules—E2EE edit/delete and owner-signed manager lifecycle—are now correctly classified. These paths do not imply that every feature is complete, authoritative or production-ready.
 
 **No v26 tests, source validators, compiles or builds were run**, per the user's explicit instruction. v25 validation results are historical only. Android/Gradle and device instrumentation, Rust/JNI/Anchor, production web build, external owner/moderator/arbitrator authority, public gateway deployment, billing/settlement rails, global consensus, and independent security/financial audits remain external acceptance gates.
