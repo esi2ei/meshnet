@@ -332,7 +332,7 @@ export default function PhoneWorkspace() {
   const [settlementProviderId, setSettlementProviderId] = useState('');
   const [settlementAmountBaseUnits, setSettlementAmountBaseUnits] = useState('');
   const [settlementEvidenceHash, setSettlementEvidenceHash] = useState('');
-  const [settlementProjection, setSettlementProjection] = useState<{ orderId?: string; status?: string; arithmeticallyBalanced?: boolean; entries?: Array<{ side?: string; state?: string; amountBaseUnits?: string; ownerDeviceId?: string }> }>({});
+  const [settlementProjection, setSettlementProjection] = useState<{ orderId?: string; status?: string; finalizedEventIndexed?: boolean; arithmeticallyBalanced?: boolean; txSignature?: string; financialAcceptance?: string; entries?: Array<{ side?: string; state?: string; amountBaseUnits?: string; ownerDeviceId?: string }> }>({});
   const [receiverSessionId, setReceiverSessionId] = useState('');
   const [receiverTransferId, setReceiverTransferId] = useState('');
   const [receiverBytesAccepted, setReceiverBytesAccepted] = useState('');
