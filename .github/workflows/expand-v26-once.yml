@@ -5,6 +5,7 @@ on:
     branches: [release/meshnet-v26-offline]
     paths:
       - .github/workflows/expand-v26-once.yml
+      - v26-extraction-trigger.txt
 
 permissions:
   contents: write
@@ -37,15 +38,20 @@ jobs:
           assert source.is_dir() and any(source.iterdir()), "empty extraction"
           print("Validated and extracted",sum(p.is_file() for p in source.rglob("*")),"files")
           PY
-      - name: Remove old branch files except temporary workflow
-        run: git rm -r -q --ignore-unmatch -- . ':!.github/workflows/expand-v26-once.yml'
+      - name: Preserve workflow metadata and remove previous project files
+        run: |
+          cp -a .github /tmp/meshnet-v26-github-preserve
+          git rm -r -q --ignore-unmatch -- . ':!.github'
       - name: Copy archive contents to branch root
-        run: cp -a /tmp/meshnet-v26/work_meshnet_v26/. .
-      - name: Commit full replacement
+        run: |
+          cp -a /tmp/meshnet-v26/work_meshnet_v26/. .
+          rm -rf .github
+          cp -a /tmp/meshnet-v26-github-preserve .github
+      - name: Commit full source replacement
         run: |
           git add -f -A
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "Replace branch contents with extracted MeshNet v26 source"
-      - name: Push full replacement
+      - name: Push full source replacement
         run: git push origin HEAD:refs/heads/release/meshnet-v26-offline
