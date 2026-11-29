@@ -232,11 +232,8 @@ class MeshForegroundService : Service() {
 
     /** Creates a 24-hour, single-use recovery verifier; the plaintext code is returned only once. */
     fun createDeviceRecoveryCode(): JSONObject {
-        val (groupId, client) = activeSignedGroupControlPlane()
+        val (_, client) = activeSignedGroupControlPlane()
         val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
-        require(client.listManagerRecords(groupId).optBoolean("isOwner")) {
-            "Only the root device owner can create a recovery code"
-        }
         val recovery = com.meshnet.app.roadmap.DeviceRecovery()
         val code = recovery.createOneTimeCode()
         val verifier = recovery.verifier(code)
@@ -382,6 +379,16 @@ class MeshForegroundService : Service() {
         val signature = identity.signDetachedBytes("meshnet.relay.consent.v1", canonical)
         return client.createRelayOffer(groupId, offerId, maxBytes, expiresAt, legalPolicyVersion,
             receiptId, consentedAt, signature)
+    }
+
+    fun relayOffersJson(): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        return client.listRelayOffers(groupId)
+    }
+
+    fun gatewayCapacitiesJson(): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        return client.listGatewayCapacities(groupId)
     }
 
     fun withdrawSignedRelayOffer(offerIdInput: String): JSONObject {
