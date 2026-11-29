@@ -315,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, {"capacities": self._list_gateway_capacities(actor, match.group(1))}
             match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/gateway/allocate", path)
             if method == "POST" and match:
-                return 201, self._allocate_gateway_capacity(actor, match.group(1), data)
+                return 201, self._allocate_gateway_capacity(actor, signature, match.group(1), data)
             match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/settlements/([1-9A-HJ-NP-Za-km-z]{32,100})/consent", path)
             if method == "POST" and match:
                 return 200, self._record_settlement_consent(actor, match.group(1), match.group(2), data)
@@ -1686,7 +1686,7 @@ class Handler(BaseHTTPRequestHandler):
                  "assignedBytes":int(r["assigned_bytes"]),"issuedAt":int(r["issued_at"]),
                  "expiresAt":int(r["expires_at"]),"signature":r["signature_b64"]} for r in rows]
 
-    def _allocate_gateway_capacity(self, actor, group_id, data):
+    def _allocate_gateway_capacity(self, actor, signature, group_id, data):
         transfer_id=data.get("transferId"); total=data.get("totalBytes")
         if not isinstance(transfer_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",transfer_id):
             raise ApiError(400,"invalid relay transfer ID")
@@ -1727,7 +1727,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.db.execute(conn,
                     "INSERT INTO relay_allocations(allocation_id,group_id,transfer_id,gateway_device_id,assigned_bytes,expires_at,created_at) VALUES(?,?,?,?,?,?,?)",
                     (allocation_id,group_id,transfer_id,gateway_id,amount,expiry,now))
-            audit(self.db,conn,group_id,actor,"RELAY_SPLIT_ALLOCATE",transfer_id, "")
+            audit(self.db,conn,group_id,actor,"RELAY_SPLIT_ALLOCATE",transfer_id, signature)
         return {"transferId":transfer_id,"totalBytes":total,"allocations":[{"gatewayId":k,"assignedBytes":v} for k,v in sorted(allocation.items())],
                 "expiresAt":expiry,"conserved":sum(allocation.values())==total,
                 "dataPlaneConfigured":False,"note":"Capacity is reserved atomically; each gateway still requires an independently deployed data-plane worker."}
