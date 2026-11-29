@@ -1,13 +1,15 @@
 package com.meshnet.app.roadmap
 
 import com.meshnet.app.MeshDeviceIdentity
+import androidx.test.core.app.ApplicationProvider
+import android.content.Context
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.file.Files
 
 class SignedGroupPolicyCommandTest {
     @Test fun signedCommandRoundTripsAndBindsGroupActorKindAndPayload() {
-        val identity = MeshDeviceIdentity()
+        val identity = MeshDeviceIdentity.loadOrCreate(ApplicationProvider.getApplicationContext<Context>())
         val group = "a".repeat(64)
         val command = SignedGroupPolicyCommand.create(
             identity, group, GroupPolicyCommandKind.PROPOSAL, "", "proposal: enable local relay discovery", 5_000_000L
@@ -27,7 +29,7 @@ class SignedGroupPolicyCommandTest {
             val persistence = FileAtomicBlobPersistence(directory)
             val group = "c".repeat(64)
             val journal = SignedGroupPolicyJournal(persistence, expectedGroupId = group, maxEntries = 2)
-            val identity = MeshDeviceIdentity()
+            val identity = MeshDeviceIdentity.loadOrCreate(ApplicationProvider.getApplicationContext<Context>())
             val first = SignedGroupPolicyCommand.create(identity, group, GroupPolicyCommandKind.VOTE, "proposal_1", "YES", 5_000_000L)
             assertTrue(journal.append(first))
             assertTrue(journal.append(first))
@@ -48,7 +50,7 @@ class SignedGroupPolicyCommandTest {
         }
     }
     @Test fun appealAcceptsOnlyFiledMarkerOrEvidenceDigest() {
-        val identity = MeshDeviceIdentity()
+        val identity = MeshDeviceIdentity.loadOrCreate(ApplicationProvider.getApplicationContext<Context>())
         val group = "f".repeat(64)
         val filed = SignedGroupPolicyCommand.create(
             identity, group, GroupPolicyCommandKind.APPEAL, "report_1", SignedGroupPolicyCommand.APPEAL_FILED, 5_000_004L
