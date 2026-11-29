@@ -177,6 +177,15 @@ CREATE INDEX IF NOT EXISTS idx_gateway_sessions_group_day ON gateway_sessions(gr
 CREATE INDEX IF NOT EXISTS idx_gateway_usage_session_seq ON gateway_usage_events(session_id, sequence);
 CREATE INDEX IF NOT EXISTS idx_group_members_device_state ON group_members(device_id, state);
 
+
+CREATE TABLE IF NOT EXISTS device_identity_roots (
+  device_id TEXT PRIMARY KEY REFERENCES devices(device_id),
+  root_device_id TEXT NOT NULL REFERENCES devices(device_id),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_identity_roots_root ON device_identity_roots(root_device_id,device_id);
+
 CREATE TABLE IF NOT EXISTS owner_device_approvals (
   owner_device_id TEXT NOT NULL REFERENCES devices(device_id),
   linked_device_id TEXT NOT NULL REFERENCES devices(device_id),
