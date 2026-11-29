@@ -63,6 +63,9 @@ internal class MeshControlPlaneClient(
     fun listMembers(groupId: String): JSONObject =
         request("GET", "/v1/groups/$groupId/members", ByteArray(0))
 
+    fun sybilReadiness(groupId: String): JSONObject =
+        request("GET", "/v1/groups/$groupId/sybil-readiness", ByteArray(0))
+
     fun listManagerRecords(groupId: String): JSONObject =
         request("GET", "/v1/groups/$groupId/managers", ByteArray(0))
 
