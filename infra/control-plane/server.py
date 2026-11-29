@@ -1082,10 +1082,21 @@ class Handler(BaseHTTPRequestHandler):
         with self.db.session(write=True) as conn:
             require_member(self.db,conn,group_id,actor)
             group=self.db.fetchone(conn,"SELECT quorum_percent FROM mesh_groups WHERE group_id=?",(group_id,))
+            case_parties=[]
             if kind == "ARBITRATION":
                 eligible=data.get("arbitrators")
                 if not isinstance(eligible,list) or len(set(eligible))!=len(eligible) or len(eligible)<3 or len(eligible)>21 or len(eligible)%2==0:
                     raise ApiError(400,"arbitration requires an odd panel of 3..21 devices")
+                supplied_parties=data.get("casePartyIds",[])
+                if not isinstance(supplied_parties,list) or len(set(supplied_parties))!=len(supplied_parties) or len(supplied_parties)>20:
+                    raise ApiError(400,"casePartyIds must be a unique list of up to 20 device IDs")
+                case_parties=supplied_parties
+                for party_id in case_parties:
+                    if not isinstance(party_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}",party_id):
+                        raise ApiError(400,"invalid case-party device ID")
+                    require_member(self.db,conn,group_id,party_id)
+                if actor in case_parties or any(did in case_parties for did in eligible):
+                    raise ApiError(403,"case parties and proposer cannot be selected as arbitrators")
                 for did in eligible:
                     member=require_member(self.db,conn,group_id,did)
                     if member["role"] not in ("owner","manager","arbitrator"):
@@ -1096,8 +1107,20 @@ class Handler(BaseHTTPRequestHandler):
             self.db.execute(conn,
                 "INSERT INTO proposals(proposal_id,group_id,kind,author_device_id,title,payload_hash,eligible_json,quorum_percent,ends_at,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,'OPEN',?)",
                 (proposal_id,group_id,kind,actor,title,payload_hash,json.dumps(eligible,separators=(",",":")),group["quorum_percent"],ends_at,now_s()))
+            if kind=="ARBITRATION" and case_parties:
+                appeal_deadline=data.get("appealDeadline",ends_at+7*86400)
+                if type(appeal_deadline) is not int or appeal_deadline<ends_at or appeal_deadline>ends_at+30*86400:
+                    raise ApiError(400,"appeal deadline must be within 30 days after the arbitration vote deadline")
+                absolute_quorum=max(1,(len(eligible)*int(group["quorum_percent"])+99)//100)
+                self.db.execute(conn,
+                    "INSERT INTO dispute_cases(case_id,group_id,proposal_id,case_parties_json,appeal_deadline,current_round,generation,state,created_at) VALUES(?,?,?,?,?,1,1,'OPEN',?)",
+                    (proposal_id,group_id,proposal_id,json.dumps(case_parties,separators=(",",":")),appeal_deadline,now_s()))
+                self.db.execute(conn,
+                    "INSERT INTO arbitration_rounds(case_id,round,proposal_id,panel_json,quorum,deadline,state,generation,created_at) VALUES(?,1,?,?,?,?, 'OPEN',1,?)",
+                    (proposal_id,proposal_id,json.dumps(eligible,separators=(",",":")),absolute_quorum,ends_at,now_s()))
             audit(self.db,conn,group_id,actor,"PROPOSAL_CREATE",proposal_id,signature)
-        return {"proposalId":proposal_id,"kind":kind,"eligible":eligible,"quorumPercent":group["quorum_percent"],"endsAt":ends_at,"status":"OPEN"}
+        return {"proposalId":proposal_id,"kind":kind,"eligible":eligible,"quorumPercent":group["quorum_percent"],"endsAt":ends_at,"status":"OPEN",
+                "caseId":proposal_id if case_parties else None,"caseParties":case_parties}
 
     def _cast_vote(self, actor, signature, group_id, proposal_id, data):
         choice=data.get("choice")
@@ -1115,6 +1138,18 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(409,"device already voted; votes are immutable")
             audit(self.db,conn,group_id,actor,"PROPOSAL_VOTE",proposal_id,signature)
             updated=finalize_proposal(self.db,conn,proposal_id,now_s())
+            if proposal["kind"]=="ARBITRATION":
+                round_row=self.db.fetchone(conn,"SELECT case_id,round,panel_json,quorum,deadline FROM arbitration_rounds WHERE proposal_id=?",(proposal_id,))
+                if round_row:
+                    panel=json.loads(round_row["panel_json"])
+                    yes=int(updated["yes_count"]); no=int(updated["no_count"]); abstain=int(updated["abstain_count"])
+                    state=("QUORUM_MET_YES" if yes>=int(round_row["quorum"]) else
+                           "QUORUM_MET_NO" if no>=int(round_row["quorum"]) else
+                           "TIED" if yes==no and yes+no+abstain==len(panel) else
+                           "TIMED_OUT" if now_s()>int(round_row["deadline"]) and updated["status"]=="NO_QUORUM" else "OPEN")
+                    self.db.execute(conn,"UPDATE arbitration_rounds SET state=? WHERE proposal_id=?",(state,proposal_id))
+                    if updated["status"] in ("APPROVED","REJECTED"):
+                        self.db.execute(conn,"UPDATE dispute_cases SET state='DECIDED' WHERE case_id=? AND state='OPEN'",(round_row["case_id"],))
         return {"proposalId":proposal_id,"choice":choice,"status":updated["status"],"yes":updated["yes_count"],"no":updated["no_count"],"abstain":updated["abstain_count"],"decidedAt":updated["decided_at"]}
 
     def _list_proposals(self, actor, group_id):
