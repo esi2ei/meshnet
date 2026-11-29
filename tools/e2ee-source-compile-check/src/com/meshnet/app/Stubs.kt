@@ -3,9 +3,11 @@ import android.content.Context
 import org.json.JSONObject
 internal class MeshDeviceIdentity(val nodeId: String="0123456789abcdefghij", val publicKey: String="") {
     fun signDetached(domain:String,payload:ByteArray):String=""
+    fun signDetachedBytes(domain:String,payload:ByteArray):ByteArray=byteArrayOf(1)
     companion object {
         fun verifyPublicKeyBinding(publicKey:String, expectedNodeId:String):Boolean=true
         fun verifyDetached(publicKey:String, expectedNodeId:String, domain:String, payload:ByteArray, signature:String):Boolean=true
+        fun verifyDetachedBytes(publicKey:String, expectedNodeId:String, domain:String, payload:ByteArray, signature:ByteArray):Boolean=true
     }
 }
 internal class MeshE2eeStateStore(context: Context) {
