@@ -29,7 +29,6 @@ jobs:
               assert z.testzip() is None, "zip integrity failure"
               names=z.namelist()
               assert names and all(n=="work_meshnet_v26/" or n.startswith("work_meshnet_v26/") for n in names), "unexpected archive root"
-          print("archive validated")
           PY
       - name: Extract archive
         run: |
@@ -41,8 +40,8 @@ jobs:
           assert p.is_dir() and any(p.iterdir()), "empty extraction"
           print("extracted",sum(x.is_file() for x in p.rglob("*")),"files")
           PY
-      - name: Remove old branch files
-        run: git rm -r -q --ignore-unmatch -- .
+      - name: Remove old branch files except active workflow
+        run: git rm -r -q --ignore-unmatch -- . ':!.github/workflows/expand-v26-once.yml'
       - name: Copy extracted project to branch root
         run: cp -a /tmp/meshnet-v26/work_meshnet_v26/. .
       - name: Stage extracted project
