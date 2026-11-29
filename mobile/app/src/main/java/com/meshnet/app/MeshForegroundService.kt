@@ -262,17 +262,17 @@ class MeshForegroundService : Service() {
             "Only the active group owner can revoke group membership"
         }
         val result = client.removeMember(groupId, deviceId)
-        // This mirrors the already-committed control-plane revocation in the local cache.
-        // Per-recipient signed revocation delivery/ACKs remain a separate open workstream.
-        val localTrustRevoked = deviceTrustRuntime?.mirrorControlPlaneRevocation(
+        // The control plane remains authoritative. Drop only the local group-approval cache
+        // row; do not label a group membership removal as device-global revocation.
+        val localTrustCacheCleared = deviceTrustRuntime?.forgetAfterControlPlaneRemoval(
             deviceId, ownerAuthorityConfirmed
         ) == true
-        emit(if (localTrustRevoked) {
-            "Owner-authorized group membership revoked and local device trust cache updated: $deviceId"
+        emit(if (localTrustCacheCleared) {
+            "Owner-authorized group membership revoked and local approval cache cleared: $deviceId"
         } else {
-            "Owner-authorized group membership revoked: $deviceId; no local approval cache row required update"
+            "Owner-authorized group membership revoked: $deviceId; no local approval cache row required clearing"
         })
-        return result.put("localTrustCacheRevoked", localTrustRevoked)
+        return result.put("localTrustCacheCleared", localTrustCacheCleared)
     }
 
     /** Owner-signed manager lifecycle transition with local roadmap policy verification and server CAS. */
