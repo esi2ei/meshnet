@@ -1191,6 +1191,7 @@ export default function PhoneWorkspace() {
         <p className="text-[11px] leading-relaxed text-slate-500">Online integrations are off by default. Enabling this setting permits the explicitly requested wallet adapter and Devnet RPC flow only; it does not enable cloud messaging, analytics, telemetry, remote fonts, or automatic uploads.</p>
       </div>
       </div>
+    </div>
 
 <div hidden={activeTab !== 'library'}>
       <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
