@@ -3,7 +3,7 @@
 **Date:** 2026-11-30  
 **Branch:** `feat/connect-remaining-roadmap-modules-v27`  
 **Base:** `main` at `180001e6e4a806e1a07d0ec3c58cd2ca5379a133`  
-**Mode:** source changes and repository-register reconciliation. Tests/builds have not yet been run in this pass.
+**Mode:** post-merge source audit reconciled with exact-head CI for PR #51. PR #51 merged to main as `d423e462f782fdc7d02348a1321a9c3d0f5da412`.
 
 ## Executive result
 
@@ -70,11 +70,11 @@ These 12 modules remain source-only because the required authority or external s
 
 These cannot be truthfully closed by wiring a callback to an absent server, fabricating an owner/arbiter/receiver identity, or claiming local offline state is globally authoritative.
 
-## Validation status
+## Validation status — exact merged PR head
 
-**Not yet verified:** no Android compile, Kotlin/JVM test, instrumentation test, Python control-plane test, Gradle build, web build or physical-device test was run during this v27 source pass. Tests were added, not passed. The next acceptance step is the exact-head GitHub Actions run on this branch, followed by fixing any real failures and re-running the affected checks.
+PR #51 was merged into `main` at `d423e462f782fdc7d02348a1321a9c3d0f5da412`. Exact-head CI passed web typecheck/production build and offline infrastructure/roadmap validation. Native E2EE Rust tests passed 6/6; focused Android API 36 instrumentation passed 236/236 with zero failures. APK signature/checksum and both `arm64-v8a` and `x86_64` native artifacts were verified. The complete Android instrumentation suite was not run. These results supersede the pre-CI statements elsewhere in this historical audit.
 
-Even after CI passes, owner recovery/revocation ceremonies, a real multi-gateway deployment, independent financial/cryptographic audits, chain finality, and physical Android radio/VPN/device validation remain external acceptance gates.
+Physical-device interoperability, owner recovery/revocation acceptance, production multi-gateway deployment, chain/financial finality, legal authority and independent security/financial audits remain open.
 
 
 ## v27 follow-up: remaining-module adapter work (2026-11-30)
