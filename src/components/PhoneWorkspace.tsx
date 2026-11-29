@@ -689,6 +689,96 @@ export default function PhoneWorkspace() {
         <p className="text-[10px] leading-relaxed text-amber-200/80">A vote is signed by this device identity and immutable once accepted. The server finalizes only after the frozen voter set has voted or the deadline passes. The result is a server-recorded group decision record, not automatic execution of administrative, financial or legal actions. This path requires the control-plane service to be deployed and reachable; no network check is run automatically.</p>
       </section>
 
+
+      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+        <h3 className="text-sm font-semibold text-white">Private dispute evidence, appeals and arbitration rounds</h3>
+        <p className="text-[11px] leading-relaxed text-slate-400">Upload only client-encrypted ciphertext. The control plane verifies the ciphertext digest and limits retrieval to the named case parties and current frozen panel. Appeals are signed by a named party. Round replacement is accepted only after the previous round timed out without quorum and the owner/manager wins the generation check.</p>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-[10px] text-slate-400">Case ID
+            <input value={disputeCaseId} onChange={(event) => setDisputeCaseId(event.target.value.trim())} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+          <label className="block text-[10px] text-slate-400">Evidence ID
+            <input value={disputeEvidenceId} onChange={(event) => setDisputeEvidenceId(event.target.value.trim())} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+        </div>
+        <label className="block text-[10px] text-slate-400">Encrypted evidence SHA-256
+          <input value={disputeDigest} onChange={(event) => setDisputeDigest(event.target.value.trim().toLowerCase())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+        </label>
+        <label className="block text-[10px] text-slate-400">Pre-encrypted ciphertext (base64url, max 1 MiB decoded)
+          <textarea value={disputeCiphertext} onChange={(event) => setDisputeCiphertext(event.target.value.trim())} rows={3} className="mt-1 w-full rounded-lg border border-slate-700 bg-black p-2 font-mono text-[10px] text-white" placeholder="Paste ciphertext only, not plaintext or a private key" />
+        </label>
+        <label className="block text-[10px] text-slate-400">Visible-to case device IDs (comma/newline separated)
+          <textarea value={disputeVisibleTo} onChange={(event) => setDisputeVisibleTo(event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-700 bg-black p-2 font-mono text-[10px] text-white" />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || disputeCaseId.length < 8 || disputeEvidenceId.length < 8 || !/^[a-f0-9]{64}$/.test(disputeDigest) || !disputeCiphertext.trim() || !disputeVisibleTo.trim()} onClick={() => {
+            try {
+              const result = JSON.parse(native?.uploadEncryptedDisputeEvidence(
+                disputeCaseId, disputeEvidenceId, disputeDigest, disputeCiphertext, disputeVisibleTo
+              ) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Confirm encrypted evidence upload on Android' : 'Evidence upload was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Evidence upload failed'); }
+          }}>Upload encrypted evidence</button>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || disputeCaseId.length < 8 || disputeEvidenceId.length < 8} onClick={() => {
+            try {
+              const result = JSON.parse(native?.accessEncryptedDisputeEvidence(
+                disputeCaseId, disputeEvidenceId, Date.now() + 10 * 60 * 1000
+              ) || '{}') as { digest?: string; expiresAt?: number };
+              setLastEvent(result.digest ? 'Authorized encrypted evidence retrieved; server did not decrypt it' : 'Evidence is not accessible to this device');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Evidence access denied'); }
+          }}>Verify my evidence access</button>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-[10px] text-slate-400">Appeal ID
+            <input value={disputeAppealId} onChange={(event) => setDisputeAppealId(event.target.value.trim())} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+          <div className="flex items-end">
+            <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || disputeCaseId.length < 8 || disputeAppealId.length < 8 || disputeEvidenceId.length < 8 || !/^[a-f0-9]{64}$/.test(disputeDigest)} onClick={() => {
+              try {
+                const result = JSON.parse(native?.submitSignedDisputeAppeal(
+                  disputeCaseId, disputeAppealId, disputeEvidenceId, disputeDigest
+                ) || '{}') as { pendingConfirmation?: boolean };
+                setLastEvent(result.pendingConfirmation ? 'Confirm the party-signed appeal on Android' : 'Appeal submission was not accepted');
+              } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Appeal submission failed'); }
+            }}>Submit signed appeal</button>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || disputeCaseId.length < 8} onClick={() => {
+            try {
+              const result = JSON.parse(native?.arbitrationRounds(disputeCaseId) || '{}') as { rounds?: typeof arbitrationRounds };
+              setArbitrationRounds(Array.isArray(result.rounds) ? result.rounds : []);
+              setLastEvent('Loaded persisted arbitration rounds');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Arbitration rounds unavailable'); }
+          }}>Refresh arbitration rounds</button>
+        </div>
+        {arbitrationRounds.map((round) => <div key={round.round} className="rounded-lg border border-slate-800 bg-slate-950 p-2 text-[10px] text-slate-300">
+          Round {round.round} · {round.state} · YES {round.yes} / NO {round.no} · quorum {round.quorum} · missing {round.missing} · generation {round.generation}
+        </div>)}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block text-[10px] text-slate-400">Expected case generation
+            <input type="number" min="1" value={arbitrationGeneration} onChange={(event) => setArbitrationGeneration(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
+          </label>
+          <label className="block text-[10px] text-slate-400">Replacement proposal ID
+            <input value={replacementProposalId} onChange={(event) => setReplacementProposalId(event.target.value.trim())} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+        </div>
+        <label className="block text-[10px] text-slate-400">Replacement panel device IDs
+          <textarea value={replacementPanel} onChange={(event) => setReplacementPanel(event.target.value)} rows={2} className="mt-1 w-full rounded-lg border border-slate-700 bg-black p-2 font-mono text-[10px] text-white" placeholder="Odd number of 3–21 eligible non-party device IDs" />
+        </label>
+        <label className="block text-[10px] text-slate-400">New round deadline (Unix seconds)
+          <input type="number" min="1" value={replacementDeadline} onChange={(event) => setReplacementDeadline(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
+        </label>
+        <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || disputeCaseId.length < 8 || !Number.isSafeInteger(Number(arbitrationGeneration)) || Number(arbitrationGeneration) < 1 || replacementProposalId.length < 8 || !replacementPanel.trim() || !Number.isSafeInteger(Number(replacementDeadline)) || Number(replacementDeadline) <= Math.floor(Date.now() / 1000)} onClick={() => {
+          try {
+            const result = JSON.parse(native?.replaceTimedOutArbitrationRound(
+              disputeCaseId, Number(arbitrationGeneration), replacementProposalId, replacementPanel, Number(replacementDeadline)
+            ) || '{}') as { pendingConfirmation?: boolean };
+            setLastEvent(result.pendingConfirmation ? 'Confirm replacement of the timed-out arbitration panel on Android' : 'Arbitration replacement was not accepted');
+          } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Arbitration replacement failed'); }
+        }}>Replace timed-out panel</button>
+      </section>
+
       <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Owner-authorized manager lifecycle</h3>
@@ -1355,6 +1445,80 @@ export default function PhoneWorkspace() {
               <div>Mint: {runtime.settlementLookup.record.mint || '—'}</div>
             </div>
           ) : null}
+        </div>
+
+        <div className="space-y-3 rounded-lg border border-cyan-500/25 bg-slate-950/70 p-3">
+          <div className="text-xs font-semibold text-slate-200">Bilateral settlement and chain-finalized wallet reconciliation</div>
+          <p className="text-[10px] leading-relaxed text-slate-500">Both named parties must sign the same order, amount and evidence digest. The two ledger entries remain PENDING until the configured finalized escrow indexer reports the matching order and amount. This does not transfer funds or settle the offline local-unit wallet.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-[10px] text-slate-400">Buyer device ID
+              <input value={settlementBuyerId} onChange={(event) => setSettlementBuyerId(event.target.value.trim())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+            </label>
+            <label className="block text-[10px] text-slate-400">Provider device ID
+              <input value={settlementProviderId} onChange={(event) => setSettlementProviderId(event.target.value.trim())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+            </label>
+          </div>
+          <label className="block text-[10px] text-slate-400">Amount in configured token base units
+            <input type="number" min="1" value={settlementAmountBaseUnits} onChange={(event) => setSettlementAmountBaseUnits(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
+          </label>
+          <label className="block text-[10px] text-slate-400">Shared evidence SHA-256
+            <input value={settlementEvidenceHash} onChange={(event) => setSettlementEvidenceHash(event.target.value.trim().toLowerCase())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+          </label>
+          <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(settlementOrderPda) || settlementBuyerId.length < 16 || settlementProviderId.length < 16 || !Number.isSafeInteger(Number(settlementAmountBaseUnits)) || Number(settlementAmountBaseUnits) <= 0 || !/^[a-f0-9]{64}$/.test(settlementEvidenceHash)} onClick={() => {
+            try {
+              const result = JSON.parse(native?.recordBilateralSettlementConsent(
+                settlementOrderPda.trim(), settlementBuyerId, settlementProviderId, Number(settlementAmountBaseUnits), settlementEvidenceHash
+              ) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Review and confirm this bilateral consent on Android' : 'Settlement consent was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Settlement consent failed'); }
+          }}>Sign bilateral settlement consent</button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || !settlementOrderPda.trim()} onClick={() => {
+              try {
+                const result = JSON.parse(native?.settlementReconciliation(settlementOrderPda.trim()) || '{}') as typeof settlementProjection;
+                setSettlementProjection(result);
+                setLastEvent(result.finalizedEventIndexed ? 'Loaded chain-finalized bilateral reconciliation' : 'No finalized bilateral reconciliation is available');
+              } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Settlement reconciliation unavailable'); }
+            }}>Reconcile finalized event</button>
+            <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || !settlementOrderPda.trim()} onClick={() => {
+              try {
+                const result = JSON.parse(native?.settlementLedger(settlementOrderPda.trim()) || '{}') as { entries?: typeof settlementProjection.entries; moneyMovementProven?: boolean };
+                setSettlementProjection({ ...settlementProjection, entries: result.entries });
+                setLastEvent(result.moneyMovementProven ? 'Both chain-backed ledger entries are confirmed' : 'Ledger is pending or lacks chain proof');
+              } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Settlement ledger unavailable'); }
+            }}>Load my ledger entry</button>
+          </div>
+          {settlementProjection.orderId && <div className="space-y-1 rounded border border-slate-800 p-2 text-[10px] text-slate-300">
+            <div>Order {settlementProjection.orderId} · chain {settlementProjection.status || 'not finalized'}</div>
+            <div>Arithmetic balance: {settlementProjection.arithmeticallyBalanced ? 'balanced' : 'not confirmed'}</div>
+            {settlementProjection.entries?.map((entry, index) => <div key={index} className="break-all">{entry.side || (entry.ownerDeviceId === settlementBuyerId ? 'DEBIT' : 'CREDIT')} · {entry.state} · {entry.amountBaseUnits || ''} base units · {entry.ownerDeviceId}</div>)}
+          </div>}
+        </div>
+        <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+          <div className="text-xs font-semibold text-slate-200">Receiver-signed delivery attestation</div>
+          <p className="text-[10px] leading-relaxed text-slate-500">The receiving enrolled device signs the transfer/session byte counts. The server checks the session cap and gateway-observed downstream bytes. This attestation alone is not payable.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block text-[10px] text-slate-400">Gateway session ID
+              <input value={receiverSessionId} onChange={(event) => setReceiverSessionId(event.target.value.trim())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+            </label>
+            <label className="block text-[10px] text-slate-400">Transfer ID
+              <input value={receiverTransferId} onChange={(event) => setReceiverTransferId(event.target.value.trim())} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
+            </label>
+            <label className="block text-[10px] text-slate-400">Bytes accepted
+              <input type="number" min="0" value={receiverBytesAccepted} onChange={(event) => setReceiverBytesAccepted(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
+            </label>
+            <label className="block text-[10px] text-slate-400">Bytes delivered
+              <input type="number" min="0" value={receiverBytesDelivered} onChange={(event) => setReceiverBytesDelivered(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
+            </label>
+          </div>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || receiverSessionId.length < 16 || receiverTransferId.length < 8 || !Number.isSafeInteger(Number(receiverBytesAccepted)) || !Number.isSafeInteger(Number(receiverBytesDelivered)) || Number(receiverBytesAccepted) < 0 || Number(receiverBytesDelivered) < 0 || Number(receiverBytesDelivered) > Number(receiverBytesAccepted)} onClick={() => {
+            try {
+              const result = JSON.parse(native?.recordSignedReceiverUsage(
+                receiverSessionId, receiverTransferId, Number(receiverBytesAccepted), Number(receiverBytesDelivered)
+              ) || '{}') as { pendingConfirmation?: boolean };
+              setLastEvent(result.pendingConfirmation ? 'Confirm the signed receiver delivery receipt on Android' : 'Receiver attestation was not accepted');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Receiver attestation failed'); }
+          }}>Sign receiver usage receipt</button>
         </div>
         {(runtime.offlineWalletTransfers.length > 0 || runtime.offlineWalletReceipts.length > 0) && (
           <div className="space-y-2 border-t border-slate-800 pt-3">
