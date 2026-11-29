@@ -131,10 +131,14 @@ internal class MeshControlPlaneClient(
 
     fun createProposal(groupId: String, proposalId: String, kind: String, title: String,
                        payloadHash: String, endsAt: Long, quorumPercent: Int = 50,
-                       arbitrationPanel: List<String> = emptyList()): JSONObject {
+                       arbitrationPanel: List<String> = emptyList(),
+                       casePartyIds: List<String> = emptyList(),
+                       appealDeadline: Long? = null): JSONObject {
         val body = JSONObject().put("proposalId", proposalId).put("kind", kind).put("title", title)
             .put("payloadHash", payloadHash).put("endsAt", endsAt).put("quorumPercent", quorumPercent)
         if (arbitrationPanel.isNotEmpty()) body.put("arbitrators", org.json.JSONArray(arbitrationPanel))
+        if (casePartyIds.isNotEmpty()) body.put("casePartyIds", org.json.JSONArray(casePartyIds))
+        if (appealDeadline != null) body.put("appealDeadline", appealDeadline)
         return json("POST", "/v1/groups/$groupId/proposals", body)
     }
 
@@ -154,6 +158,121 @@ internal class MeshControlPlaneClient(
         json("POST", "/v1/groups/$groupId/gateway/credentials", JSONObject())
 
     fun settlementStatus(orderPda: String): JSONObject = request("GET", "/v1/settlements/$orderPda", ByteArray(0))
+
+    fun createDeviceRecoveryGrant(recoveryId: String, salt: String, derivedHash: String,
+                                  iterations: Int, expiresAt: Long, signature: ByteArray): JSONObject =
+        json("POST", "/v1/devices/recovery-grants", JSONObject().put("recoveryId", recoveryId)
+            .put("salt", salt).put("derivedHash", derivedHash).put("iterations", iterations)
+            .put("expiresAt", expiresAt).put("signature", encodeDetached(signature)))
+
+    /** New devices redeem a high-entropy one-time code before they have an enrolled API identity. */
+    fun redeemDeviceRecovery(recoveryId: String, code: String): JSONObject =
+        request("POST", "/v1/devices/recover",
+            JSONObject().put("recoveryId", recoveryId).put("code", code)
+                .put("deviceId", identity.nodeId).put("publicKey", identity.publicKey)
+                .toString().toByteArray(Charsets.UTF_8), signed = false)
+
+    fun approveOwnedDevice(deviceId: String, fingerprint: String, generation: Long,
+                           createdAt: Long, signature: ByteArray): JSONObject =
+        json("PUT", "/v1/devices/$deviceId/owner-link", JSONObject().put("fingerprint", fingerprint)
+            .put("generation", generation).put("createdAt", createdAt).put("signature", encodeDetached(signature)))
+
+    fun listOwnedDevices(): JSONObject = request("GET", "/v1/devices/owned", ByteArray(0))
+
+    fun deviceRevocationPreview(deviceId: String): JSONObject =
+        request("GET", "/v1/devices/$deviceId/revocation-preview", ByteArray(0))
+
+    fun revokeOwnedDevice(deviceId: String, eventId: String, generation: Long, createdAt: Long,
+                          recipients: List<String>, signature: ByteArray): JSONObject =
+        json("POST", "/v1/devices/$deviceId/revoke", JSONObject().put("eventId", eventId)
+            .put("generation", generation).put("createdAt", createdAt)
+            .put("recipients", org.json.JSONArray(recipients)).put("signature", encodeDetached(signature)))
+
+    fun pendingDeviceRevocations(): JSONObject =
+        request("GET", "/v1/devices/revocations/pending", ByteArray(0))
+
+    fun acknowledgeDeviceRevocation(eventId: String): JSONObject =
+        json("POST", "/v1/devices/revocations/$eventId/ack", JSONObject())
+
+    fun createRelayOffer(groupId: String, offerId: String, maxBytes: Long, expiresAt: Long,
+                         legalPolicyVersion: String, consentReceiptId: String, consentedAt: Long,
+                         signature: ByteArray): JSONObject =
+        json("POST", "/v1/groups/$groupId/relay-offers", JSONObject().put("offerId", offerId)
+            .put("maxBytes", maxBytes).put("expiresAt", expiresAt).put("legalPolicyVersion", legalPolicyVersion)
+            .put("consentReceiptId", consentReceiptId).put("consentedAt", consentedAt)
+            .put("consentSignature", encodeDetached(signature)))
+
+    fun listRelayOffers(groupId: String): JSONObject =
+        request("GET", "/v1/groups/$groupId/relay-offers", ByteArray(0))
+
+    fun withdrawRelayOffer(groupId: String, offerId: String, consentReceiptId: String,
+                            withdrawnAt: Long, signature: ByteArray): JSONObject =
+        json("POST", "/v1/groups/$groupId/relay-offers/$offerId/withdraw",
+            JSONObject().put("consentReceiptId", consentReceiptId).put("withdrawnAt", withdrawnAt)
+                .put("signature", encodeDetached(signature)))
+
+    fun publishGatewayCapacity(groupId: String, quotaBytes: Long, assignedBytes: Long,
+                               issuedAt: Long, expiresAt: Long, signature: ByteArray): JSONObject =
+        json("POST", "/v1/groups/$groupId/gateway/capacity", JSONObject().put("quotaBytes", quotaBytes)
+            .put("assignedBytes", assignedBytes).put("issuedAt", issuedAt).put("expiresAt", expiresAt)
+            .put("signature", encodeDetached(signature)))
+
+    fun listGatewayCapacities(groupId: String): JSONObject =
+        request("GET", "/v1/groups/$groupId/gateway/capacity", ByteArray(0))
+
+    fun allocateGatewayCapacity(groupId: String, transferId: String, totalBytes: Long): JSONObject =
+        json("POST", "/v1/groups/$groupId/gateway/allocate",
+            JSONObject().put("transferId", transferId).put("totalBytes", totalBytes))
+
+    fun recordSettlementConsent(groupId: String, orderId: String, buyerDeviceId: String,
+                                 providerDeviceId: String, amountBaseUnits: Long, evidenceHash: String,
+                                 createdAt: Long, signature: ByteArray): JSONObject =
+        json("POST", "/v1/groups/$groupId/settlements/$orderId/consent",
+            JSONObject().put("buyerDeviceId", buyerDeviceId).put("providerDeviceId", providerDeviceId)
+                .put("amountBaseUnits", amountBaseUnits).put("evidenceHash", evidenceHash)
+                .put("createdAt", createdAt).put("signature", encodeDetached(signature)))
+
+    fun recordReceiverUsage(groupId: String, sessionId: String, transferId: String,
+                            bytesAccepted: Long, bytesDelivered: Long, signature: ByteArray): JSONObject =
+        json("POST", "/v1/groups/$groupId/gateway/sessions/$sessionId/receiver-usage",
+            JSONObject().put("transferId", transferId).put("bytesAccepted", bytesAccepted)
+                .put("bytesDelivered", bytesDelivered).put("signature", encodeDetached(signature)))
+
+    fun settlementReconciliation(groupId: String, orderId: String): JSONObject =
+        request("GET", "/v1/groups/$groupId/settlements/$orderId/reconciliation", ByteArray(0))
+
+    fun settlementLedger(groupId: String, orderId: String): JSONObject =
+        request("GET", "/v1/groups/$groupId/settlements/$orderId/ledger", ByteArray(0))
+
+    fun createDisputeEvidence(groupId: String, caseId: String, evidenceId: String, digest: String,
+                              ciphertextB64: String, visibleTo: List<String>): JSONObject =
+        json("POST", "/v1/groups/$groupId/cases/$caseId/evidence",
+            JSONObject().put("evidenceId", evidenceId).put("digest", digest)
+                .put("ciphertextB64", ciphertextB64).put("visibleTo", org.json.JSONArray(visibleTo)))
+
+    fun accessDisputeEvidence(groupId: String, caseId: String, evidenceId: String,
+                              expiresAt: Long, signature: ByteArray): JSONObject =
+        json("POST", "/v1/groups/$groupId/cases/$caseId/evidence/$evidenceId/access",
+            JSONObject().put("viewerId", identity.nodeId).put("expiresAt", expiresAt)
+                .put("signature", encodeDetached(signature)))
+
+    fun submitDisputeAppeal(groupId: String, caseId: String, appealId: String, evidenceId: String,
+                            digest: String, createdAt: Long, signature: ByteArray): JSONObject =
+        json("POST", "/v1/groups/$groupId/cases/$caseId/appeals",
+            JSONObject().put("appealId", appealId).put("evidenceId", evidenceId).put("digest", digest)
+                .put("createdAt", createdAt).put("signature", encodeDetached(signature)))
+
+    fun replaceArbitrationRound(groupId: String, caseId: String, expectedGeneration: Long,
+                                proposalId: String, panel: List<String>, endsAt: Long): JSONObject =
+        json("POST", "/v1/groups/$groupId/arbitrations/$caseId/replace",
+            JSONObject().put("expectedGeneration", expectedGeneration).put("proposalId", proposalId)
+                .put("arbitrators", org.json.JSONArray(panel)).put("endsAt", endsAt))
+
+    fun listArbitrationRounds(groupId: String, caseId: String): JSONObject =
+        request("GET", "/v1/groups/$groupId/arbitrations/$caseId/rounds", ByteArray(0))
+
+    private fun encodeDetached(signature: ByteArray): String =
+        Base64.encodeToString(signature, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
     fun request(method: String, pathAndQuery: String, body: ByteArray = ByteArray(0),
                 extraHeaders: Map<String, String> = emptyMap(), signed: Boolean = true): JSONObject {
