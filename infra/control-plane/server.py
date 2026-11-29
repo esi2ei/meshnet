@@ -1273,8 +1273,25 @@ class Handler(BaseHTTPRequestHandler):
                 if old["tx_signature"]==tx and old["order_pda"]==order and old["status"]==status and int(old["amount_base_units"])==amount:
                     return {"accepted":True,"idempotent":True,"status":status,"orderPda":order}
                 raise ApiError(409,"order or transaction already has a different terminal settlement")
+            agreement=self.db.fetchone(conn,"SELECT * FROM settlement_agreements WHERE order_id=?",(order,))
+            if agreement:
+                if agreement["state"]!="BILATERALLY_CONSENTED" or int(agreement["amount_base_units"])!=amount:
+                    raise ApiError(409,"chain settlement does not match an active bilateral agreement")
+                if not agreement["buyer_signature_b64"] or not agreement["provider_signature_b64"]:
+                    raise ApiError(409,"both counterparty signatures are required before settlement finality")
             self.db.execute(conn,"INSERT INTO settlement_events(tx_signature,order_pda,program_id,status,amount_base_units,slot,block_time,mint,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
                 (tx,order,program_id,status,amount,slot,block_time,mint_expected,now_s()))
+            if agreement:
+                next_state="CONFIRMED" if status=="RELEASED" else "REVERSED"
+                changed=self.db.execute(conn,
+                    "UPDATE wallet_ledger_entries SET state=?,sequence=sequence+1,chain_signature=?,confirmed_at=? "
+                    "WHERE order_id=? AND owner_device_id IN (?,?) AND state='PENDING'",
+                    (next_state,tx,now_s(),order,agreement["buyer_device_id"],agreement["provider_device_id"]))
+                if changed.rowcount!=2:
+                    raise ApiError(409,"pending bilateral wallet ledger rows are incomplete or already transitioned")
+                agreement_state="FINALIZED" if status=="RELEASED" else "REVERSED"
+                self.db.execute(conn,"UPDATE settlement_agreements SET state=?,updated_at=? WHERE order_id=?",
+                    (agreement_state,now_s(),order))
         return {"accepted":True,"idempotent":False,"status":status,"orderPda":order,"txSignature":tx}
 
     def _settlement_status(self, actor, order_pda):
