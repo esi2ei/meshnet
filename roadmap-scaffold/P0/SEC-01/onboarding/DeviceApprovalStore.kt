@@ -13,4 +13,22 @@ class DeviceApprovalStore(private val persistence: DeviceApprovalPersistence) {
         val next = DeviceApproval(deviceId, fingerprint, DeviceTrustState.APPROVED, now, null, (old?.generation ?: 0) + 1)
         return persistence.putIfGenerationMatches(next, old?.generation)
     }
+
+    /**
+     * Mirrors a group revocation that has already succeeded at the owner-authorized control plane.
+     * This updates only the local cache; it does not replace the signed per-recipient revocation
+     * outbox managed by DeviceRevocation.
+     */
+    fun applyExternallyVerifiedRevocation(deviceId: String, now: Long): Boolean {
+        if (!RoadmapPrimitives.isIdentifier(deviceId, 64) || now <= 0L) return false
+        val old = persistence.get(deviceId) ?: return false
+        if (old.state == DeviceTrustState.REVOKED) return true
+        if (old.state != DeviceTrustState.APPROVED || old.generation == Long.MAX_VALUE) return false
+        val revoked = old.copy(
+            state = DeviceTrustState.REVOKED,
+            revokedAt = now,
+            generation = old.generation + 1
+        )
+        return persistence.putIfGenerationMatches(revoked, old.generation)
+    }
 }
