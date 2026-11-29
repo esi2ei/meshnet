@@ -266,11 +266,14 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         signed_message_mutation(owner, group, message, 'EDIT', 2, edited, expected_status=410)
 
         # Frozen roster / immutable votes / deterministic governance result.
+        # The arbitration panel and the dispute parties are separate frozen identities.
+        owner.request('POST',f'/v1/groups/{group}/members/{outsider.device}',{'role':'member'})
         proposal='proposal_01'
         owner.request('POST',f'/v1/groups/{group}/proposals',{
             'proposalId':proposal,'kind':'ARBITRATION','title':'Resolve test dispute',
             'payloadHash':hashlib.sha256(b'dispute').hexdigest(),'endsAt':int(time.time())+3600,
-            'arbitrators':[owner.device,member2.device,member3.device],'quorumPercent':67},expected=201)
+            'arbitrators':[owner.device,member2.device,member3.device],
+            'casePartyIds':[outsider.device],'quorumPercent':67},expected=201)
         owner.request('POST',f'/v1/groups/{group}/proposals/{proposal}/votes',{'choice':'YES'})
         member2.request('POST',f'/v1/groups/{group}/proposals/{proposal}/votes',{'choice':'YES'})
         result=member3.request('POST',f'/v1/groups/{group}/proposals/{proposal}/votes',{'choice':'NO'})
