@@ -3,6 +3,7 @@ package com.meshnet.app
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.math.BigInteger
+import com.meshnet.app.roadmap.NoMainnetByDefaultGuard
 
 /**
  * Minimal, narrowly-scoped Solana legacy SystemProgram transfer serializer.
@@ -10,6 +11,17 @@ import java.math.BigInteger
  */
 object SolanaDevnetTransfer {
     private const val LAMPORTS_PER_SOL = 1_000_000_000L
+
+    /** Enforces the currently supported cluster; mainnet requires a future explicit build and UI gate. */
+    fun requireSupportedCluster(cluster: String = NoMainnetByDefaultGuard.defaultCluster()) {
+        require(cluster == NoMainnetByDefaultGuard.defaultCluster()) {
+            "Only the default Devnet cluster is enabled in this build"
+        }
+        require(!NoMainnetByDefaultGuard.canUseMainnet(
+            explicitBuildOptIn = false,
+            explicitUserConfirmation = false
+        )) { "Mainnet is disabled by default" }
+    }
     private const val SYSTEM_PROGRAM = "11111111111111111111111111111111"
     private val BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
@@ -65,6 +77,7 @@ object SolanaDevnetTransfer {
         recentBlockhash: ByteArray,
         lamports: Long
     ): ByteArray {
+        requireSupportedCluster()
         require(feePayer.size == 32) { "Fee payer public key must be 32 bytes" }
         require(recipient.size == 32) { "Recipient public key must be 32 bytes" }
         require(recentBlockhash.size == 32) { "Recent blockhash must be 32 bytes" }

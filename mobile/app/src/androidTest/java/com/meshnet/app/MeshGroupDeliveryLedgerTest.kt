@@ -1,6 +1,7 @@
 package com.meshnet.app
 
 import android.content.Context
+import android.content.ContentValues
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -21,6 +22,7 @@ class MeshGroupDeliveryLedgerTest {
     @Before
     fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase("meshnet-outbox.db")
         context.deleteDatabase("meshnet-group-delivery.db")
         ledger = MeshGroupDeliveryLedger(context)
         sender = MeshDeviceIdentity.generateEphemeral()
@@ -43,8 +45,27 @@ class MeshGroupDeliveryLedgerTest {
     @After
     fun tearDown() {
         ledger.close()
-        ApplicationProvider.getApplicationContext<Context>()
-            .deleteDatabase("meshnet-group-delivery.db")
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase("meshnet-outbox.db")
+        context.deleteDatabase("meshnet-group-delivery.db")
+    }
+
+    @Test
+    fun snapshotWithTimestampBeyondFutureSkewIsRejected() {
+        val futureSnapshot = MeshGroupDeliverySnapshot.create(
+            sender,
+            "message_future_snapshot_001",
+            group,
+            listOf(
+                MeshMembershipEvent.create(memberA, group, 1, MeshMembershipEvent.JOIN),
+                MeshMembershipEvent.create(memberB, group, 1, MeshMembershipEvent.JOIN),
+                MeshMembershipEvent.create(sender, group, 1, MeshMembershipEvent.JOIN)
+            ),
+            createdAt = System.currentTimeMillis() + 6L * 60L * 1000L
+        )
+        assertFalse(futureSnapshot.verify())
+        assertFalse(ledger.createSnapshot(futureSnapshot))
+        assertEquals(0, ledger.receiptCount(futureSnapshot.messageId))
     }
 
     @Test
@@ -73,6 +94,20 @@ class MeshGroupDeliveryLedgerTest {
             MeshMemberDeliveryReceipt.create(memberB, snapshot, MeshMemberDeliveryReceipt.READ)
         ))
         assertTrue(ledger.allDelivered(snapshot.messageId))
+    }
+
+    @Test
+    fun signedReceiptPredatingItsMessageSnapshotCannotAdvanceDelivery() {
+        val receipt = MeshMemberDeliveryReceipt.create(
+            memberA,
+            snapshot,
+            MeshMemberDeliveryReceipt.DELIVERED,
+            createdAt = snapshot.createdAt - 1L
+        )
+        assertTrue("Receipt signature itself is valid", receipt.verify())
+        assertFalse("Receipt time predates the signed message snapshot", ledger.recordReceipt(receipt))
+        assertEquals(0 to 2, ledger.progress(snapshot.messageId))
+        assertEquals(0, ledger.receiptCount(snapshot.messageId))
     }
 
     @Test
@@ -178,4 +213,165 @@ class MeshGroupDeliveryLedgerTest {
         }
         assertTrue(result.isFailure)
     }
+
+    private fun freshSnapshot(messageId: String): MeshGroupDeliverySnapshot =
+        MeshGroupDeliverySnapshot.create(
+            sender, messageId, group,
+            listOf(
+                MeshMembershipEvent.create(memberA, group, 1, MeshMembershipEvent.JOIN),
+                MeshMembershipEvent.create(memberB, group, 1, MeshMembershipEvent.JOIN),
+                MeshMembershipEvent.create(sender, group, 1, MeshMembershipEvent.JOIN)
+            )
+        )
+
+    private fun groupFrame(messageId: String) = MeshFrame(
+        id = messageId,
+        origin = sender.nodeId,
+        ttl = MeshFrame.MAX_TTL,
+        hops = listOf(sender.nodeId),
+        nonce = "nonce",
+        ciphertext = "ciphertext",
+        kind = MeshFrame.KIND_MESSAGE
+    ).encode()
+
+    @Test
+    fun messageSnapshotAndRecipientsCommitAtomicallyAndSurviveRestart() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        val pendingSnapshot = freshSnapshot("atomic_message_01")
+
+        assertTrue(queue.enqueueGroupMessage(groupFrame(pendingSnapshot.messageId), pendingSnapshot))
+        assertEquals(1, queue.pending().size)
+        assertNotNull(ledger.snapshot(pendingSnapshot.messageId))
+        assertEquals(0 to 2, ledger.progress(pendingSnapshot.messageId))
+
+        queue.close()
+        ledger.close()
+        ledger = MeshGroupDeliveryLedger(context)
+        assertNotNull(ledger.snapshot(pendingSnapshot.messageId))
+        assertEquals(0 to 2, ledger.progress(pendingSnapshot.messageId))
+    }
+
+    @Test
+    fun recipientInsertFailureRollsBackOutboxSnapshotAndAllRecipients() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        val pendingSnapshot = freshSnapshot("atomic_rollback_01")
+        queue.writableDatabase.execSQL(
+            """CREATE TRIGGER fail_delivery_recipient BEFORE INSERT ON delivery_recipients
+               BEGIN SELECT RAISE(ABORT, 'injected recipient write failure'); END"""
+        )
+
+        val result = runCatching {
+            queue.enqueueGroupMessage(groupFrame(pendingSnapshot.messageId), pendingSnapshot)
+        }
+        assertTrue("Injected failure must abort the transaction", result.isFailure)
+        queue.writableDatabase.execSQL("DROP TRIGGER fail_delivery_recipient")
+        assertTrue(queue.pending().isEmpty())
+        assertTrue(ledger.snapshot(pendingSnapshot.messageId) == null)
+        assertEquals(0 to 0, ledger.progress(pendingSnapshot.messageId))
+        queue.close()
+    }
+
+    @Test
+    fun firstRunCreatesUnifiedSchemaAndRestartPreservesDeliveryState() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        val pendingSnapshot = freshSnapshot("first_run_atomic_01")
+        assertTrue(queue.enqueueGroupMessage(groupFrame(pendingSnapshot.messageId), pendingSnapshot))
+        assertTrue(context.getDatabasePath("meshnet-outbox.db").isFile)
+        assertFalse("No separate delivery database is part of the initial schema",
+            context.getDatabasePath("meshnet-group-delivery.db").exists())
+
+        queue.close()
+        ledger.close()
+        ledger = MeshGroupDeliveryLedger(context)
+        assertNotNull(ledger.snapshot(pendingSnapshot.messageId))
+        assertEquals(0 to 2, ledger.progress(pendingSnapshot.messageId))
+    }
+
+    @Test
+    fun groupMessageCannotRetireUntilEverySnapshotMemberIsDelivered() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        assertTrue(queue.enqueueGroupMessage(groupFrame(snapshot.messageId), snapshot))
+
+        assertFalse(queue.acknowledgeGroupMessageIfComplete(snapshot.messageId))
+        assertEquals(1, queue.pending().size)
+
+        assertTrue(ledger.recordReceipt(
+            MeshMemberDeliveryReceipt.create(memberA, snapshot, MeshMemberDeliveryReceipt.DELIVERED)
+        ))
+        assertFalse(queue.acknowledgeGroupMessageIfComplete(snapshot.messageId))
+        assertEquals(1, queue.pending().size)
+
+        assertTrue(ledger.recordReceipt(
+            MeshMemberDeliveryReceipt.create(memberB, snapshot, MeshMemberDeliveryReceipt.READ)
+        ))
+        assertTrue(queue.acknowledgeGroupMessageIfComplete(snapshot.messageId))
+        assertTrue(queue.pending().isEmpty())
+
+        // The signed snapshot and receipt evidence remain available after retirement.
+        assertNotNull(ledger.snapshot(snapshot.messageId))
+        assertEquals(2, ledger.receiptCount(snapshot.messageId))
+        queue.close()
+    }
+
+    @Test
+    fun genericDirectedAckCannotRetireGroupSnapshotEvenWithStaleTargetMarker() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        assertTrue(queue.enqueueGroupMessage(groupFrame(snapshot.messageId), snapshot))
+
+        // Simulate an inconsistent/stale target marker. The signed group snapshot and
+        // the broadcast frame remain authoritative and must block the generic v6 ACK path.
+        queue.recordDestination(snapshot.messageId, memberA.nodeId)
+        queue.writableDatabase.insertOrThrow("directed_targets", null, ContentValues().apply {
+            put("message_id", snapshot.messageId)
+            put("destination", memberA.nodeId)
+            put("created_at", System.currentTimeMillis())
+        })
+        assertFalse(queue.receiptMatches(snapshot.messageId, memberA.nodeId))
+        assertEquals(0, queue.acknowledge(snapshot.messageId, memberA.nodeId))
+        assertEquals(1, queue.pending().size)
+        assertNotNull(ledger.snapshot(snapshot.messageId))
+        queue.close()
+    }
+
+    @Test
+    fun acceptedReceiptNeverAllowsGroupMessageRetirement() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        assertTrue(queue.enqueueGroupMessage(groupFrame(snapshot.messageId), snapshot))
+        assertTrue(ledger.recordReceipt(
+            MeshMemberDeliveryReceipt.create(memberA, snapshot, MeshMemberDeliveryReceipt.ACCEPTED)
+        ))
+        assertTrue(ledger.recordReceipt(
+            MeshMemberDeliveryReceipt.create(memberB, snapshot, MeshMemberDeliveryReceipt.DELIVERED)
+        ))
+        assertFalse(queue.acknowledgeGroupMessageIfComplete(snapshot.messageId))
+        assertEquals(1, queue.pending().size)
+        queue.close()
+    }
+
+    @Test
+    fun forgettingCredentialsClearsOutboxSnapshotRecipientsAndReceiptEvidence() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = MeshQueueStore(context)
+        assertTrue(queue.enqueueGroupMessage(groupFrame(snapshot.messageId), snapshot))
+        val receipt = MeshMemberDeliveryReceipt.create(
+            memberA, snapshot, MeshMemberDeliveryReceipt.DELIVERED
+        )
+        assertTrue(ledger.recordReceipt(receipt))
+        assertEquals(1, ledger.receiptCount(snapshot.messageId))
+
+        queue.clearAll()
+
+        assertTrue(queue.pending().isEmpty())
+        assertEquals(null, ledger.snapshot(snapshot.messageId))
+        assertEquals(0 to 0, ledger.progress(snapshot.messageId))
+        assertEquals(0, ledger.receiptCount(snapshot.messageId))
+        queue.close()
+    }
+
 }

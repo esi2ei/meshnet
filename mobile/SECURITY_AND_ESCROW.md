@@ -2,26 +2,36 @@
 
 This document records an implementation decision, not a claim that the integrations below are already active.
 
-## 1. Cryptography: use vodozemac instead of libsignal
+## 1. Cryptography: vodozemac Olm/Megolm source integration
 
-**Selected candidate:** [matrix-org/vodozemac](https://github.com/matrix-org/vodozemac), Apache-2.0, Rust crate. The inspected release is 0.11.2 (Rust edition 2024; declared MSRV Rust 1.96). It implements Olm (Double Ratchet) and Megolm, and its maintainers publish a security audit by Least Authority. Pin the exact release and commit the dependency lockfile when integrating. The Android NDK/JNI build must use a compatible Rust toolchain; this repository's current Android setup does not yet provide that toolchain.
+**Selected and source-integrated:** [matrix-org/vodozemac](https://github.com/matrix-org/vodozemac), pinned to `0.11.2`, Apache-2.0, Rust edition 2024 and declared Rust 1.89 MSRV. The upstream project describes vodozemac as its pure-Rust Olm/Megolm implementation and reports a Least Authority audit with no significant findings; this upstream result does not audit MeshNet's JNI adapter, state handling, transport or protocol composition. The pinned 0.11.2 changelog includes additional key-zeroization and malformed-key parsing fixes. The optional AGPLv3 libsignal dependency remains disabled and is not used by this source integration.
 
-Why this is a better licensing fit than libsignal for this repository:
-- Apache-2.0 permits commercial redistribution subject to its license, notice, and attribution conditions.
-- The upstream project is actively maintained and has a published audit.
-- It avoids adopting Signal's AGPL licensing and Signal's explicit warning that use outside Signal clients is unsupported.
+### Implemented source path
 
-Important engineering caveat: vodozemac is a Rust library, not a drop-in Android/Kotlin SDK. The separate `matrix-org/vodozemac-bindings` repository is marked unmaintained. Do not add that abandoned binding as a production dependency. The Android integration must own a small, reviewed JNI/UniFFI boundary and keep all ratchet state inside the Rust implementation.
+1. The existing Android Keystore P-256 device identity signs the vodozemac Curve25519/Ed25519 identity bundle and each OTK under distinct domain-separated canonical payloads. The server verifies key-to-device binding and every signature before storing public material.
+2. The control plane serves only signed OTKs, marks an OTK consumed atomically, prevents ID reuse with changed key material, and quarantines unsigned legacy records until the enrolled device authenticates the exact key again.
+3. The Rust JNI crate implements vodozemac account creation, OTK generation, Olm outbound/inbound handshake, bidirectional Olm encrypt/decrypt, Megolm outbound/inbound creation, session-key export/import, message encrypt/decrypt, and serializable account/session state.
+4. Direct messages and group-session-key distribution use per-device Olm Double Ratchet sessions. Group payloads use Megolm sender sessions; each sender's Megolm session key is distributed separately to every ACTIVE member over that member's authenticated Olm session.
+5. Each device's Megolm sender epoch is tied to a fingerprint of the server-authoritative ACTIVE roster. Any membership change requires a fresh epoch; the sender fails closed until every active device has published an authenticated identity and unused signed OTK. No automatic fallback to legacy shared-key messaging is allowed.
+6. Android stores the account, Olm/Megolm pickles, FIFO ciphertext outbox, inbound inbox and server event cursor inside the Android Keystore AES-256-GCM vault. Ratchet updates, inbox state and cursor advance are committed atomically. Outbox retries preserve ciphertext/message IDs and strict FIFO to avoid ratchet reordering.
 
-Required integration sequence:
-1. Add a Rust workspace crate with a narrow C ABI/JNI boundary; pin the Rust toolchain and exact vodozemac release.
-2. Implement device identity keys, signed one-time prekeys, authenticated session establishment, per-device Olm sessions, and group-session distribution. Never derive a long-lived group key directly from a user passphrase.
-3. Persist encrypted/pickled account and session state using Android Keystore-wrapped storage keys; bind records to the local device identity and handle rollback/corruption explicitly.
-4. Define key rotation, device revocation, lost-device recovery, and protocol-version negotiation before switching message encryption.
-5. Add cross-device interoperability vectors, tamper/replay tests, state-restoration tests, dependency/license inventory, and an independent cryptographic review.
-6. Only then migrate messages. Protocol v4 group AES-GCM remains the current legacy mode until all devices have upgraded; do not silently reinterpret old ciphertext as ratchet ciphertext.
+### Validation performed in this workspace
 
-**Current state:** vodozemac remains a selected Apache-2.0 replacement candidate; it is not integrated into the Android runtime. The Android app now has a stable per-install P-256 signing key in Android Keystore. On first successful initialization, the app persists the expected node-ID fingerprint in private installation metadata. If the Keystore alias is missing or unusable while that marker/fingerprint or legacy membership/group-delivery records indicate a prior identity, startup now fails closed instead of silently generating a different device key. A valid pre-marker Keystore key is reused and its fingerprint is recorded. This is loss detection, not recovery: user-facing re-enrollment, encrypted export/restore, device migration and lost-device revocation are still not implemented. The node ID is derived from the public-key fingerprint, and protocol v6 carries the public key plus an ECDSA signature over the immutable plaintext digest/message identity. The receiver verifies the origin signature after AES-GCM decryption, while relays preserve the origin signature when re-encrypting hop/TTL metadata. This authenticates the origin signing key, but it does not change the encryption model: the group still shares one AES-GCM key, and all group members with that key can decrypt group traffic. There are no per-device Olm sessions, ratchets, forward secrecy, signed prekey bundles, explicit device approval/revocation, or secure group-key rotation. No Rust JNI/UniFFI module, native build, key bundle publication, or ratchet-session persistence has been implemented. Independent review of the custom identity/signature integration is still required.
+- 14 Python infrastructure/control-plane integration tests pass, including a 100-device simulation with concurrent OTK fan-out and membership revocation.
+- 13 E2EE source integration assertions pass.
+- A Kotlin/JVM harness compiles the actual `MeshDeviceIdentity.kt` and `MeshPreKeyProtocol.kt` against test-only Android API shims and executes real JCA P-256 signature verification, domain separation, device-ID binding, tamper rejection, duplicate-ID and key-length rejection.
+- The Kotlin/JVM protocol harness is part of `infra/scripts/validate-offline.sh` when `kotlinc` is available.
+- Python source/SQL/workspace/ZIP checks and TypeScript syntax transpilation pass (recorded in the v21 validation report).
+
+### Remaining release gates — not claimed complete
+
+- The Rust JNI crate has not been compiled or executed here: Cargo/rustc and Android NDK are absent. Its `#[cfg(test)]` Olm/Megolm round-trip, pickle-restore, malformed-envelope and OTK-replenishment tests are source-present but unexecuted.
+- No full Gradle APK build, Android instrumentation, Android Keystore hardware-backed runtime, emulator or physical multi-device test has been run in this workspace.
+- The 100-device simulation validates control-plane membership/key readiness/one-use consumption; it does **not** simulate 100 Olm or Megolm ratchets.
+- Lost-device recovery, key backup policy, verified human fingerprint/SAS UX, account reset/re-enrollment, metadata protection, malicious relay and group-member adversarial testing need further design and device validation.
+- No independent MeshNet integration audit or production security approval is claimed. An upstream library audit is not a substitute.
+
+Do not enable E2EE by silently downgrading a group when any active device is unready. Keep the old legacy transport separate and explicit; users must see `WAITING_FOR_MEMBERS` / `DEGRADED` rather than a false E2EE success state.
 
 ## 2. Escrow: non-custodial Solana PDA escrow; no custodial server wallet
 
@@ -74,7 +84,7 @@ The Android router now consumes a bounded per-peer estimator. BLE scan callbacks
 
 ## 4. Validation policy for this branch
 
-- Pull-request CI runs the focused API 36 instrumentation classes for wallet/receipt encryption, membership pagination, WebView resource policy and router receipts; the full instrumentation suite remains a manual workflow option. The Android workflow produces a debug APK, but neither emulator result substitutes for physical-device interoperability testing or independent security review.
+- Run the GitHub Actions workflow when explicitly requested. The Android workflow produces a debug APK and emulator instrumentation result, but never substitutes for physical-device interoperability testing or independent security review.
 - A successful source edit or commit is not evidence that Android compiles or that a radio/contract works.
 - Before production, run local Android build + instrumentation tests, device interoperability tests, protocol review, and independent smart-contract audit as applicable.
 - Never fabricate wallet balances, transaction IDs, escrow states, radio metrics, delivery receipts, or test results.
@@ -102,53 +112,6 @@ The offline wallet store also now refuses new incoming vouchers after its 4,096-
 
 `MeshTransferReceiptStore` persists signed receipt chains in an app-private `AtomicFile` journal with atomic replacement and fsync-backed completion. Every read and append re-verifies the complete chain from the genesis receipt, including signatures, sequence, byte totals, cumulative capped charge, timestamps and previous-receipt hashes. Exact retries are idempotent; a conflicting receipt at an existing sequence, a gap, a broken chain, malformed storage, malformed per-contract entries or an oversized journal fail closed rather than silently resetting accounting history.
 
-The journal is bounded to 2,048 receipts and 2 MiB. It stores signed accounting metadata only, not payload bytes or private keys. The file is encrypted at rest with AES-GCM using a non-exportable Android Keystore key; a versioned envelope authenticates its header as additional data. Valid legacy plaintext JSON is migrated only after successful parsing and through an atomic replacement. Missing keys, malformed envelopes and failed authentication are fatal and never trigger a silent empty-ledger reset. Android automatic backup is disabled by `android:allowBackup="false"`. The journal is still synchronized only within the app process and uses `AtomicFile` atomic commits; it is not a cross-process transactional ledger, does not coordinate concurrent devices, and does not settle funds. An explicit encrypted export/restore and device-migration recovery workflow remains open. The contract still must be supplied by the caller and verified on each operation.
+The journal is bounded to 2,048 receipts and 2 MiB. It stores signed accounting metadata only, not payload bytes or private keys. The file is app-private but is **not encrypted at rest**; device-level data extraction or backup access may expose receipt metadata. The current implementation is synchronized within the app process and uses `AtomicFile` atomic commits for durable replacement; it is not a cross-process transactional ledger, does not coordinate concurrent devices, and does not settle funds. Keystore-backed encryption and backup policy remain security hardening work. The contract still must be supplied by the caller and verified on each operation.
 
 **Integration remains incomplete:** no service-offer activation path or file/message receiver currently invokes this journal; actual accepted application payload bytes and their SHA-256 digest are not yet measured at the receiver boundary; dual-signature exchange, wallet reconciliation, crash/retry integration and no-double-billing end-to-end tests remain open. The journal must not be presented as proof of payment or fiat settlement.
-
-## 7. Offline wallet record encryption
-
-`MeshOfflineWalletStore` now encrypts its local replay-ID set, incoming receipt history, outgoing signed-voucher journal and partial incoming voucher/acknowledgement chunks with AES-GCM. A non-exportable Android Keystore AES key is scoped to the wallet ID. Each preference key is included in GCM additional authenticated data together with a versioned domain and wallet ID, preventing ciphertext from being moved between replay protection, history, outgoing vouchers and in-progress envelopes. The old standalone plaintext pending-envelope preference is migrated into the encrypted wallet store and removed only after the encrypted commit succeeds.
-
-- Existing legacy `StringSet` replay IDs, plaintext JSON history and the former separate plaintext pending-envelope preference are migrated into the encrypted wallet store using synchronous commits; the plaintext pending-envelope value is deleted only after the encrypted write succeeds.
-- A missing storage key, malformed/unknown envelope, failed GCM authentication or malformed stored JSON fails closed rather than returning an empty history or silently dropping individual rows.
-- In-progress chunks are bounded by 16 envelopes, 512 KiB total, chunk count/index/length, valid message prefix and a 24-hour TTL; malformed records fail closed.
-- The signing identity and storage-encryption key are deleted together by the explicit wallet `clear()` operation.
-- Instrumentation coverage for ciphertext-at-rest, reopen/read, legacy migration, missing-key, tamper, malformed rows and encrypted pending-envelope persistence passed as part of run #179's focused API 36 suite (187/187 across 22 classes; 0 failures, errors or skips). The full Android instrumentation suite remains a manual workflow option and was not run.
-
-**Integrity and capacity policy:** malformed outgoing or incoming history rows fail closed instead of being silently omitted from the UI or retry queue. Receipt history is capped at 1,000 records; when full, new incoming vouchers are rejected with an explicit export/reconcile requirement rather than evicting older receipts. Replay protection remains bounded at 4,096 IDs and is never pruned automatically.
-
-**Limitations:** this is encrypted local storage for provisional `MESH-LOCAL-UNIT` vouchers. It is not a double-entry/global balance ledger, cannot prevent offline double-spend across disconnected devices, does not create fiat settlement, and has no encrypted export/restore or device-migration recovery workflow. Android automatic backup remains disabled.
-
-## 8. WebView native bridge resource boundary
-
-`MainActivity` exposes `MeshNetNative` through `addJavascriptInterface`, which Android makes visible to every frame. The WebView now serves only the exact HTTPS `appassets.androidplatform.net` origin under `/assets/web/`. Requests for external origins, unexpected paths, user-info URLs, non-default ports and path traversal are answered locally with HTTP 403 rather than falling through to WebView network loading. Top-level external navigation is also rejected. The bundled dashboard Content Security Policy denies frames, network connections, objects and forms.
-
-Instrumentation coverage checks the allowed origin/path and rejects HTTP, foreign hosts, unexpected paths, custom ports and traversal. This narrows the attack surface but does not make an XSS in trusted bundled JavaScript harmless; retain the restrictive CSP, review bundled dependencies and keep native bridge methods narrow. A private authenticated bridge/session protocol and independent security review remain open.
-
-## 9. Membership history paging
-
-`MeshGroupMembershipStore` exposes a rowid high-watermark and bounded cursor pages. A sync request fixes a snapshot upper bound; each page selects rows after the prior cursor and no later than that bound. The peer sends the next cursor only after every event chunk in the page has been queued. The receiver requests the next page, rejects regressions or snapshot changes, and merges signed event IDs idempotently. This removes the prior hard stop at the most recent 64 events for peers using the updated protocol.
-
-**Limitations:** continuation state currently lives in memory and restarts from the beginning after reconnect/process recreation. The protocol is still carried over best-effort v6 ephemeral frames; it is not protocol v7, is not crash-resumable, and does not establish a globally authoritative roster. Snapshot/receipt integration with the message router, durable outbox and UI remains open. Focused instrumentation tests exercise a 70-event sync across multiple pages and fixed-snapshot exclusion of later rows.
-
-## 10. Android compile and targeted-test gate
-
-Earlier CI failures were triaged and corrected: #154 exposed Kotlin source compile errors in group delivery/membership; #156 exposed a shell-wrapper issue before JUnit; #162 exposed a missing `MESHNET_PREBUILT_WEB_ASSETS=true` flag in the emulator job; #172 exposed a duplicate instrumentation test method; #173/#174 exposed and verified the P-256 curve-parameter validation correction; #175/#176/#177 isolated a route-test TTL/hop invariant issue. These failures are historical and are not the current validation result.
-
-**Final current-head evidence — run #179 (`46103437101`):** commit `798d12bebdcb8cb365c1cbd52d60552d5e431570` passed Node 22 web typecheck/build, Android `:app:assembleDebug`, APK signature verification and the focused Android API 36 instrumentation suite: **187 tests, 0 failures, 0 errors, 0 skipped** (59.251 seconds). The later commit `d2ed08d6f30d24704b6e19e12072644ab0d612ca` only updates documentation; no application or test source changed after the validated code/test SHA. The full Android instrumentation suite was not run; it remains a manual workflow option. Physical-device BLE/Wi-Fi/OEM validation and independent audits remain separate gates.
-
-The PR workflow now captures the Android build/test console output and build reports as a diagnostic artifact on failure. Focused instrumentation includes receipt journal, offline wallet, membership store/protocol, WebView asset policy, router receipts, group-delivery ledger and secret-store tests. The full suite remains a manual opt-in.
-
-## 11. Offline-library catalogue and blob recovery
-
-`MeshOfflineLibrary` now distinguishes untrusted catalogue metadata, a valid but over-quota catalogue and individual corrupt/missing content blobs:
-
-- An unreadable root index, invalid local ownership record or duplicate local content ID makes the catalogue metadata untrusted. The library preserves blobs, does not overwrite the untrusted index and blocks mutating operations that cannot safely establish ownership.
-- A syntactically valid catalogue that exceeds the configured count/storage quota is loaded without evicting records or deleting blobs. New writes are blocked, while the owner may explicitly remove selected items; writes resume once the configured quota is restored.
-- A missing, wrong-sized or digest-mismatched blob is retained and marked as needing recovery. The owner can explicitly remove that item or republish the same content to repair it. Multiple simultaneously corrupt items require resolving them individually rather than partially resetting metadata.
-- Unindexed `.blob` files are preserved because they may be the result of a crash after a blob commit but before the atomic catalogue-index commit. Publishing the same content can re-index a matching orphan. Temporary `.tmp` files are not treated as published content and may be cleaned during healthy recovery.
-- Capacity checks include physical blob storage, including retained unindexed blobs, so preserving recoverable content does not silently permit unlimited disk growth.
-- Runtime status exposes catalogue corruption, over-quota and corrupt-blob count to the Android dashboard/service; physical crash and storage-pressure behavior still requires device testing.
-
-Instrumentation source covers malformed local rows/root JSON, over-quota preservation and owner removal, orphan re-indexing, and explicit same-content repair of a corrupted blob.

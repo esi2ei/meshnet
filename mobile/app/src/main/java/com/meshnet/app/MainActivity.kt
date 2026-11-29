@@ -8,7 +8,6 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.net.VpnService
 import java.io.File
-import java.io.ByteArrayInputStream
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
@@ -19,7 +18,6 @@ import android.os.IBinder
 import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -44,21 +42,6 @@ import java.math.BigInteger
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
-
-internal object MeshWebViewSecurityPolicy {
-    private const val BUNDLED_HOST = "appassets.androidplatform.net"
-
-    fun isBundledAsset(uri: Uri): Boolean {
-        if (!uri.scheme.equals("https", ignoreCase = true) ||
-            !uri.host.equals(BUNDLED_HOST, ignoreCase = true) ||
-            uri.userInfo != null || uri.port != -1
-        ) return false
-        val path = uri.path ?: return false
-        if (!path.startsWith("/assets/web/")) return false
-        if (path.contains('\\') || path.any { it == 0.toChar() }) return false
-        return path.split('/').none { it == "." || it == ".." }
-    }
-}
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -86,6 +69,8 @@ class MainActivity : Activity() {
     private lateinit var receivedFileAccess: MeshFileTransfer
     private var pendingExportFileName: String? = null
     private var pendingExportUri: Uri? = null
+    @Volatile private var pendingIdentityExport: ByteArray? = null
+    @Volatile private var pendingPrivatePublishRecipientNodeId: String? = null
     private lateinit var walletAuthStore: MeshWalletAuthorizationStore
     private lateinit var offlineWalletStore: MeshOfflineWalletStore
     @Volatile private var walletScenario: LocalAssociationScenario? = null
@@ -169,43 +154,34 @@ class MainActivity : Activity() {
             overScrollMode = android.view.View.OVER_SCROLL_IF_CONTENT_SCROLLS
             addJavascriptInterface(MeshNetBridge(), "MeshNetNative")
             webViewClient = object : WebViewClient() {
-                private fun blockedResponse(): WebResourceResponse =
-                    WebResourceResponse(
-                        "text/plain",
-                        "UTF-8",
-                        403,
-                        "Forbidden",
-                        mapOf("Cache-Control" to "no-store"),
-                        ByteArrayInputStream(ByteArray(0))
-                    )
-
-                private fun interceptBundledAsset(url: Uri): WebResourceResponse {
-                    // addJavascriptInterface is visible to every frame. Block external and
-                    // unknown subresources instead of allowing WebView to fall back to network.
-                    if (!MeshWebViewSecurityPolicy.isBundledAsset(url)) return blockedResponse()
-                    return assetLoader.shouldInterceptRequest(url) ?: blockedResponse()
-                }
+                private fun isBundledAsset(url: Uri): Boolean =
+                    url.scheme == "https" &&
+                        url.host == "appassets.androidplatform.net" &&
+                        url.path?.startsWith("/assets/web/") == true
 
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: WebResourceRequest
-                ): WebResourceResponse? = interceptBundledAsset(request.url)
+                ): android.webkit.WebResourceResponse? =
+                    assetLoader.shouldInterceptRequest(request.url)
 
                 @Suppress("DEPRECATION")
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     url: String?
-                ): WebResourceResponse? =
-                    url?.let { interceptBundledAsset(Uri.parse(it)) } ?: blockedResponse()
+                ): android.webkit.WebResourceResponse? {
+                    val requestUrl = url ?: return null
+                    return assetLoader.shouldInterceptRequest(Uri.parse(requestUrl))
+                }
 
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest
-                ): Boolean = !MeshWebViewSecurityPolicy.isBundledAsset(request.url)
+                ): Boolean = !isBundledAsset(request.url)
 
                 @Suppress("DEPRECATION")
                 override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean =
-                    url == null || !MeshWebViewSecurityPolicy.isBundledAsset(Uri.parse(url))
+                    url == null || !isBundledAsset(Uri.parse(url))
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
@@ -243,8 +219,13 @@ class MainActivity : Activity() {
     }
 
     private fun startOfflineVpnService() {
+        if (VpnService.prepare(this) != null) {
+            toast("Android VPN permission is required before starting the offline IP network")
+            return
+        }
         val intent = Intent(this, MeshVpnService::class.java).apply {
             action = MeshVpnService.ACTION_START
+            putExtra(MeshVpnService.EXTRA_USER_CONSENTED, true)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
         else startService(intent)
@@ -286,27 +267,69 @@ class MainActivity : Activity() {
                 )
             }
         }
-        return MeshRuntimeStatusSerializer.serialize(
-            running = meshService?.isRunning() == true,
-            onlineIntegrationsEnabled = appPreferences.getBoolean(KEY_ONLINE_INTEGRATIONS, false),
-            walletBusy = walletBusy,
-            walletAddress = walletAddress,
-            offlineWalletAddress = runCatching { offlineWalletStore.address() }.getOrNull(),
-            offlineWalletTransfers = outgoingTransfers,
-            offlineWalletReceipts = receivedReceipts,
-            offlineLibrary = meshService?.offlineLibraryJson() ?: JSONArray(),
-            offlineLibraryHealthy = meshService?.offlineLibraryHealthy(),
-            offlineLibraryCorrupt = meshService?.offlineLibraryCorrupt(),
-            offlineLibraryOverQuota = meshService?.offlineLibraryOverQuota(),
-            offlineLibraryCorruptBlobCount = meshService?.offlineLibraryCorruptBlobCount(),
-            offlineNetworkRunning = offlineNodeIp != null,
-            offlineNodeIp = offlineNodeIp,
-            offlinePortalUrl = offlinePortalUrl,
-            recentEvents = events,
-            connectedPeers = peers,
-            observedRoutes = routes,
-            localNodeId = localNodeId
-        )
+        return JSONObject()
+            .put("native", true)
+            .put("platform", "android")
+            .put("running", meshService?.isRunning() == true)
+            .put("onlineIntegrationsEnabled", appPreferences.getBoolean(KEY_ONLINE_INTEGRATIONS, false))
+            .put("walletBusy", walletBusy)
+            .put("walletAddress", walletAddress ?: JSONObject.NULL)
+            .put("offlineWalletAddress", runCatching { offlineWalletStore.address() }.getOrNull() ?: JSONObject.NULL)
+            .put("offlineWalletTransfers", outgoingTransfers)
+            .put("offlineWalletReceipts", receivedReceipts)
+            .put("offlineWalletBudget", runCatching {
+                val budget = offlineWalletStore.budgetStatus()
+                JSONObject()
+                    .put("enabled", budget.enabled)
+                    .put("dailyCap", budget.dailyCap)
+                    .put("spentToday", budget.spentToday)
+                    .put("remaining", budget.remaining)
+                    .put("alertPercent", budget.alertPercent)
+                    .put("alertDue", budget.alertDue)
+                    .put("day", budget.day)
+                    .put("clockRollbackDetected", budget.clockRollbackDetected)
+            }.getOrElse {
+                JSONObject().put("enabled", false).put("dailyCap", 0).put("spentToday", 0)
+                    .put("remaining", 0).put("alertPercent", 80).put("alertDue", false)
+                    .put("day", "").put("clockRollbackDetected", true)
+                    .put("error", it.message ?: "budget unavailable")
+            })
+            .put("offlineLibrary", meshService?.offlineLibraryJson() ?: JSONArray())
+            .put("privateFileRecipients", meshService?.privateFileRecipientsJson() ?: JSONArray())
+            .put("offlineNetworkRunning", offlineNodeIp != null)
+            .put("offlineNodeIp", offlineNodeIp ?: JSONObject.NULL)
+            .put("offlinePortalUrl", offlinePortalUrl ?: JSONObject.NULL)
+            .put("recentEvents", events)
+            .put("connectedPeers", peers)
+            .put("observedRoutes", routes)
+            .put("groupCapabilityStatus", meshService?.groupCapabilityStatusJson() ?: JSONObject()
+                .put("active", false).put("dataTransfersEnabled", false).put("members", JSONArray()))
+            .put("groupDeliveryProgressStatus", meshService?.groupDeliveryProgressStatusJson() ?: JSONObject()
+                .put("available", false).put("reason", "service_unavailable").put("rows", JSONArray()))
+            .put("groupPolicyJournalStatus", meshService?.groupPolicyJournalStatusJson() ?: JSONObject()
+                .put("available", false).put("reason", "service_unavailable").put("rows", JSONArray()))
+            .put("groupPolicyTally", meshService?.groupPolicyTallyJson() ?: JSONObject()
+                .put("available", false).put("reason", "service_unavailable").put("proposals", JSONArray()))
+            .put("groupPolicyFeatures", meshService?.groupPolicyFeaturesJson() ?: JSONObject()
+                .put("available", false).put("reason", "service_unavailable"))
+            .put("authoritativeGovernance", meshService?.controlPlaneGovernanceStatusJson() ?: JSONObject()
+                .put("available", false).put("reason", "service_unavailable").put("proposals", JSONArray()))
+            .put("internetGatewayStatus", meshService?.internetGatewayStatusJson() ?: JSONObject()
+                .put("available", false).put("reason", "service_unavailable").put("credentialsExpired", true))
+            .put("settlementLookup", meshService?.settlementLookupStatusJson() ?: JSONObject()
+                .put("available", false).put("reason", "service_unavailable").put("busy", false))
+            .put("overlayTrafficStatus", meshService?.overlayTrafficStatusJson() ?: JSONObject()
+                .put("available", false).put("reason", "service_unavailable").put("billable", false).put("rows", JSONArray()))
+            .put("e2eeStatus", meshService?.e2eeStatusJson() ?: JSONObject()
+                .put("configured", false).put("enabled", false).put("state", "DISABLED")
+                .put("detail", "Mesh service is not connected"))
+            .put("e2eeInbox", meshService?.e2eeInboxJson() ?: JSONArray())
+            .put("e2eeOwnedMessages", meshService?.ownedE2eeGroupMessagesJson() ?: JSONArray())
+            .put("globalBridgeStatus", meshService?.globalBridgeStatusJson() ?: JSONObject()
+                .put("optedIn", false).put("enabled", false).put("ready", false)
+                .put("pendingCount", 0).put("detail", "Mesh service is not connected"))
+            .put("localNodeId", localNodeId ?: JSONObject.NULL)
+            .toString()
     }
 
     private fun publishRuntimeStatus(message: String? = null) {
@@ -360,32 +383,174 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun sendDirectMessage(destinationNodeId: String, message: String): Boolean =
-            runOnMainBlocking {
-                try {
-                    val accepted = meshService?.sendDirectMessage(destinationNodeId.trim(), message)
-                        ?: throw IllegalStateException("Start the mesh before sending a directed message")
-                    append(if (accepted) "Directed message accepted into encrypted outbox" else "Directed message was not accepted")
-                    accepted
-                } catch (error: Exception) {
-                    append(error.message ?: "Unable to queue directed message")
-                    false
+        fun sendDirectMessage(destinationNodeId: String, message: String): Boolean {
+            val service = meshService ?: return false
+            return try {
+                val status = service.e2eeStatusJson()
+                val accepted = if (status.optBoolean("enabled")) {
+                    service.sendE2eeDirectMessage(destinationNodeId.trim(), message)
+                } else {
+                    runOnMainBlocking { service.sendDirectMessage(destinationNodeId.trim(), message) } == true
                 }
+                append(if (accepted) "Directed message accepted into protected encrypted outbox" else "Directed message was not accepted")
+                accepted
+            } catch (error: Exception) {
+                append(error.message ?: "Unable to queue directed message")
+                false
+            }
+        }
+
+        @JavascriptInterface
+        fun configureE2eeControlPlane(baseUrl: String): Boolean = runCatching {
+            meshService?.configureE2eeControlPlane(baseUrl) == true
+        }.onFailure { append(it.message ?: "Could not configure E2EE control plane") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun listGroupManagerRecords(): String = runCatching {
+            meshService?.groupManagerRecordsJson()?.toString() ?: JSONObject().put("available", false).put("managers", JSONArray()).toString()
+        }.onFailure { append(it.message ?: "Unable to load manager registry") }
+            .getOrElse { JSONObject().put("available", false).put("reason", it.message ?: "manager_registry_unavailable").put("managers", JSONArray()).toString() }
+
+        @JavascriptInterface
+        fun transitionGroupManager(targetManagerId: String, expectedGeneration: Long, action: String, replacementManagerId: String?): String = runCatching {
+            meshService?.transitionGroupManager(targetManagerId, expectedGeneration, action, replacementManagerId)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.onFailure { append(it.message ?: "Manager authority transition failed") }
+            .getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "manager_transition_failed").toString() }
+
+        @JavascriptInterface
+        fun listAuthoritativeGroupMembers(): String = runCatching {
+            meshService?.authoritativeGroupMembersJson()?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.onFailure { append(it.message ?: "Unable to load signed group member registry") }
+            .getOrElse { JSONObject().put("available", false).put("isOwner", false)
+                .put("reason", it.message ?: "member_registry_unavailable").put("members", JSONArray()).toString() }
+
+        @JavascriptInterface
+        fun addAuthoritativeGroupMember(deviceId: String, role: String): String = runCatching {
+            meshService?.addAuthoritativeGroupMember(deviceId, role)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.onFailure { append(it.message ?: "Owner membership approval failed") }
+            .getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "member_add_failed").toString() }
+
+        @JavascriptInterface
+        fun revokeAuthoritativeGroupMember(deviceId: String): String = runCatching {
+            meshService?.revokeAuthoritativeGroupMember(deviceId)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.onFailure { append(it.message ?: "Owner membership revocation failed") }
+            .getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "member_revoke_failed").toString() }
+
+        @JavascriptInterface
+        fun refreshAuthoritativeProposals(): Boolean = runCatching {
+            meshService?.refreshAuthoritativeProposals() == true
+        }.onFailure { append(it.message ?: "Could not refresh signed group proposals") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun createAuthoritativeProposal(title: String, durationHours: Int): Boolean = runCatching {
+            meshService?.createAuthoritativeProposal(title, durationHours) == true
+        }.onFailure { append(it.message ?: "Could not create signed group proposal") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun createAuthoritativeArbitrationProposal(title: String, durationHours: Int, casePartyIds: String): Boolean = runCatching {
+            meshService?.createAuthoritativeArbitrationProposal(title, durationHours, casePartyIds) == true
+        }.onFailure { append(it.message ?: "Could not create signed arbitration proposal") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun castAuthoritativeVote(proposalId: String, choice: String): Boolean = runCatching {
+            meshService?.castAuthoritativeVote(proposalId, choice) == true
+        }.onFailure { append(it.message ?: "Could not submit signed group vote") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun configureInternetGateway(enabled: Boolean, dailyQuotaBytes: Long): Boolean = runCatching {
+            meshService?.configureInternetGateway(enabled, dailyQuotaBytes) == true
+        }.onFailure { append(it.message ?: "Could not configure restricted Internet gateway") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun requestInternetGatewayCredentials(): Boolean = runCatching {
+            meshService?.requestInternetGatewayCredentials() == true
+        }.onFailure { append(it.message ?: "Could not request short-lived gateway credentials") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun lookupFinalizedSettlement(orderPda: String): Boolean = runCatching {
+            meshService?.lookupFinalizedSettlement(orderPda) == true
+        }.onFailure { append(it.message ?: "Could not look up finalized escrow event") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun setGroupE2eeEnabled(enabled: Boolean): Boolean = runCatching {
+            meshService?.setGroupE2eeEnabled(enabled) == true
+        }.onFailure { append(it.message ?: "Could not change group E2EE state") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun setGlobalBridgeEnabled(enabled: Boolean): Boolean = runCatching {
+            meshService?.setGlobalBridgeEnabled(enabled) == true
+        }.onFailure { append(it.message ?: "Could not change global mesh bridge state") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun acknowledgeE2eeInboxEvent(sequence: Long): Boolean = runCatching {
+            meshService?.acknowledgeE2eeInboxEvent(sequence) == true
+        }.onFailure { append(it.message ?: "Could not acknowledge encrypted inbox event") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun publishGroupPolicyCommand(kind: String, targetId: String, payload: String): Boolean = runOnMainBlocking {
+            runCatching { meshService?.publishGroupPolicyCommand(kind, targetId, payload) == true }
+                .onFailure { append(it.message ?: "Unable to publish group policy command") }
+                .getOrDefault(false).also { publishRuntimeStatus() }
+        } ?: false
+
+        @JavascriptInterface
+        fun retryGroupPolicyCommand(commandId: String): Boolean = runOnMainBlocking {
+            runCatching { meshService?.retryGroupPolicyCommand(commandId.trim()) == true }
+                .onFailure { append(it.message ?: "Unable to retry group policy command") }
+                .getOrDefault(false).also { publishRuntimeStatus() }
+        } ?: false
+
+        @JavascriptInterface
+        fun setExperimentalGroupDeliveryEnabled(enabled: Boolean): Boolean = runOnMainBlocking {
+            val updated = runCatching { meshService?.setExperimentalGroupDeliveryEnabled(enabled) == true }
+                .onFailure { append(it.message ?: "Unable to change experimental group delivery") }
+                .getOrDefault(false)
+            if (updated) publishRuntimeStatus(if (enabled) "Experimental v7 group delivery opted in" else "Experimental v7 group delivery disabled")
+            updated
+        } ?: false
+
+        @JavascriptInterface
+        fun cancelGroupDeliveryMessage(messageId: String): Boolean =
+            runOnMainBlocking {
+                val cancelled = meshService?.cancelGroupDeliveryMessage(messageId.trim()) == true
+                if (cancelled) {
+                    append("Group message cancellation recorded; it is not reported as delivered")
+                    publishRuntimeStatus()
+                }
+                cancelled
             } ?: false
 
         @JavascriptInterface
-        fun sendMessage(message: String): Boolean =
-            runOnMainBlocking {
-                try {
-                    val accepted = meshService?.sendMessage(message)
-                        ?: throw IllegalStateException("Start the mesh before sending a message")
-                    append(if (accepted) "Message accepted into encrypted outbox" else "Message was not accepted")
-                    accepted
-                } catch (error: Exception) {
-                    append(error.message ?: "Unable to queue message")
-                    false
+        fun sendE2eeGroupMessage(message: String, expiresInSeconds: Long): String = runCatching {
+            meshService?.sendE2eeGroupMessageWithId(message.trim(), expiresInSeconds).orEmpty()
+        }.onFailure { append(it.message ?: "Unable to send editable E2EE message") }.getOrDefault("")
+
+        @JavascriptInterface
+        fun mutateE2eeGroupMessage(messageId: String, kind: String, replacementText: String?): Boolean = runCatching {
+            meshService?.mutateE2eeGroupMessage(messageId, kind, replacementText) == true
+        }.onFailure { append(it.message ?: "Unable to mutate encrypted message") }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun sendMessage(message: String): Boolean {
+            val service = meshService ?: return false
+            return try {
+                val accepted = if (service.e2eeStatusJson().optBoolean("enabled")) {
+                    // This bridge callback runs off the Android main thread; network I/O stays off UI.
+                    service.sendE2eeGroupMessage(message)
+                } else {
+                    runOnMainBlocking { service.sendMessage(message) } == true
                 }
-            } ?: false
+                append(if (accepted) "Message accepted by the selected encrypted transport" else "Message was not accepted")
+                accepted
+            } catch (error: Exception) {
+                append(error.message ?: "Unable to queue message")
+                false
+            }
+        }
 
         @JavascriptInterface
         fun startOfflineNetwork() {
@@ -431,6 +596,48 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun selectPrivateOfflineContent(recipientNodeId: String) {
+            runOnUiThread {
+                val recipient = recipientNodeId.trim()
+                if (!recipient.matches(Regex("[A-Za-z0-9_-]{20,32}"))) {
+                    toast("Select an active, verified group member first")
+                    return@runOnUiThread
+                }
+                pendingPrivatePublishRecipientNodeId = recipient
+                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                startActivityForResult(picker, REQUEST_PUBLISH_PRIVATE_CONTENT)
+            }
+        }
+
+        @JavascriptInterface
+        fun grantPrivateOfflineContent(id: String, recipientNodeId: String): Boolean = runOnMainBlocking {
+            val granted = runCatching { meshService?.grantPrivateOfflineContent(id.trim(), recipientNodeId.trim()) == true }
+                .onFailure { toast(it.message ?: "Unable to grant private-file access") }
+                .getOrDefault(false)
+            if (granted) { toast("Private-file grant queued"); publishRuntimeStatus() }
+            granted
+        } ?: false
+
+        @JavascriptInterface
+        fun revokePrivateOfflineContent(id: String, recipientNodeId: String): Boolean = runOnMainBlocking {
+            val revoked = runCatching { meshService?.revokePrivateOfflineContent(id.trim(), recipientNodeId.trim()) == true }
+                .onFailure { toast(it.message ?: "Unable to revoke private-file access") }
+                .getOrDefault(false)
+            if (revoked) { toast("Signed revocation queued"); publishRuntimeStatus() }
+            revoked
+        } ?: false
+
+        @JavascriptInterface
+        fun searchOfflineLibrary(query: String): String = runOnMainBlocking {
+            runCatching { meshService?.searchOfflineContent(query)?.toString() ?: "[]" }
+                .onFailure { toast(it.message ?: "Offline-library search was denied") }
+                .getOrDefault("[]")
+        } ?: "[]"
+
+        @JavascriptInterface
         fun requestOfflineContent(id: String): Boolean = runOnMainBlocking {
             runCatching { meshService?.requestOfflineContent(id) == true }
                 .onFailure { toast(it.message ?: "Unable to request offline content") }
@@ -441,6 +648,11 @@ class MainActivity : Activity() {
         fun removeOfflineContent(id: String): Boolean = runOnMainBlocking {
             meshService?.removeOfflineContent(id) == true
         } ?: false
+
+        @JavascriptInterface
+        fun exportPublicDeviceIdentity() {
+            runOnUiThread { promptPublicDeviceIdentityExport() }
+        }
 
         @JavascriptInterface
         fun selectFile() {
@@ -570,6 +782,23 @@ class MainActivity : Activity() {
             } ?: false
 
         @JavascriptInterface
+        fun setOfflineWalletBudget(enabled: Boolean, dailyCap: Double, alertPercent: Int): Boolean =
+            runOnMainBlocking {
+                try {
+                    require(dailyCap.isFinite() && dailyCap % 1.0 == 0.0 && dailyCap in 0.0..9_000_000_000_000.0) {
+                        "Daily cap must be a whole number of supported local units"
+                    }
+                    offlineWalletStore.configureDailyBudget(enabled, dailyCap.toLong(), alertPercent)
+                    append(if (enabled) "Offline wallet daily spending cap enabled" else "Offline wallet daily spending cap disabled")
+                    publishRuntimeStatus()
+                    true
+                } catch (error: Exception) {
+                    append(error.message ?: "Unable to save wallet budget")
+                    false
+                }
+            } ?: false
+
+        @JavascriptInterface
         fun retryPendingOfflinePayments(): Int =
             runOnMainBlocking {
                 try {
@@ -613,7 +842,11 @@ class MainActivity : Activity() {
             else toast("VPN permission was not granted; the offline IP network remains stopped")
             return
         }
-        if (requestCode == REQUEST_PUBLISH_CONTENT && resultCode == RESULT_OK) {
+        if (requestCode == REQUEST_PUBLISH_PRIVATE_CONTENT && resultCode != RESULT_OK) {
+            pendingPrivatePublishRecipientNodeId = null
+            return
+        }
+        if ((requestCode == REQUEST_PUBLISH_CONTENT || requestCode == REQUEST_PUBLISH_PRIVATE_CONTENT) && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val grant = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
             if (grant != 0 && (data.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
@@ -621,12 +854,23 @@ class MainActivity : Activity() {
             }
             val activeService = meshService
             if (activeService == null) { toast("Start the local mesh before publishing content"); return }
+            val privateRecipient = if (requestCode == REQUEST_PUBLISH_PRIVATE_CONTENT) {
+                pendingPrivatePublishRecipientNodeId.also { pendingPrivatePublishRecipientNodeId = null }
+            } else null
+            if (requestCode == REQUEST_PUBLISH_PRIVATE_CONTENT && privateRecipient == null) {
+                toast("Private-file recipient selection expired; choose the recipient again")
+                return
+            }
             Thread({
                 try {
-                    val id = activeService.publishOfflineContent(uri)
-                    runOnUiThread { toast("Published offline content · ${id.take(12)}…"); publishRuntimeStatus() }
+                    val id = if (privateRecipient != null) activeService.publishPrivateOfflineContent(uri, privateRecipient)
+                        else activeService.publishOfflineContent(uri)
+                    runOnUiThread {
+                        toast(if (privateRecipient != null) "Private file and grant queued · ${id.take(12)}…" else "Published offline content · ${id.take(12)}…")
+                        publishRuntimeStatus()
+                    }
                 } catch (error: Exception) {
-                    runOnUiThread { toast(error.message ?: "Unable to publish offline content") }
+                    runOnUiThread { toast(error.message ?: "Unable to publish offline content"); publishRuntimeStatus() }
                 }
             }, "meshnet-library-publish").apply { isDaemon = true; start() }
             return
@@ -652,6 +896,28 @@ class MainActivity : Activity() {
             } else {
                 pendingExportFileName = null
                 pendingExportUri = null
+            }
+            return
+        }
+        if (requestCode == REQUEST_EXPORT_DEVICE_IDENTITY) {
+            val payload = pendingIdentityExport
+            pendingIdentityExport = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null && payload != null) {
+                Thread({
+                    try {
+                        contentResolver.openOutputStream(uri, "wt")?.use { it.write(payload) }
+                            ?: throw IllegalStateException("The selected document provider did not open an output stream")
+                        runOnUiThread { toast("Encrypted public device identity proof saved") }
+                    } catch (error: Exception) {
+                        runOnUiThread { toast(error.message ?: "Unable to save device identity export") }
+                    } finally {
+                        payload.fill(0)
+                    }
+                }, "meshnet-identity-export-save").apply { isDaemon = true; start() }
+            } else {
+                payload?.fill(0)
+                toast("Public device identity export cancelled")
             }
             return
         }
@@ -747,6 +1013,12 @@ class MainActivity : Activity() {
      * The wallet displays the transaction and controls signing/submission; the app never sees keys.
      */
     private fun submitSolanaDevnetTransfer(recipientAddress: String, amountSol: String) {
+        try {
+            SolanaDevnetTransfer.requireSupportedCluster()
+        } catch (error: Exception) {
+            toast(error.message ?: "Unsupported Solana cluster")
+            return
+        }
         if (!appPreferences.getBoolean(KEY_ONLINE_INTEGRATIONS, false)) {
             toast("Enable optional online integrations before sending a Devnet transaction")
             return
@@ -1072,6 +1344,54 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun promptPublicDeviceIdentityExport() {
+        val passphraseInput = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = "At least 12 characters"
+            setSingleLine(true)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Encrypt public device identity")
+            .setMessage("Exports the signed public key and fingerprint only. The Android Keystore private key is never exported. Keep the passphrase separately; the proof expires after 24 hours.")
+            .setView(passphraseInput)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Encrypt and save", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val passphrase = passphraseInput.text?.toString()?.toCharArray() ?: charArrayOf()
+                if (passphrase.size !in 12..256) {
+                    passphrase.fill('\u0000')
+                    passphraseInput.error = "Enter 12 to 256 characters"
+                    return@setOnClickListener
+                }
+                passphraseInput.text?.clear()
+                dialog.dismiss()
+                Thread({
+                    try {
+                        val payload = meshService?.exportPublicDeviceIdentity(passphrase)
+                            ?: throw IllegalStateException("Connect to the MeshNet service before exporting identity")
+                        pendingIdentityExport?.fill(0)
+                        pendingIdentityExport = payload
+                        val node = meshService?.localNodeIdValue()?.take(12) ?: "device"
+                        runOnUiThread {
+                            val picker = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "application/octet-stream"
+                                putExtra(Intent.EXTRA_TITLE, "meshnet-public-identity-$node.meshid")
+                            }
+                            startActivityForResult(picker, REQUEST_EXPORT_DEVICE_IDENTITY)
+                        }
+                    } catch (error: Exception) {
+                        passphrase.fill('\u0000')
+                        runOnUiThread { toast(error.message ?: "Unable to export device identity") }
+                    }
+                }, "meshnet-identity-export").apply { isDaemon = true; start() }
+            }
+        }
+        dialog.show()
+    }
+
     private fun exportPendingFileIfReady() {
         val name = pendingExportFileName ?: return
         val destination = pendingExportUri ?: return
@@ -1238,6 +1558,7 @@ class MainActivity : Activity() {
         val intent = Intent(this, MeshForegroundService::class.java).apply {
             action = MeshForegroundService.ACTION_START
             putExtra(MeshForegroundService.EXTRA_PASSPHRASE, keyInput.text.toString())
+            putExtra(MeshForegroundService.EXTRA_USER_INITIATED, true)
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
@@ -1317,6 +1638,8 @@ class MainActivity : Activity() {
         private const val REQUEST_FILE = 4103
         private const val REQUEST_PUBLISH_CONTENT = 4108
         private const val REQUEST_OFFLINE_VPN = 4109
+        private const val REQUEST_PUBLISH_PRIVATE_CONTENT = 4110
+        private const val REQUEST_EXPORT_DEVICE_IDENTITY = 4111
         private const val REQUEST_AUDIO = 4104
         private const val REQUEST_WALLET = 4106
         private const val REQUEST_EXPORT_FILE = 4107

@@ -1,0 +1,5 @@
+# MSG-01 sender implementation
+
+`GroupSnapshotProvider` signs a deterministic recipient snapshot (sender excluded). `CapabilityNegotiation`, `FileCapabilityLeaseStore` and `FileProtocolFloorStore` enforce key-bound leases and downgrade policy. `GroupMessageEnqueuer` validates frame/snapshot identity and delegates one atomic frame+snapshot+recipient write to `AtomicGroupOutbox`; the Android runtime maps the sender/receipt stores to the shared Outbox SQLite database.
+
+The live service currently advertises only a signed v6 capability preview over the authenticated ephemeral overlay. The preview does not satisfy the required v7 feature set, and the service explicitly keeps `allowDataTransfers=false`. The MainActivity composer still uses v6. The v7 sender classes are compiled and locally tested, but they are not active production chat transport. Do not claim reliable group delivery until protocol review, per-device session security, Android Instrumentation and multi-device interoperability pass.

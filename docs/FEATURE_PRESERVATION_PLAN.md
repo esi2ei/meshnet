@@ -6,6 +6,10 @@ Restructure MeshNet's internals without reducing the product. Existing working c
 
 This document is a binding engineering rule for work on the completion branch. It does not claim that every listed capability is production-ready. It distinguishes implemented behavior from prototypes, partial implementations and planned work so that preservation is not confused with advertising an unfinished feature as complete.
 
+**User-approved architecture authority (2026-11-28):** The user has explicitly authorized unrestricted source-code and architecture rewrites, confirmed that every capability in the MeshNet requirements remains in final scope, and confirmed that the app has not been released. Therefore, preserve product requirements, user data, security properties and accepted behavior—not weak or obsolete implementation details. The characterization/adapter/rollback rules below are engineering defaults, not a prohibition on replacing architecture. A migration may remove an implementation path when the replacement satisfies the same or stronger acceptance criteria and has tests; any temporary capability gap must be documented and must not be marketed as complete.
+
+**Historical baseline note:** this document originally described the PR #36 / PR #29 state from 2026-11-28. The current source snapshot is later and has a separate offline audit in `ROADMAP_AUDIT.md`; live remote PR/branch state is not verifiable from this ZIP. Do not use the old PR #29 disposition below as a live repository status.
+
 ## Non-negotiable rules
 
 1. **No silent feature removal.** Do not delete, hide, disable, replace or materially narrow an existing user-facing capability as a side effect of refactoring. A proposed product-scope change requires an explicit decision recorded in the roadmap and release notes; it is not an engineering shortcut.
@@ -36,7 +40,7 @@ The table describes the current repository scope at the time this contract was a
 | Local offline wallet | Prototype; provisional local units/vouchers are not money or a globally authoritative balance | Preserve existing history and pending evidence; fail closed on missing/corrupt keys; do not present vouchers as settled funds |
 | Solana wallet integration | Optional Devnet/Mobile Wallet Adapter prototype; not mainnet settlement | Keep online integration separate and opt-in; preserve clear cluster/network confirmation and do not enable real-fund behavior by implication |
 | Escrow, contracts and accounting | Prototype/design and partial local evidence; not production-deployed or audited | Keep source and roadmap traceable, but do not claim deployed escrow, receiver-measured billing or settlement |
-| Governance, reputation and arbitration | Design-only / not implemented | Retain as explicit future roadmap capabilities; do not delete the designs or mark them implemented |
+| Governance, reputation and arbitration | Signed advisory policy-record journal wired to the active group overlay; no authoritative consensus or final arbitration | Retain the owner-authority, anti-Sybil, quorum, evidence/privacy and independent review gates; do not treat advisory event replication as a binding decision |
 | Internet sharing, metering and marketplace | Not implemented; current VPN is a private intranet | Keep the goal on the roadmap behind legal, safety, consent, metering and abuse-control gates |
 | iOS client | Not implemented and currently deferred | Keep the decision visible; do not block Android stability work or silently mark iOS delivered |
 
@@ -77,8 +81,8 @@ Recommended ownership boundaries:
 
 - Do not add a second database or a JSON-backed shadow store to make the refactor appear modular.
 - Keep existing SQLite-backed stores and their data intact while ownership boundaries are extracted.
-- Before combining stores, document the invariants that require atomicity (for example message + recipient snapshot + outbox entry), schema ownership, encryption boundary and migration/rollback strategy.
-- Evaluate a single transactional SQLite/Room-backed repository for data that truly must commit atomically. Room is an implementation option, not a reason to rewrite all stores or discard proven SQLite code.
+- For each remaining cross-store invariant, document atomicity, schema ownership, encryption boundary and migration/rollback strategy. MSG-01a already uses `MeshQueueStore` as the transaction owner for frame + snapshot + recipient rows.
+- Do not add a second delivery database or Room layer for MSG-01; reuse the tested Outbox transaction. Evaluate a new storage abstraction only for a separate, demonstrated requirement.
 - Use JSON for bridge/configuration/interchange data where appropriate, not as the authoritative message, wallet or membership database.
 - Any schema consolidation must include versioned migrations, old-database fixtures, interrupted-migration recovery, idempotency and tests proving that records and identity bindings survive upgrades.
 
@@ -111,32 +115,31 @@ The native JavaScript bridge is a product surface, not disposable glue. The curr
 
 ### Automated preservation guard
 
-`scripts/check-bridge-contract.mjs` stores the reviewed 31-method contract and checks that:
+**Default-branch status at the PR #36 base:** `scripts/check-bridge-contract.mjs` is not present on `main` at `0fe421254c8b8e60ec0b03f064d5309bea278079`, and the default-branch workflow does not yet enforce this check. Do not assume accidental bridge removals are currently blocked on `main`.
 
-- Kotlin still exposes the same annotated method names.
-- TypeScript still declares the same bridge method names.
-- Every active UI command remains referenced by `PhoneWorkspace.tsx` or `App.tsx`.
-- The one intentionally unreferenced compatibility getter remains explicitly recorded.
+**Draft PR #29 only (not yet merged):** head `c41e48dfbc89c63619776baf1ba6c4503bee7259` adds `scripts/check-bridge-contract.mjs`, which stores the reviewed 31-method contract and checks that Kotlin, TypeScript and active UI command references remain aligned. Its Node 22 CI job runs the check before typecheck. Exact-head workflow run #237 completed successfully on 2026-11-28: the bridge guard, Node 22 typecheck and production build, Android debug APK assembly/signature verification, and 197 focused API 36 instrumentation tests all passed. The full Android instrumentation suite remains a separate manual workflow_dispatch option and was not run.
 
-The Node 22 CI job runs this check before the TypeScript typecheck. It protects the bridge surface against accidental deletion or rename; it does **not** prove that an action's full runtime behavior works. Feature-level tests and physical-device evidence remain mandatory.
+The guard protects the bridge surface against accidental deletion or rename; it does **not** prove that an action's full runtime behavior works. Feature-level tests and physical-device evidence remain mandatory. The guard should be considered part of the default-branch controls only after PR #29 is accepted and merged.
 
 ## Execution sequence
 
 ### FP-00 — Freeze the capability baseline
 
 - [x] Record implemented, partial, prototype and planned capabilities in the roadmap and this contract.
-- [ ] Add/confirm a capability-to-screen-to-bridge-to-native-owner-to-store-to-test mapping for every exposed user action.
+- [ ] Add/confirm a capability-to-screen-to-bridge-to-native-owner-to-store-to-test mapping for every exposed user action; use the [release test plan](RELEASE_TEST_PLAN.md) for physical-device evidence.
 - [ ] Capture baseline behavior with focused characterization tests before moving each area.
 - [ ] Record unsupported hardware, permissions and external-service conditions as capability-specific degraded states.
 
 ### FP-01 — Stabilize boundaries without changing behavior
 ### First behavior-preserving code slice — dashboard runtime status
 
-- [x] Extract the JSON snapshot builder from `MainActivity` into `MeshRuntimeStatusSerializer`; the activity still gathers the same service/store values and calls the existing bridge method.
-- [x] Preserve all existing JSON field names, explicit-null behavior, false/zero values and empty-array behavior.
-- [x] Add focused tests for the complete payload and unavailable optional capabilities.
-- [x] Add the new test to the focused API 36 instrumentation target.
+- [ ] Extract the JSON snapshot builder from `MainActivity` into `MeshRuntimeStatusSerializer`; the activity should continue gathering the same service/store values and calling the existing bridge method.
+- [ ] Preserve all existing JSON field names, explicit-null behavior, false/zero values and empty-array behavior.
+- [ ] Add focused tests for the complete payload and unavailable optional capabilities.
+- [ ] Add the new test to the focused API 36 instrumentation target.
 - [ ] Accept this slice only after the bridge guard, Android build and focused instrumentation test pass on the exact branch head.
+
+**Status at the PR #36 `main` baseline:** the extraction and its focused tests are not present on `main`; `MainActivity.runtimeStatusJson()` remains the implementation. The serializer, tests and bridge guard are present only on Draft PR #29 (head `c41e48dfbc89c63619776baf1ba6c4503bee7259`). Exact-head run #237 subsequently completed successfully: 197 focused API 36 tests passed, alongside the bridge guard, Node 22 checks, APK build and signature verification. The full Android suite was not run. Keep the checklist open because these files remain on Draft PR #29 and are not yet part of main.
 
 This slice deliberately does not move radio, messaging, wallet, file or voice ownership yet. It creates a tested boundary around the dashboard status contract before larger extractions.
 
@@ -157,8 +160,8 @@ This slice deliberately does not move radio, messaging, wallet, file or voice ow
 
 ### FP-03 — Strengthen durable messaging and security
 
-- [ ] Integrate message creation, recipient snapshot and outbox persistence atomically where required.
-- [ ] Make membership synchronization resumable across process death.
+- [x] Persist message creation, immutable recipient snapshot and recipient rows atomically through `MeshQueueStore.enqueueGroupMessage` (MSG-01a). Production sender/router invocation remains open.
+- [x] Make membership synchronization resumable across process death through paged per-peer cursors and idempotent event reconciliation (PR #46 source/focused-CI evidence; physical-device convergence remains open).
 - [ ] Integrate validated receipt frames with router, durable stores and UI delivery states.
 - [ ] Design device enrollment, verification, revocation and secure group-key lifecycle.
 - [ ] Evaluate an audited session protocol and prove Android integration before adoption; do not ship custom cryptography as a shortcut.
@@ -192,3 +195,26 @@ A slice is accepted only when all applicable items are true:
 - Physical-device and external-audit requirements are marked pending until evidence exists.
 
 **Merge rule:** no feature-preserving refactor slice is complete merely because it compiles. Keep PRs in Draft while any required code-level acceptance check is missing; keep physical-device, independent-audit and release gates explicitly open until evidence is recorded.
+
+
+## Current blocker register — Android completion audit (2026-11-28)
+
+This register supersedes older baseline statements above when they conflict with the current main/PR state. It records known product blockers, not a claim that they are fixed.
+
+| Priority | Area | Confirmed problem | Required resolution / acceptance |
+|---|---|---|---|
+| P0 | Group messaging | MSG-01a atomic frame + snapshot + recipient persistence is implemented; v7 receipt transport, production sender/receiver Router integration, UI states and all-recipient retirement remain absent. Broadcast ACK remains fail-closed. | Implement v7 negotiation/frame binding; call `enqueueGroupMessage` from the sender with a verified complete roster; persist before issuing signed per-member receipts; integrate Router/service/UI; adversarial tests; 3+ device validation. |
+| P0 | Cryptography | Shared group AES-GCM is not per-device authenticated E2EE and lacks a ratchet, forward secrecy and robust group-key rotation/revocation. | Audited per-device sessions/ratchet, secure group key lifecycle, downgrade/replay protection and independent cryptographic review. |
+| P1 | Membership | Paged crash-resumable v6 reconciliation and durable per-peer cursors are present; physical convergence, stale-roster UX and non-consensus conflict handling remain open. | Physical 2–3+ device partition/reconnect evidence, stale/incomplete roster UI, and continued adversarial conflict tests. |
+| P1 | Private files/search | Current library visibility/ACL model is incomplete; private metadata, revocation, backup/export and multi-hop search privacy are not fully implemented. | End-to-end ACL enforcement, encrypted metadata/content, revocation/expiry, owner-controlled backup/export and adversarial search tests. |
+| P1 | Network/VPN | Physical transport interoperability, relay recovery, packet backpressure/retry and OEM background behavior are not established by emulator CI. | Complete hardware matrix, loss/reconnect stress tests, bounded retry/backpressure and measured battery/performance evidence. |
+| P1 | Build/release | PR #45 toolchain migration is not yet validated at the Android job on its exact head (Node check passed; Android check was in progress at this update). Main branch is reported unprotected. | Exact-head Android build/signature/focused instrumentation success; recheck base and mergeability; owner-configured branch rules. |
+| P1 | Source exposure | An in-app source browser previously bundled repository files into the APK. PR #38 removed that browser/source maps; this does not prevent APK reverse engineering or access to the public repository. | Keep source/debug surfaces excluded from release builds; inspect release APK/AAB and document the limits of obfuscation. |
+| P1 | Economy/settlement | Devnet SOL and offline vouchers are prototypes, not real-money settlement; escrow is not production deployed/audited. | Contract-linked byte accounting, idempotent ledger/reconciliation, provider integration, audited deployed escrow and legal/payment approval. |
+| P2 | Product UX | UI controls, onboarding, permission errors, accessibility, and capability labels require a full product audit. | Every control has a tested action/state; clear disclosures for offline intranet vs Internet, Devnet vs fiat, queued vs delivered. |
+| P2 | Release readiness | No production signing/AAB, physical-device qualification, independent security audit or store/legal approval is evidenced. | Signed release pipeline, hardware matrix, external audits, privacy/store/legal artifacts and explicit release approval. |
+
+### Historical PR disposition (2026-11-28)
+
+The PR #45 / PR #29 statuses recorded here are historical snapshot notes, not current remote state. This offline archive cannot refresh GitHub mergeability or live PR status. Use the latest source-level status in `ROADMAP_AUDIT.md`; do not infer current PR status from this historical section.
+- Android is the only current client target. Evaluate native Kotlin/Compose versus the existing WebView dashboard on explicit product criteria; web/desktop/iOS clients are deferred.

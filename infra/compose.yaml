@@ -1,0 +1,143 @@
+name: meshnet-infrastructure
+services:
+  database:
+    image: postgres:18.7-alpine3.24
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: meshnet
+      POSTGRES_USER: meshnet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run infra/scripts/bootstrap-infra.sh first}
+    volumes:
+      - meshnet-postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meshnet -d meshnet"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [meshnet-backend]
+
+  control-plane:
+    build:
+      context: .
+      dockerfile: control-plane/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://meshnet:${POSTGRES_PASSWORD}@database:5432/meshnet
+      MESHNET_BIND_HOST: 0.0.0.0
+      MESHNET_CONTROL_PLANE_PORT: 8080
+      MESHNET_ENROLLMENT_SECRET: ${MESHNET_ENROLLMENT_SECRET:?required}
+      MESHNET_TURN_SHARED_SECRET: ${MESHNET_TURN_SHARED_SECRET:?required}
+      MESHNET_TURN_HOST: ${MESHNET_TURN_HOST:-localhost}
+      MESHNET_TURN_CREDENTIAL_TTL: ${MESHNET_TURN_CREDENTIAL_TTL:-600}
+      MESHNET_TURN_TLS_ENABLED: ${MESHNET_TURN_TLS_ENABLED:-false}
+      MESHNET_GATEWAY_ENABLED: ${MESHNET_GATEWAY_ENABLED:-false}
+      MESHNET_GATEWAY_TOKEN_SECRET: ${MESHNET_GATEWAY_TOKEN_SECRET:?required}
+      MESHNET_GATEWAY_INGEST_SECRET: ${MESHNET_GATEWAY_INGEST_SECRET:?required}
+      MESHNET_GATEWAY_SESSION_MAX_BYTES: ${MESHNET_GATEWAY_SESSION_MAX_BYTES:-104857600}
+      MESHNET_GATEWAY_TOKEN_TTL: ${MESHNET_GATEWAY_TOKEN_TTL:-300}
+      MESHNET_GATEWAY_HOST: ${MESHNET_GATEWAY_HOST:-localhost}
+      MESHNET_GATEWAY_PORT: ${MESHNET_GATEWAY_PORT:-3128}
+      MESHNET_GATEWAY_TLS_ENABLED: ${MESHNET_GATEWAY_TLS_ENABLED:-false}
+      MESHNET_SETTLEMENT_INGEST_SECRET: ${MESHNET_SETTLEMENT_INGEST_SECRET:?required}
+      MESHNET_ESCROW_PROGRAM_ID: ${MESHNET_ESCROW_PROGRAM_ID:-}
+      MESHNET_ESCROW_USDC_MINT: ${MESHNET_ESCROW_USDC_MINT:-}
+    depends_on:
+      database: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).read()"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks: [meshnet-backend]
+
+  edge:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      MESHNET_PUBLIC_DOMAIN: ${MESHNET_PUBLIC_DOMAIN:-localhost}
+    ports:
+      - "${MESHNET_HTTPS_PORT:-8443}:443/tcp"
+      - "${MESHNET_HTTP_PORT:-8088}:80/tcp"
+    volumes:
+      - ${MESHNET_CADDYFILE:-./caddy/Caddyfile.dev}:/etc/caddy/Caddyfile:ro
+      - meshnet-caddy-data:/data
+      - meshnet-caddy-config:/config
+    depends_on:
+      control-plane: { condition: service_healthy }
+    networks: [meshnet-backend]
+
+  turn:
+    image: coturn/coturn:4.19.2-r0
+    profiles: ["video"]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/etc/meshnet/entrypoint.sh"]
+    environment:
+      MESHNET_TURN_SHARED_SECRET: ${MESHNET_TURN_SHARED_SECRET:?required}
+      MESHNET_TURN_REALM: ${MESHNET_PUBLIC_DOMAIN:-localhost}
+      MESHNET_TURN_EXTERNAL_IP: ${MESHNET_TURN_EXTERNAL_IP:-}
+      MESHNET_TURN_TLS_ENABLED: ${MESHNET_TURN_TLS_ENABLED:-false}
+    volumes:
+      - ./coturn/entrypoint.sh:/etc/meshnet/entrypoint.sh:ro
+      - ./secrets/turn-cert.pem:/run/secrets/turn-cert.pem:ro
+      - ./secrets/turn-key.pem:/run/secrets/turn-key.pem:ro
+    ports:
+      - "3478:3478/tcp"
+      - "3478:3478/udp"
+      - "5349:5349/tcp"
+      - "49160-49200:49160-49200/udp"
+    networks: [meshnet-backend]
+
+  settlement-indexer:
+    build:
+      context: .
+      dockerfile: control-plane/Dockerfile
+    profiles: ["settlement"]
+    command: ["python", "/app/solana/settlement_indexer.py"]
+    restart: unless-stopped
+    environment:
+      SOLANA_RPC_URL: ${SOLANA_RPC_URL:-https://api.devnet.solana.com}
+      MESHNET_ESCROW_PROGRAM_ID: ${MESHNET_ESCROW_PROGRAM_ID:-}
+      MESHNET_ESCROW_USDC_MINT: ${MESHNET_ESCROW_USDC_MINT:-}
+      MESHNET_SETTLEMENT_INGEST_SECRET: ${MESHNET_SETTLEMENT_INGEST_SECRET:?required}
+      MESHNET_CONTROL_PLANE_INTERNAL_URL: http://control-plane:8080
+      MESHNET_SETTLEMENT_POLL_SECONDS: ${MESHNET_SETTLEMENT_POLL_SECONDS:-12}
+    volumes:
+      - meshnet-settlement-indexer:/data
+    depends_on:
+      control-plane: { condition: service_healthy }
+    networks: [meshnet-backend]
+
+  internet-gateway:
+    build:
+      context: .
+      dockerfile: control-plane/Dockerfile
+    profiles: ["internet-gateway"]
+    command: ["python", "/app/gateway/gateway.py"]
+    restart: unless-stopped
+    environment:
+      MESHNET_GATEWAY_PORT: 3128
+      MESHNET_GATEWAY_TOKEN_SECRET: ${MESHNET_GATEWAY_TOKEN_SECRET:?required}
+      MESHNET_GATEWAY_INGEST_SECRET: ${MESHNET_GATEWAY_INGEST_SECRET:?required}
+      MESHNET_CONTROL_PLANE_INTERNAL_URL: http://control-plane:8080
+      MESHNET_GATEWAY_DEBUG: ${MESHNET_GATEWAY_DEBUG:-0}
+      MESHNET_GATEWAY_BIND_HOST: 0.0.0.0
+      MESHNET_GATEWAY_TLS_ENABLED: ${MESHNET_GATEWAY_TLS_ENABLED:-false}
+      MESHNET_GATEWAY_TLS_CERT: ${MESHNET_GATEWAY_TLS_CERT:-}
+      MESHNET_GATEWAY_TLS_KEY: ${MESHNET_GATEWAY_TLS_KEY:-}
+    volumes:
+      - ./secrets:/run/secrets:ro
+    ports:
+      - "${MESHNET_GATEWAY_BIND_IP:-127.0.0.1}:${MESHNET_GATEWAY_PORT:-3128}:3128/tcp"
+    depends_on:
+      control-plane: { condition: service_healthy }
+    networks: [meshnet-backend]
+
+volumes:
+  meshnet-postgres:
+  meshnet-caddy-data:
+  meshnet-caddy-config:
+  meshnet-settlement-indexer:
+
+networks:
+  meshnet-backend:
+    driver: bridge

@@ -51,6 +51,24 @@ class MeshCrypto(passphrase: CharArray) {
             Base64.encodeToString(encrypted, Base64.NO_WRAP)
     }
 
+    /** v7 prototype byte API. It deliberately reuses the shared group key and does NOT add E2EE ratchets or FS. */
+    fun encryptBytes(plain: ByteArray, nonce: ByteArray, aad: ByteArray): ByteArray {
+        require(plain.isNotEmpty() && plain.size <= MAX_BINARY_PLAINTEXT)
+        require(nonce.size == NONCE_BYTES && aad.size <= MAX_AAD_BYTES)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
+        cipher.updateAAD(aad)
+        return cipher.doFinal(plain)
+    }
+
+    fun decryptBytes(nonce: ByteArray, ciphertext: ByteArray, aad: ByteArray): ByteArray {
+        require(nonce.size == NONCE_BYTES && ciphertext.size in (17..MAX_BINARY_CIPHERTEXT_BYTES) && aad.size <= MAX_AAD_BYTES)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, nonce))
+        cipher.updateAAD(aad)
+        return cipher.doFinal(ciphertext).also { require(it.isNotEmpty() && it.size <= MAX_BINARY_PLAINTEXT) }
+    }
+
     fun decrypt(nonce: String, ciphertext: String, aad: ByteArray): String {
         val nonceBytes = Base64.decode(nonce, Base64.NO_WRAP)
         require(nonceBytes.size == NONCE_BYTES) { "Invalid AES-GCM nonce length" }
@@ -64,5 +82,8 @@ class MeshCrypto(passphrase: CharArray) {
         private val random = SecureRandom()
         private val SALT = "MeshNet-native-group-v1".toByteArray(Charsets.UTF_8)
         private const val NONCE_BYTES = 12
+        private const val MAX_BINARY_PLAINTEXT = 48 * 1024
+        private const val MAX_BINARY_CIPHERTEXT_BYTES = MAX_BINARY_PLAINTEXT + 16
+        private const val MAX_AAD_BYTES = 4096
     }
 }

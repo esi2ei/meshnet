@@ -11,6 +11,6 @@ The executable Android source is maintained under mobile/app. This explorer inte
 
 The Android source now includes BLE/GATT messaging, optional Wi-Fi Aware and user-controlled Wi-Fi Direct transports, bounded resumable file transfer, voice notes, opt-in best-effort live group voice, Android Keystore-backed credential storage, and Devnet wallet authorization only. These are source implementations, not validated device capabilities.
 
-Per-device identity, Double Ratchet/forward secrecy, secure key rotation, authenticated per-recipient delivery, production wallet transactions, and a deployed/audited escrow program are not implemented. See mobile/README.md, mobile/RELEASE_TEST_PLAN.md, and mobile/SECURITY_AND_ESCROW.md for the validation checklist and release gates.`
+The Android source now integrates vodozemac Olm Double Ratchet sessions, Megolm group epochs, signed one-time-prekey publication/consumption, Keystore-encrypted ratchet state and roster-change epoch rotation. These are source integrations; Rust/NDK and Gradle builds, Android runtime/device interoperability, independent cryptographic review, production wallet settlement, and deployed/audited escrow remain release gates. See mobile/README.md, mobile/RELEASE_TEST_PLAN.md, and mobile/SECURITY_AND_ESCROW.md.`
   }
 ];

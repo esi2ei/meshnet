@@ -1,0 +1,2 @@
+cryptography==46.0.4
+psycopg[binary]==3.2.10

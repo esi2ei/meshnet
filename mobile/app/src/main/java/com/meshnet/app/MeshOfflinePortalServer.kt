@@ -133,7 +133,7 @@ internal class MeshOfflinePortalServer(
     }
 
     private fun indexHtml(): String {
-        val entries = library.items().filter { it.local }
+        val entries = library.items().filter { it.local && !it.isPrivate }
         val list = if (entries.isEmpty()) "<p>No content has been published on this node.</p>" else
             entries.joinToString("") {
                 "<li><a href=\"/content/${it.id}\">${escape(it.name)}</a> <small>(${it.size} bytes)</small></li>"
@@ -145,7 +145,7 @@ internal class MeshOfflinePortalServer(
     }
 
     private fun catalogJson(): String = JSONArray().apply {
-        library.items().filter { it.local }.forEach {
+        library.items().filter { it.local && !it.isPrivate }.forEach {
             put(JSONObject().put("id", it.id).put("name", it.name).put("size", it.size).put("createdAt", it.createdAt))
         }
     }.toString()

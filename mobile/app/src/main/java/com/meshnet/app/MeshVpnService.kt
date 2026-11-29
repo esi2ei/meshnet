@@ -11,59 +11,29 @@ import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.Network
 import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import com.meshnet.app.roadmap.DnsFallbackPolicy
+import com.meshnet.app.roadmap.DnsOutcome
+import com.meshnet.app.roadmap.NetworkGenerationTracker
+import com.meshnet.app.roadmap.VpnConsentPolicy
+import com.meshnet.app.roadmap.VpnConsentEvent
+import com.meshnet.app.roadmap.VpnSessionState
 
-
-/** Accept only a DNS response for the outstanding transaction identifier. */
-internal fun isMatchingDnsResponse(query: ByteArray, response: ByteArray): Boolean {
-    if (query.size < 12 || response.size < 12) return false
-    if (query[0] != response[0] || query[1] != response[1]) return false
-    val flags = response[2].toInt() and 0xff
-    return (flags and 0x80) != 0
-}
-
-/**
- * Rate-limited, cumulative diagnostics for packets the mesh did not fully accept.
- *
- * This makes the existing best-effort IP path observable; it does not queue or retry packets.
- */
-internal class MeshVpnPacketDropReporter(
-    private val nowMillis: () -> Long,
-    private val onReport: (Long) -> Unit,
-    private val reportIntervalMillis: Long = DEFAULT_REPORT_INTERVAL_MS
-) {
-    private var droppedPackets = 0L
-    private var lastReportAt: Long? = null
-
-    init {
-        require(reportIntervalMillis > 0L) { "Report interval must be positive" }
-    }
-
-    @Synchronized
-    fun recordDrop(): Long {
-        droppedPackets += 1
-        val now = nowMillis()
-        val last = lastReportAt
-        if (last == null || now - last >= reportIntervalMillis) {
-            lastReportAt = now
-            onReport(droppedPackets)
-        }
-        return droppedPackets
-    }
-
-    companion object {
-        const val DEFAULT_REPORT_INTERVAL_MS = 5_000L
-    }
-}
 
 /**
  * User-consented split-tunnel VPN for the MeshNet private IPv4 overlay.
@@ -71,6 +41,10 @@ internal class MeshVpnPacketDropReporter(
  */
 class MeshVpnService : VpnService() {
     private val running = AtomicBoolean(false)
+    private val networkGenerationTracker = NetworkGenerationTracker()
+    @Volatile private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var networkCallbackRegistered = false
+    @Volatile private var vpnSessionState = VpnConsentPolicy.recoverAfterProcessDeath()
     private val outputLock = Any()
     private var meshService: MeshForegroundService? = null
     private var bound = false
@@ -97,11 +71,27 @@ class MeshVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            vpnSessionState = VpnSessionState.STOPPED
             cleanup()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
+        // A sticky/process-restored start must never recreate a user-consented VPN by itself.
+        // Require both an explicit UI-originated start and the current Android VPN grant.
+        if (intent?.action != ACTION_START ||
+            !intent.getBooleanExtra(EXTRA_USER_CONSENTED, false) ||
+            VpnService.prepare(this) != null) {
+            vpnSessionState = VpnConsentPolicy.recoverAfterProcessDeath()
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        vpnSessionState = VpnConsentPolicy.transition(vpnSessionState, VpnConsentEvent.GRANTED)
+        if (vpnSessionState != VpnSessionState.ACTIVE) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        registerNetworkMonitoring()
         try {
             if (!bound) {
                 bound = bindService(
@@ -115,6 +105,44 @@ class MeshVpnService : VpnService() {
             fail("Unable to start offline IP network: ${error.message}")
         }
         return START_NOT_STICKY
+    }
+
+    private fun registerNetworkMonitoring() {
+        if (networkCallbackRegistered) return
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { networkGenerationTracker.onNetworkChanged() }
+            override fun onLost(network: Network) { networkGenerationTracker.onNetworkChanged() }
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                networkGenerationTracker.onNetworkChanged()
+            }
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
+                networkGenerationTracker.onNetworkChanged()
+            }
+        }
+        try {
+            connectivity.registerNetworkCallback(
+                NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+                callback
+            )
+            networkCallback = callback
+            networkCallbackRegistered = true
+            networkGenerationTracker.onNetworkChanged()
+        } catch (_: Exception) {
+            // Public DNS forwarding remains disabled unless network changes can be observed.
+            networkCallback = null
+            networkCallbackRegistered = false
+        }
+    }
+
+    private fun unregisterNetworkMonitoring() {
+        val callback = networkCallback
+        networkCallback = null
+        networkCallbackRegistered = false
+        if (callback != null) {
+            runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(callback) }
+        }
+        networkGenerationTracker.onNetworkChanged()
     }
 
     private fun startAsForeground() {
@@ -162,7 +190,12 @@ class MeshVpnService : VpnService() {
             fail("Mesh device identity is not ready")
             return
         }
-        val localIp = MeshIpAddress.forNodeId(nodeId)
+        val localIp = try {
+            service.prepareIpOverlayAddress()
+        } catch (error: Exception) {
+            fail("Could not reserve a durable group IP address: ${error.message}")
+            return
+        }
         try {
             val descriptor = Builder()
                 .setSession("MeshNet offline IPv4 mesh")
@@ -193,22 +226,29 @@ class MeshVpnService : VpnService() {
     }
 
     /**
-     * Forward non-mesh DNS lookups over the underlying physical network, outside the VPN.
-     * With no uplink this returns null and the mesh resolver returns SERVFAIL; .mesh names
-     * are always resolved locally and never leave the device.
+     * Forward non-mesh DNS lookups only through a validated physical Network. Raw DNS is
+     * deliberately disabled while Android Private DNS is active: sending port-53 traffic
+     * would silently bypass the user's configured encrypted resolver. A single TCP retry
+     * is allowed only for UDP timeout or a valid truncated response, on the same Network
+     * and resolver address.
      */
     private fun forwardDnsQuery(query: ByteArray): ByteArray? {
-        if (query.size !in 12..MAX_DNS_QUERY_BYTES) return null
+        if (query.size !in 17..MAX_DNS_QUERY_BYTES || !networkCallbackRegistered) return null
+        val capturedGeneration = networkGenerationTracker.current()
         val connectivity = getSystemService(ConnectivityManager::class.java)
         val physicalNetwork = connectivity.allNetworks.firstOrNull { network ->
             val capabilities = connectivity.getNetworkCapabilities(network)
             capabilities != null &&
                 !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         } ?: return null
-        val dnsServer = connectivity.getLinkProperties(physicalNetwork)?.dnsServers?.firstOrNull()
-            ?: return null
-        return runCatching {
+        val linkProperties = connectivity.getLinkProperties(physicalNetwork) ?: return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && linkProperties.isPrivateDnsActive) return null
+        val dnsServer = linkProperties.dnsServers.firstOrNull() ?: return null
+        if (!isCurrentDnsBinding(connectivity, physicalNetwork, dnsServer, capturedGeneration)) return null
+
+        val udpResult = try {
             DatagramSocket().use { socket ->
                 if (!protect(socket)) return null
                 physicalNetwork.bindSocket(socket)
@@ -218,10 +258,74 @@ class MeshVpnService : VpnService() {
                 val buffer = ByteArray(MAX_DNS_RESPONSE_BYTES)
                 val response = DatagramPacket(buffer, buffer.size)
                 socket.receive(response)
-                val payload = response.data.copyOf(response.length)
-                payload.takeIf { isMatchingDnsResponse(query, it) }
+                response.data.copyOf(response.length)
             }
-        }.getOrNull()
+        } catch (_: SocketTimeoutException) {
+            null // One TCP retry is permitted for a transport timeout.
+        } catch (_: IOException) {
+            return null // Do not switch resolvers or transports for arbitrary I/O failures.
+        } catch (_: SecurityException) {
+            return null
+        }
+
+        if (!isCurrentDnsBinding(connectivity, physicalNetwork, dnsServer, capturedGeneration)) return null
+        val outcome = when {
+            udpResult == null -> DnsOutcome.TIMEOUT
+            !MeshDnsWire.isMatchingResponse(query, udpResult) -> return null
+            MeshDnsWire.isTruncated(udpResult) -> DnsOutcome.TRUNCATED
+            else -> return udpResult
+        }
+        if (!DnsFallbackPolicy.mayTryTcp(outcome)) return null
+        return forwardDnsTcp(query, physicalNetwork, dnsServer, capturedGeneration, connectivity)
+    }
+
+    private fun isCurrentDnsBinding(
+        connectivity: ConnectivityManager,
+        network: android.net.Network,
+        dnsServer: java.net.InetAddress,
+        capturedGeneration: Long
+    ): Boolean {
+        if (!networkGenerationTracker.isCurrent(capturedGeneration) || !networkCallbackRegistered) return false
+        if (network !in connectivity.allNetworks) return false
+        val capabilities = connectivity.getNetworkCapabilities(network) ?: return false
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+            !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+            !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return false
+        val properties = connectivity.getLinkProperties(network) ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && properties.isPrivateDnsActive) return false
+        return dnsServer in properties.dnsServers
+    }
+
+    private fun forwardDnsTcp(
+        query: ByteArray,
+        network: android.net.Network,
+        dnsServer: java.net.InetAddress,
+        capturedGeneration: Long,
+        connectivity: ConnectivityManager
+    ): ByteArray? = try {
+        Socket().use { socket ->
+            if (!protect(socket)) return null
+            network.bindSocket(socket)
+            socket.connect(InetSocketAddress(dnsServer, DNS_PORT), DNS_TIMEOUT_MS)
+            socket.soTimeout = DNS_TIMEOUT_MS
+            val output = DataOutputStream(socket.getOutputStream())
+            output.writeShort(query.size)
+            output.write(query)
+            output.flush()
+            val input = DataInputStream(socket.getInputStream())
+            val responseLength = input.readUnsignedShort()
+            if (responseLength !in 17..MAX_DNS_RESPONSE_BYTES) return null
+            val response = ByteArray(responseLength)
+            input.readFully(response)
+            if (MeshDnsWire.isMatchingResponse(query, response) && !MeshDnsWire.isTruncated(response) &&
+                isCurrentDnsBinding(connectivity, network, dnsServer, capturedGeneration)) {
+                response
+            } else null
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
     }
 
     private fun readPackets(service: MeshForegroundService) {
@@ -275,6 +379,7 @@ class MeshVpnService : VpnService() {
 
     private fun cleanup() {
         running.set(false)
+        unregisterNetworkMonitoring()
         meshService?.let { service ->
             runCatching { service.setIpPacketListener(null) }
             runCatching { service.setIpDnsForwarder(null) }
@@ -296,6 +401,7 @@ class MeshVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        vpnSessionState = VpnConsentPolicy.transition(vpnSessionState, VpnConsentEvent.REVOKED)
         cleanup()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -303,6 +409,9 @@ class MeshVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        if (vpnSessionState == VpnSessionState.ACTIVE) {
+            vpnSessionState = VpnConsentPolicy.transition(vpnSessionState, VpnConsentEvent.PROCESS_DIED)
+        }
         cleanup()
         super.onDestroy()
     }
@@ -310,6 +419,7 @@ class MeshVpnService : VpnService() {
     companion object {
         const val ACTION_START = "com.meshnet.app.action.START_OFFLINE_IP"
         const val ACTION_STOP = "com.meshnet.app.action.STOP_OFFLINE_IP"
+        const val EXTRA_USER_CONSENTED = "offline_ip_user_consented"
         private const val CHANNEL_ID = "meshnet_offline_ip"
         private const val NOTIFICATION_ID = 4217
         private const val TUN_MTU = 1500
