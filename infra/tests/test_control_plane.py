@@ -649,7 +649,7 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         owner.request("POST","/v1/groups",{"groupId":group,"quorumPercent":50},expected=201)
         fingerprint=hashlib.sha256(base64.urlsafe_b64decode(linked.public+"="*((4-len(linked.public)%4)%4))).hexdigest()
         created=int(time.time()*1000); generation=1
-        canonical="\\n".join(("meshnet.owner-device-approval.v1",owner.device,linked.device,fingerprint,str(generation),str(created))).encode()
+        canonical="\n".join(("meshnet.owner-device-approval.v1",owner.device,linked.device,fingerprint,str(generation),str(created))).encode()
         owner.request("PUT",f"/v1/devices/{linked.device}/owner-link",{
             "fingerprint":fingerprint,"generation":generation,"createdAt":created,
             "signature":owner.sign_detached("meshnet.owner-device-approval.v1",canonical)
@@ -664,8 +664,8 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         self.assertEqual(preview["recipients"],[owner.device])
         created=int(time.time()*1000); next_generation=2; event_id=b64u(secrets.token_bytes(18))
         recipients=preview["recipients"]
-        payload=("meshnet-device-revocation-v1\\n"+linked.device+"\\n"+fingerprint+"\\n"+
-                 str(next_generation)+"\\n"+str(created)+"\\n"+"".join(x+"\\n" for x in sorted(recipients))).encode()
+        payload=("meshnet-device-revocation-v1\n"+linked.device+"\n"+fingerprint+"\n"+
+                 str(next_generation)+"\n"+str(created)+"\n"+"".join(x+"\n" for x in sorted(recipients))).encode()
         revoked=owner.request("POST",f"/v1/devices/{linked.device}/revoke",{
             "eventId":event_id,"generation":next_generation,"createdAt":created,"recipients":recipients,
             "signature":owner.sign_detached("meshnet-device-revocation-v1",payload)
@@ -686,7 +686,7 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         salt=secrets.token_bytes(16); iterations=210000
         derived=hashlib.pbkdf2_hmac("sha256",code.encode("ascii"),salt,iterations,dklen=32)
         salt64=b64u(salt); derived64=b64u(derived); expires=int(time.time()*1000)+3600000
-        canonical="\\n".join(("meshnet.device.recovery.grant.v1",owner.device,recovery_id,salt64,derived64,str(iterations),str(expires))).encode()
+        canonical="\n".join(("meshnet.device.recovery.grant.v1",owner.device,recovery_id,salt64,derived64,str(iterations),str(expires))).encode()
         owner.request("POST","/v1/devices/recovery-grants",{
             "recoveryId":recovery_id,"salt":salt64,"derivedHash":derived64,
             "iterations":iterations,"expiresAt":expires,
@@ -770,7 +770,7 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         tx=b58(secrets.token_bytes(64))
         def ingest(amt,expected):
             event={"orderPda":order,"txSignature":tx,"status":"RELEASED","amountBaseUnits":amt,
-                   "slot":123,"blockTime=int(time.time()),"mint":os.environ["MESHNET_ESCROW_USDC_MINT"],
+                   "slot":123,"blockTime":int(time.time()),"mint":os.environ["MESHNET_ESCROW_USDC_MINT"],
                    "programId":os.environ["MESHNET_ESCROW_PROGRAM_ID"]}
             body=json.dumps(event,separators=(",",":"),sort_keys=True).encode()
             signature=hmac.new(os.environ["MESHNET_SETTLEMENT_INGEST_SECRET"].encode(),body,hashlib.sha256).hexdigest()
