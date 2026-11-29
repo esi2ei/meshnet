@@ -108,7 +108,7 @@ data class SignedGroupPolicyCommand(
         private const val MAX_TRANSPORT_PART_CHARS = 72
         private const val MAX_TRANSPORT_PARTS = 256
 
-        fun create(
+        internal fun create(
             identity: MeshDeviceIdentity,
             groupId: String,
             kind: GroupPolicyCommandKind,
