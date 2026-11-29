@@ -44,6 +44,7 @@ def main() -> None:
         raise SystemExit("missing GitHub token, repository, PR branch or rebuilt ZIP")
     owner, name = repository.split("/", 1)
     ref_path = f"/repos/{owner}/{name}/git/ref/heads/{urllib.parse.quote(branch, safe='/')}"
+    update_ref_path = f"/repos/{owner}/{name}/git/refs/heads/{urllib.parse.quote(branch, safe='/')}"
     ref = api("GET", ref_path, token)
     parent_sha = ref["object"]["sha"]
     parent = api("GET", f"/repos/{owner}/{name}/git/commits/{parent_sha}", token)
@@ -72,7 +73,7 @@ def main() -> None:
         "tree": tree["sha"],
         "parents": [parent_sha],
     })
-    api("PATCH", ref_path, token, {"sha": commit["sha"], "force": False})
+    api("PATCH", update_ref_path, token, {"sha": commit["sha"], "force": False})
     print(f"UPDATED: roadmap ZIP synchronized on {branch} at {commit['sha']}")
     # GITHUB_TOKEN pushes do not start pull_request workflows. Explicitly dispatch
     # a full run against the new branch head so its exact SHA receives fresh checks.
