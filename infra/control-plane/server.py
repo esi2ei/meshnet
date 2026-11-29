@@ -1674,6 +1674,144 @@ class Handler(BaseHTTPRequestHandler):
                 "expiresAt":expiry,"conserved":sum(allocation.values())==total,
                 "dataPlaneConfigured":False,"note":"Capacity is reserved atomically; each gateway still requires an independently deployed data-plane worker."}
 
+
+    def _record_settlement_consent(self, actor, group_id, order_id, data):
+        buyer=data.get("buyerDeviceId"); provider=data.get("providerDeviceId")
+        amount=data.get("amountBaseUnits"); evidence=data.get("evidenceHash")
+        created=data.get("createdAt"); signature=data.get("signature")
+        if not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,100}",order_id):
+            raise ApiError(400,"invalid settlement order PDA")
+        if not isinstance(buyer,str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}",buyer) or not isinstance(provider,str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}",provider) or buyer==provider:
+            raise ApiError(400,"settlement requires distinct enrolled buyer and provider devices")
+        if type(amount) is not int or not 1<=amount<=9_000_000_000_000:
+            raise ApiError(400,"settlement amount outside local protocol bounds")
+        if not isinstance(evidence,str) or not re.fullmatch(r"[a-f0-9]{64}",evidence) or type(created) is not int:
+            raise ApiError(400,"settlement evidence digest and timestamp are required")
+        if actor not in (buyer,provider):
+            raise ApiError(403,"only a settlement counterparty may consent")
+        if abs(now_s()-created)>CLOCK_SKEW_SECONDS:
+            raise ApiError(400,"settlement consent timestamp outside allowed window")
+        canonical="|".join(("meshnet.settlement.consent.v1",order_id,actor,str(amount),evidence,str(created))).encode()
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            require_member(self.db,conn,group_id,buyer); require_member(self.db,conn,group_id,provider)
+            if not verify_detached_device_signature(self.db,conn,actor,"meshnet.settlement.consent.v1",canonical,signature):
+                raise ApiError(403,"settlement consent is not signed by the submitting counterparty")
+            existing=self.db.fetchone(conn,"SELECT * FROM settlement_agreements WHERE group_id=? AND order_id=?",(group_id,order_id))
+            if existing:
+                if (existing["buyer_device_id"]!=buyer or existing["provider_device_id"]!=provider or
+                    int(existing["amount_base_units"])!=amount or existing["evidence_hash"]!=evidence):
+                    raise ApiError(409,"settlement agreement terms cannot be changed after first consent")
+                slot="buyer" if actor==buyer else "provider"
+                old_sig=existing[slot+"_signature_b64"]
+                if old_sig:
+                    if old_sig==signature:
+                        return {"orderId":order_id,"state":existing["state"],"idempotent":True}
+                    raise ApiError(409,"counterparty consent is immutable")
+                column="buyer_signature_b64" if slot=="buyer" else "provider_signature_b64"
+                time_column="buyer_created_at" if slot=="buyer" else "provider_created_at"
+                self.db.execute(conn,f"UPDATE settlement_agreements SET {column}=?,{time_column}=?,updated_at=? WHERE group_id=? AND order_id=?",
+                    (signature,created,now_s(),group_id,order_id))
+            else:
+                slot="buyer" if actor==buyer else "provider"
+                buyer_sig=signature if slot=="buyer" else None
+                buyer_time=created if slot=="buyer" else None
+                provider_sig=signature if slot=="provider" else None
+                provider_time=created if slot=="provider" else None
+                self.db.execute(conn,
+                    "INSERT INTO settlement_agreements(order_id,group_id,buyer_device_id,provider_device_id,amount_base_units,evidence_hash,buyer_signature_b64,buyer_created_at,provider_signature_b64,provider_created_at,state,created_at,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,'AWAITING_COUNTERPARTY',?,?)",
+                    (order_id,group_id,buyer,provider,amount,evidence,buyer_sig,buyer_time,provider_sig,provider_time,now_s(),now_s()))
+            row=self.db.fetchone(conn,"SELECT * FROM settlement_agreements WHERE group_id=? AND order_id=?",(group_id,order_id))
+            both=bool(row["buyer_signature_b64"] and row["provider_signature_b64"])
+            if both:
+                self.db.execute(conn,"UPDATE settlement_agreements SET state='BILATERALLY_CONSENTED',updated_at=? WHERE group_id=? AND order_id=? AND state='AWAITING_COUNTERPARTY'",
+                    (now_s(),group_id,order_id))
+                for owner,side in ((buyer,"DEBIT"),(provider,"CREDIT")):
+                    self.db.execute(conn,
+                        "INSERT OR IGNORE INTO wallet_ledger_entries(entry_id,owner_device_id,order_id,side,amount_base_units,state,sequence,chain_signature,confirmed_at,created_at) VALUES(?,?,?,?,?,'PENDING',1,NULL,NULL,?)",
+                        (b64u(secrets.token_bytes(18)),owner,order_id,side,amount,now_s()))
+                audit(self.db,conn,group_id,actor,"SETTLEMENT_BILATERAL_CONSENT",order_id,signature)
+            else:
+                audit(self.db,conn,group_id,actor,"SETTLEMENT_PARTY_CONSENT",order_id,signature)
+        return {"orderId":order_id,"state":"BILATERALLY_CONSENTED" if both else "AWAITING_COUNTERPARTY",
+                "buyerConsented":both or bool((row["buyer_signature_b64"] if actor!=buyer else signature)),
+                "providerConsented":both or bool((row["provider_signature_b64"] if actor!=provider else signature)),
+                "mayReleaseEscrow":False,"requiresFinalizedChainEvent":True}
+
+    def _record_receiver_usage(self, actor, group_id, session_id, data):
+        transfer=data.get("transferId"); accepted=data.get("bytesAccepted"); delivered=data.get("bytesDelivered")
+        signature=data.get("signature")
+        if not isinstance(transfer,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,96}",transfer):
+            raise ApiError(400,"invalid transfer ID")
+        if type(accepted) is not int or type(delivered) is not int or accepted<0 or delivered<0 or delivered>accepted:
+            raise ApiError(400,"receiver usage byte counts are invalid")
+        canonical="|".join(("meshnet.receiver-usage.v1",transfer,actor,str(accepted),str(delivered),session_id)).encode()
+        with self.db.session(write=True) as conn:
+            require_member(self.db,conn,group_id,actor)
+            session=self.db.fetchone(conn,"SELECT * FROM gateway_sessions WHERE session_id=? AND group_id=?",(session_id,group_id))
+            if not session or session["device_id"]!=actor or session["state"] not in ("IN_USE","FINISHED"):
+                raise ApiError(403,"receiver attestation must belong to the authenticated gateway session device")
+            if accepted>int(session["max_bytes"]) or delivered>int(session["bytes_down"]):
+                raise ApiError(409,"receiver attestation exceeds reserved or gateway-observed downstream bytes")
+            if not verify_detached_device_signature(self.db,conn,actor,"meshnet.receiver-usage.v1",canonical,signature):
+                raise ApiError(403,"receiver usage signature is invalid")
+            prior=self.db.fetchone(conn,"SELECT * FROM receiver_usage_attestations WHERE session_id=? AND transfer_id=?",(session_id,transfer))
+            if prior:
+                if (int(prior["bytes_accepted"])==accepted and int(prior["bytes_delivered"])==delivered and prior["signature_b64"]==signature):
+                    return {"sessionId":session_id,"transferId":transfer,"bytesDelivered":delivered,"idempotent":True}
+                raise ApiError(409,"receiver usage attestation is immutable")
+            self.db.execute(conn,
+                "INSERT INTO receiver_usage_attestations(session_id,transfer_id,receiver_device_id,bytes_accepted,bytes_delivered,signature_b64,created_at) VALUES(?,?,?,?,?,?,?)",
+                (session_id,transfer,actor,accepted,delivered,signature,now_s()))
+        return {"sessionId":session_id,"transferId":transfer,"bytesDelivered":delivered,
+                "gatewayObservedBytesDown":int(session["bytes_down"]),"signatureVerified":True,
+                "payableByItself":False,"requiresBilateralSettlementAndFinality":True}
+
+    def _settlement_reconciliation(self, actor, group_id, order_id):
+        with self.db.session() as conn:
+            require_member(self.db,conn,group_id,actor)
+            agreement=self.db.fetchone(conn,"SELECT * FROM settlement_agreements WHERE group_id=? AND order_id=?",(group_id,order_id))
+            event=self.db.fetchone(conn,"SELECT * FROM settlement_events WHERE order_pda=?",(order_id,))
+            if not agreement or agreement["state"] not in ("BILATERALLY_CONSENTED","FINALIZED","REVERSED"):
+                raise ApiError(404,"no bilateral counterparty agreement exists for this settlement")
+            if actor not in (agreement["buyer_device_id"],agreement["provider_device_id"]):
+                raise ApiError(403,"only settlement counterparties may inspect reconciliation")
+            if not event:
+                raise ApiError(404,"no finalized chain event is indexed for this order")
+            if int(event["amount_base_units"])!=int(agreement["amount_base_units"]):
+                raise ApiError(409,"finalized chain amount does not match bilateral consent")
+            rows=self.db.fetchall(conn,
+                "SELECT entry_id,owner_device_id,side,amount_base_units,state,sequence,chain_signature,confirmed_at FROM wallet_ledger_entries WHERE order_id=? ORDER BY side",
+                (order_id,))
+        entries=[]
+        for r in rows:
+            amount=int(r["amount_base_units"])
+            entries.append({"entryId":r["entry_id"],"ownerDeviceId":r["owner_device_id"],"orderId":order_id,
+                "debit":amount if r["side"]=="DEBIT" else 0,"credit":amount if r["side"]=="CREDIT" else 0,
+                "state":r["state"],"sequence":int(r["sequence"]),"chainSignature":r["chain_signature"],
+                "confirmedAt":r["confirmed_at"]})
+        net=sum(x["credit"]-x["debit"] for x in entries)
+        return {"orderId":order_id,"status":event["status"],"amountBaseUnits":str(event["amount_base_units"]),
+                "mint":event["mint"],"programId":event["program_id"],"txSignature":event["tx_signature"],
+                "slot":int(event["slot"]),"finalizedEventIndexed":True,"entries":entries,
+                "arithmeticallyBalanced":bool(entries) and net==0,
+                "financialAcceptance":"CHAIN_EVENT_ONLY_NOT_AUDITED_LEDGER"}
+
+    def _settlement_ledger(self, actor, group_id, order_id):
+        with self.db.session() as conn:
+            require_member(self.db,conn,group_id,actor)
+            agreement=self.db.fetchone(conn,"SELECT buyer_device_id,provider_device_id FROM settlement_agreements WHERE group_id=? AND order_id=?",(group_id,order_id))
+            if not agreement or actor not in (agreement["buyer_device_id"],agreement["provider_device_id"]):
+                raise ApiError(404,"settlement ledger is not available to this device")
+            rows=self.db.fetchall(conn,
+                "SELECT entry_id,owner_device_id,side,amount_base_units,state,sequence,chain_signature,confirmed_at FROM wallet_ledger_entries WHERE order_id=? AND owner_device_id=? ORDER BY side",
+                (order_id,actor))
+        return {"orderId":order_id,"entries":[{"entryId":r["entry_id"],"side":r["side"],
+            "amountBaseUnits":str(r["amount_base_units"]),"state":r["state"],"sequence":int(r["sequence"]),
+            "chainSignature":r["chain_signature"],"confirmedAt":r["confirmed_at"]} for r in rows],
+            "moneyMovementProven":all(r["state"]=="CONFIRMED" and r["chain_signature"] for r in rows) and bool(rows)}
+
     def _turn_credentials(self, actor, group_id):
         with self.db.session() as conn: require_member(self.db,conn,group_id,actor)
         secret=os.environ.get("MESHNET_TURN_SHARED_SECRET","")
