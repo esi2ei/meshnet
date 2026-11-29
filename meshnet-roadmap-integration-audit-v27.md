@@ -1,0 +1,77 @@
+# MeshNet v27 — remaining module integration audit
+
+**Date:** 2026-11-30  
+**Branch:** `feat/connect-remaining-roadmap-modules-v27`  
+**Base:** `main` at `180001e6e4a806e1a07d0ec3c58cd2ca5379a133`  
+**Mode:** source changes and repository-register reconciliation. Tests/builds have not yet been run in this pass.
+
+## Executive result
+
+The v26 register listed 32 modules as source-only. The v27 review separates actual runtime wiring from modules deliberately replaced by stronger active adapters:
+
+| Disposition | Count | Meaning |
+|---|---:|---|
+| Active wired / adapter / experimental / release-gated | **77/104** | Called by an active Android/runtime path or represented by an active production adapter |
+| Superseded by active runtime | **15/104** | Do not instantiate a second source of truth; active SQLite/Keystore, router/receiver or vodozemac path already owns the responsibility |
+| Genuinely unconnected | **12/104** | Requires owner authority, external infrastructure, legally enforceable consent, audited settlement or globally trusted state |
+
+This is a source-composition measure, not a feature-completion percentage, security certification or release-readiness score.
+
+The root and nested roadmap registers now contain **241 unique work-product rows**, while all **151/151** original roadmap slots remain present. The workspace index now records 151 Kotlin files, including 55 Kotlin test sources. No roadmap slot was removed.
+
+## Two new active Android connections
+
+### Offline-wallet spend reconciliation
+
+`MeshOfflineWalletStore.recordOutgoing` now adapts the persisted outgoing voucher journal plus the candidate voucher into the `DoubleSpendReconciliation` module before commit.
+
+The adapter checks the exact canonical bytes covered by each sender ECDSA signature, validates that the embedded public key maps to the sender wallet address, compares persisted row metadata with the signed payload, and rejects duplicate nonce or conflicting amount/recipient/asset claims. A test source covers tampered persisted metadata; a roadmap test source covers conflicting destinations and identical local replay classification.
+
+**Boundary:** this detects inconsistency and replay inside one device's local journal. It cannot detect the same offline voucher being spent on another disconnected device, create a global balance, or turn the project's local demonstration units into money.
+
+### Owner-approved device trust cache
+
+After the active group owner successfully adds an already-enrolled device through the signed control plane, `MeshForegroundService` obtains that member's public P-256 key from the authenticated group member endpoint. The service passes the group ID, device ID, key fingerprint, challenge and timestamp through `AndroidDeviceTrustRuntime` and `DeviceOnboarding`, verifies the owner's signature, and stores the resulting approval through `FileDeviceTrustPersistence` over the active encrypted group-scoped SQLite/Android-Keystore blob adapter.
+
+After a successful owner-authorized group removal, the service clears only the matching local group-approval cache record.
+
+**Boundary:** the control plane remains authoritative for group membership. The local cache is not replicated, is not a human/account identity registry, and does not provide global Sybil resistance. Clearing a group approval is not device-global revocation. The signed remote device-revocation outbox/ACK protocol and account recovery ceremony remain open.
+
+### Supporting API and regression coverage
+
+The authenticated `GET /v1/groups/{groupId}/members` response now includes the enrolled public key for each ACTIVE group member. The route already requires ACTIVE group membership; the infrastructure regression test checks key bindings and outsider denial. Android instrumentation source covers local approval creation, invalid key binding and group-cache clearing.
+
+## Fifteen modules intentionally superseded
+
+The following 15 source modules are marked `SUPERSEDED_BY_ACTIVE_RUNTIME`, not "unconnected":
+
+- Persistence: `P0/CORE/PersistenceAdapters.kt`, `P1/DATA-01/storage/EncryptedMembershipDatabase.kt`, `P1/DATA-01/storage/EncryptedReceiptDatabase.kt`, `P1/DATA-01/storage/KeystoreBackedDatabaseKey.kt`.
+- Message/receipt transaction: `P0/MSG-01/protocol/ReplayProtection.kt`, `P0/MSG-01/receiver/FileDurableReplayStore.kt`, `P0/MSG-01/receiver/FileReceiptStateStore.kt`, `P0/MSG-01/receiver/ReceiptPersistence.kt`.
+- Protocol and storage security: `P0/SEC-01/crypto/DowngradeReplayGuard.kt`, `P0/SEC-01/crypto/GroupKeyDistribution.kt`, `P0/SEC-01/crypto/GroupKeyRotation.kt`, `P0/SEC-01/crypto/PerDeviceRatchet.kt`, `P0/SEC-01/crypto/SessionKeyManager.kt`, `P0/SEC-01/storage/EncryptedDeliveryStore.kt`, `P0/SEC-01/storage/EncryptedMembershipStore.kt`.
+
+Creating parallel instances would fork SQLite transaction ownership, replay state, membership/receipt progress, key authority or E2EE session state. The active runtime adapters are the implementation boundary.
+
+## Twelve genuine external blockers
+
+These 12 modules remain source-only because the required authority or external system does not exist in the current repository/runtime:
+
+1. `P0/SEC-01/onboarding/DeviceRecovery.kt` — owner-controlled recovery ceremony, durable verifier lifecycle and revocation policy.
+2. `P0/SEC-01/onboarding/DeviceRevocation.kt` — device-global owner authority and signed recipient revocation/ACK delivery.
+3. `FEATURES/ISSUE-20-PublicGovernance/SybilResistance.kt` — owner-approved identity registry and enforceable per-owner device cap.
+4. `FEATURES/ISSUE-23-InternetSharing/RelaySplitAndGateway.kt` — deployed multi-gateway scheduler, route accountability and TUN/VPN upstream integration.
+5. `FEATURES/ISSUE-23-InternetSharing/ServiceOffersAndConsent.kt` — provider catalogue, enforceable consent withdrawal and legal-policy acceptance.
+6. `FEATURES/ISSUE-24-FairSettlement/DualSignatureExchange.kt` — audited escrow and durable counterparty settlement authority.
+7. `FEATURES/ISSUE-24-FairSettlement/ReceiverPayloadAccounting.kt` — trusted receiver attestation tied to a deployed relay session and order.
+8. `FEATURES/ISSUE-24-FairSettlement/WalletSettlementReconciliation.kt` — complete finalized debit/credit ledger for both counterparties; current indexer query is read-only.
+9. `FEATURES/ISSUE-25-OfflineWallet/PendingConfirmedReversedLedger.kt` — authoritative chain or clearing-house finality proof; local vouchers remain non-monetary.
+10. `FEATURES/ISSUE-26-Arbitration/EvidencePrivacyAndAppeal.kt` — private evidence vault and verified case-party/moderator ACL.
+11. `FEATURES/ISSUE-26-Arbitration/QuorumTimeoutAndReplacement.kt` — replicated arbitration round protocol, trusted voter registry and binding decision authority.
+12. `P1/PAY-01/wallet/ClusterMintConfirmation.kt` — only applicable if an SPL-token instruction path is added; it must not be applied to the existing native SOL path.
+
+These cannot be truthfully closed by wiring a callback to an absent server, fabricating an owner/arbiter/receiver identity, or claiming local offline state is globally authoritative.
+
+## Validation status
+
+**Not yet verified:** no Android compile, Kotlin/JVM test, instrumentation test, Python control-plane test, Gradle build, web build or physical-device test was run during this v27 source pass. Tests were added, not passed. The next acceptance step is the exact-head GitHub Actions run on this branch, followed by fixing any real failures and re-running the affected checks.
+
+Even after CI passes, owner recovery/revocation ceremonies, a real multi-gateway deployment, independent financial/cryptographic audits, chain finality, and physical Android radio/VPN/device validation remain external acceptance gates.
