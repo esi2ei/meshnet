@@ -441,6 +441,148 @@ class MainActivity : Activity() {
             .getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "member_revoke_failed").toString() }
 
         @JavascriptInterface
+        fun sybilReadiness(): String = runCatching {
+            meshService?.sybilReadinessJson()?.toString() ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("available", false).put("eligible", false).put("reason", it.message ?: "sybil_check_failed").toString() }
+
+        @JavascriptInterface
+        fun createDeviceRecoveryCode(): String = runCatching {
+            meshService?.createDeviceRecoveryCode()?.toString() ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "recovery_code_creation_failed").toString() }
+
+        @JavascriptInterface
+        fun redeemDeviceRecoveryCode(controlPlaneBaseUrl: String, recoveryId: String, code: String): String = runCatching {
+            meshService?.redeemDeviceRecoveryCode(controlPlaneBaseUrl, recoveryId, code)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "recovery_redemption_failed").toString() }
+
+        @JavascriptInterface
+        fun listOwnedDevices(): String = runCatching {
+            meshService?.listOwnedDevicesJson()?.toString() ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("devices", JSONArray()).put("reason", it.message ?: "owned_device_list_failed").toString() }
+
+        @JavascriptInterface
+        fun approveOwnedDevice(deviceId: String, fingerprint: String): String = runCatching {
+            meshService?.approveOwnedDevice(deviceId, fingerprint)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "device_approval_failed").toString() }
+
+        @JavascriptInterface
+        fun revokeOwnedDevice(deviceId: String): String = runCatching {
+            meshService?.revokeOwnedDevice(deviceId)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "device_revocation_failed").toString() }
+
+        @JavascriptInterface
+        fun pendingDeviceRevocations(): String = runCatching {
+            meshService?.pendingDeviceRevocationsJson()?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("available", false).put("events", JSONArray()).put("reason", it.message ?: "revocation_sync_failed").toString() }
+
+        @JavascriptInterface
+        fun acknowledgeDeviceRevocation(eventId: String): String = runCatching {
+            meshService?.acknowledgeDeviceRevocation(eventId)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "revocation_ack_failed").toString() }
+
+        @JavascriptInterface
+        fun createSignedRelayOffer(maxBytes: Long, legalPolicyVersion: String): String = runCatching {
+            meshService?.createSignedRelayOffer(maxBytes, legalPolicyVersion)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "relay_offer_failed").toString() }
+
+        @JavascriptInterface
+        fun listRelayOffers(): String = runCatching {
+            meshService?.relayOffersJson()?.toString() ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("offers", JSONArray()).put("reason", it.message ?: "relay_offer_list_failed").toString() }
+
+        @JavascriptInterface
+        fun withdrawSignedRelayOffer(offerId: String): String = runCatching {
+            meshService?.withdrawSignedRelayOffer(offerId)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "relay_offer_withdrawal_failed").toString() }
+
+        @JavascriptInterface
+        fun publishSignedGatewayCapacity(quotaBytes: Long): String = runCatching {
+            meshService?.publishSignedGatewayCapacity(quotaBytes)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "gateway_capacity_publish_failed").toString() }
+
+        @JavascriptInterface
+        fun listGatewayCapacities(): String = runCatching {
+            meshService?.gatewayCapacitiesJson()?.toString() ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("capacities", JSONArray()).put("reason", it.message ?: "gateway_capacity_list_failed").toString() }
+
+        @JavascriptInterface
+        fun allocateSignedGatewayCapacity(transferId: String, totalBytes: Long): String = runCatching {
+            meshService?.allocateSignedGatewayCapacity(transferId, totalBytes)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "gateway_capacity_allocate_failed").toString() }
+
+        @JavascriptInterface
+        fun recordBilateralSettlementConsent(
+            orderId: String, buyerDeviceId: String, providerDeviceId: String, amountBaseUnits: Long, evidenceHash: String
+        ): String = runCatching {
+            meshService?.recordBilateralSettlementConsent(orderId, buyerDeviceId, providerDeviceId, amountBaseUnits, evidenceHash)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "settlement_consent_failed").toString() }
+
+        @JavascriptInterface
+        fun recordSignedReceiverUsage(
+            sessionId: String, transferId: String, bytesAccepted: Long, bytesDelivered: Long
+        ): String = runCatching {
+            meshService?.recordSignedReceiverUsage(sessionId, transferId, bytesAccepted, bytesDelivered)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "receiver_attestation_failed").toString() }
+
+        @JavascriptInterface
+        fun settlementReconciliation(orderId: String): String = runCatching {
+            meshService?.settlementReconciliationJson(orderId)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("available", false).put("reason", it.message ?: "settlement_reconciliation_failed").toString() }
+
+        @JavascriptInterface
+        fun settlementLedger(orderId: String): String = runCatching {
+            meshService?.settlementLedgerJson(orderId)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("available", false).put("reason", it.message ?: "settlement_ledger_failed").toString() }
+
+        @JavascriptInterface
+        fun uploadEncryptedDisputeEvidence(
+            caseId: String, evidenceId: String, digest: String, ciphertextB64: String, visibleToCsv: String
+        ): String = runCatching {
+            val visibleTo = visibleToCsv.split(',', ';', '\\n').map { it.trim() }.filter { it.isNotEmpty() }
+            meshService?.uploadEncryptedDisputeEvidence(caseId, evidenceId, digest, ciphertextB64, visibleTo)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "dispute_evidence_upload_failed").toString() }
+
+        @JavascriptInterface
+        fun accessEncryptedDisputeEvidence(caseId: String, evidenceId: String, expiresAt: Long): String = runCatching {
+            meshService?.accessEncryptedDisputeEvidence(caseId, evidenceId, expiresAt)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "dispute_evidence_access_failed").toString() }
+
+        @JavascriptInterface
+        fun submitSignedDisputeAppeal(caseId: String, appealId: String, evidenceId: String, digest: String): String = runCatching {
+            meshService?.submitSignedDisputeAppeal(caseId, appealId, evidenceId, digest)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "dispute_appeal_failed").toString() }
+
+        @JavascriptInterface
+        fun replaceTimedOutArbitrationRound(
+            caseId: String, expectedGeneration: Long, proposalId: String, panelCsv: String, endsAtSeconds: Long
+        ): String = runCatching {
+            val panel = panelCsv.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
+            meshService?.replaceTimedOutArbitrationRound(caseId, expectedGeneration, proposalId, panel, endsAtSeconds)?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "arbitration_replacement_failed").toString() }
+
+        @JavascriptInterface
+        fun arbitrationRounds(caseId: String): String = runCatching {
+            meshService?.arbitrationRoundsJson(caseId)?.toString() ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("rounds", JSONArray()).put("reason", it.message ?: "arbitration_rounds_failed").toString() }
+
+        @JavascriptInterface
         fun refreshAuthoritativeProposals(): Boolean = runCatching {
             meshService?.refreshAuthoritativeProposals() == true
         }.onFailure { append(it.message ?: "Could not refresh signed group proposals") }.getOrDefault(false)
