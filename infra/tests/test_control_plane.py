@@ -859,7 +859,7 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
             public_raw=base64.urlsafe_b64decode(device.public+"="*((4-len(device.public)%4)%4))
             fingerprint=hashlib.sha256(public_raw).hexdigest()
             created=int(time.time()*1000); generation=1
-            canonical="\\n".join(("meshnet.owner-device-approval.v1",owner.device,device.device,
+            canonical="\n".join(("meshnet.owner-device-approval.v1",owner.device,device.device,
                 fingerprint,str(generation),str(created))).encode()
             expected=200 if index<9 else 409
             owner.request("PUT",f"/v1/devices/{device.device}/owner-link",{
