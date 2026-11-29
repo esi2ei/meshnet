@@ -36,6 +36,10 @@ def now_s() -> int:
     return int(time.time())
 
 
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
 def b64u(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
 
@@ -570,9 +574,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(409, "device identity collision")
             if existing and existing["state"] == "REVOKED":
                 raise ApiError(403, "revoked device cannot self re-enroll")
+            current = now_s()
             self.db.execute(conn,
                 "INSERT INTO devices(device_id,public_key_b64,state,created_at) VALUES(?,?,?,?) ON CONFLICT(device_id) DO NOTHING",
-                (device_id, key_b64, "ACTIVE", now_s()))
+                (device_id, key_b64, "ACTIVE", current))
+            root = self.db.fetchone(conn,"SELECT root_device_id FROM device_identity_roots WHERE device_id=?",(device_id,))
+            if root is None:
+                self.db.execute(conn,
+                    "INSERT INTO device_identity_roots(device_id,root_device_id,created_at,updated_at) VALUES(?,?,?,?)",
+                    (device_id,device_id,current,current))
             updated = self.db.execute(conn,
                 "UPDATE enrollment_tokens SET used_at=?,used_by_device_id=? WHERE token_hash=? AND used_at IS NULL AND expires_at>=?",
                 (now_s(), device_id, token_hash, now_s()))
@@ -1352,13 +1362,13 @@ class Handler(BaseHTTPRequestHandler):
         iterations = data.get("iterations")
         expires_at = data.get("expiresAt")
         signature = data.get("signature")
-        current = now_s()
+        current = now_ms()
         if not isinstance(recovery_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,96}", recovery_id):
             raise ApiError(400, "invalid recoveryId")
         if type(iterations) is not int or not 210_000 <= iterations <= 2_000_000:
             raise ApiError(400, "recovery PBKDF2 iteration count is outside policy")
-        if type(expires_at) is not int or not current + 60 <= expires_at <= current + 86400:
-            raise ApiError(400, "recovery grant expiry must be 60 seconds to 24 hours")
+        if type(expires_at) is not int or not current + 60_000 <= expires_at <= current + 86_400_000:
+            raise ApiError(400, "recovery grant expiry must be 60 seconds to 24 hours (milliseconds)")
         try:
             salt = b64u_decode(salt_b64); derived = b64u_decode(derived_b64)
         except Exception:
@@ -1368,6 +1378,9 @@ class Handler(BaseHTTPRequestHandler):
         canonical = "\n".join(("meshnet.device.recovery.grant.v1", actor, recovery_id, salt_b64,
             derived_b64, str(iterations), str(expires_at))).encode()
         with self.db.session(write=True) as conn:
+            root=self.db.fetchone(conn,"SELECT root_device_id FROM device_identity_roots WHERE device_id=?",(actor,))
+            if not root or root["root_device_id"]!=actor:
+                raise ApiError(403,"only the root owner device may create a recovery grant")
             if not verify_detached_device_signature(self.db, conn, actor, "meshnet.device.recovery.grant.v1", canonical, signature):
                 raise ApiError(403, "recovery grant is not signed by the active owner device")
             # One outstanding verifier per owner; creating a new code invalidates the previous unused one.
@@ -1394,7 +1407,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid recovery device public key")
         if derived_id != device_id:
             raise ApiError(400, "device ID does not match the recovery public key")
-        current = now_s()
+        current = now_ms()
         with self.db.session(write=True) as conn:
             grant = self.db.fetchone(conn, "SELECT * FROM device_recovery_grants WHERE recovery_id=?", (recovery_id,))
             if not grant or grant["used_at"] is not None or int(grant["expires_at"]) <= current:
@@ -1409,9 +1422,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(401, "recovery verifier is corrupt")
             if not hmac.compare_digest(actual, expected):
                 raise ApiError(401, "recovery code is invalid")
+            root=self.db.fetchone(conn,"SELECT root_device_id FROM device_identity_roots WHERE device_id=?",(grant["owner_device_id"],))
+            owner_root=root["root_device_id"] if root else grant["owner_device_id"]
             owned = self.db.fetchone(conn,
                 "SELECT COUNT(*) AS count FROM owner_device_approvals WHERE owner_device_id=? AND state='ACTIVE'",
-                (grant["owner_device_id"],))["count"]
+                (owner_root,))["count"]
             if int(owned) >= 10:
                 raise ApiError(409, "owner device link limit reached; revoke an old linked device first")
             exists = self.db.fetchone(conn, "SELECT device_id FROM devices WHERE device_id=?", (device_id,))
@@ -1423,7 +1438,10 @@ class Handler(BaseHTTPRequestHandler):
             fingerprint = hashlib.sha256(b64u_decode(public_key_b64)).hexdigest()
             self.db.execute(conn,
                 "INSERT INTO owner_device_approvals(owner_device_id,linked_device_id,key_fingerprint,generation,state,source,approval_signature_b64,created_at,updated_at) VALUES(?,?,?,1,'ACTIVE','RECOVERY_CODE',NULL,?,?)",
-                (grant["owner_device_id"], device_id, fingerprint, current, current))
+                (owner_root, device_id, fingerprint, current, current))
+            self.db.execute(conn,
+                "INSERT INTO device_identity_roots(device_id,root_device_id,created_at,updated_at) VALUES(?,?,?,?)",
+                (device_id,owner_root,current,current))
             updated = self.db.execute(conn,
                 "UPDATE device_recovery_grants SET used_at=?,used_by_device_id=? WHERE recovery_id=? AND used_at IS NULL AND expires_at>?",
                 (current, device_id, recovery_id, current))
@@ -1439,12 +1457,15 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid device fingerprint")
         if type(generation) is not int or generation < 1 or type(created_at) is not int or created_at <= 0:
             raise ApiError(400, "invalid owner device approval generation/timestamp")
-        current = now_s()
-        if abs(current - created_at) > CLOCK_SKEW_SECONDS:
+        current = now_ms()
+        if abs(current - created_at) > CLOCK_SKEW_SECONDS * 1000:
             raise ApiError(400, "owner device approval timestamp outside allowed window")
         canonical = "\n".join(("meshnet.owner-device-approval.v1", actor, target_id, fingerprint,
             str(generation), str(created_at))).encode()
         with self.db.session(write=True) as conn:
+            actor_root=self.db.fetchone(conn,"SELECT root_device_id FROM device_identity_roots WHERE device_id=?",(actor,))
+            if not actor_root or actor_root["root_device_id"]!=actor:
+                raise ApiError(403,"only the root owner device can approve linked devices")
             target = self.db.fetchone(conn, "SELECT public_key_b64,state FROM devices WHERE device_id=?", (target_id,))
             if not target or target["state"] != "ACTIVE":
                 raise ApiError(404, "linked device is not enrolled and active")
@@ -1464,6 +1485,13 @@ class Handler(BaseHTTPRequestHandler):
                 (actor, target_id))["count"]
             if prior is None and int(count) >= 10:
                 raise ApiError(409, "maximum of ten linked devices per owner has been reached")
+            target_root=self.db.fetchone(conn,"SELECT root_device_id FROM device_identity_roots WHERE device_id=?",(target_id,))
+            if target_root and target_root["root_device_id"] not in (target_id,actor):
+                raise ApiError(409,"target device is already linked to another owner root")
+            self.db.execute(conn,
+                "INSERT INTO device_identity_roots(device_id,root_device_id,created_at,updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(device_id) DO UPDATE SET root_device_id=excluded.root_device_id,updated_at=excluded.updated_at",
+                (target_id,actor,current,current))
             self.db.execute(conn,
                 "INSERT INTO owner_device_approvals(owner_device_id,linked_device_id,key_fingerprint,generation,state,source,approval_signature_b64,created_at,updated_at) "
                 "VALUES(?,?,?,?,'ACTIVE','OWNER_SIGNATURE',?,?,?) "
