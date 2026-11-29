@@ -161,3 +161,33 @@ Of the 27 modules previously marked source-only, **15 are now classified `SUPERS
 The synchronized root and nested registers contain **241** unique work-product records and retain **151/151** original roadmap slots. The roadmap scaffold contains **104 Kotlin main sources** and **65 Kotlin test sources**. The source-wiring register marks **77/104** main-source modules as live, runtime-adapter wired, experimental or release-gated; **15/104** are intentionally superseded by active implementations; **12/104** remain genuinely unconnected/source-only. Pre-existing E2EE edit/delete and owner-signed manager lifecycle paths remain correctly classified; v27 additionally wires local wallet reconciliation and an owner-signed local device-approval cache. These paths do not imply that every feature is complete, authoritative or production-ready.
 
 **No v27 tests, source validators, compiles or builds have been run yet.** The Android instrumentation and roadmap-JVM regression tests added in this branch are source additions only until exact-head CI succeeds. v26/v25 validation results remain historical and do not verify v27. Android/Gradle and device instrumentation, Rust/JNI/Anchor, production web build, external owner/moderator/arbitrator authority, public gateway deployment, billing/settlement rails, global consensus, and independent security/financial audits remain external acceptance gates.
+
+
+## v27 remaining-module integration follow-up (2026-11-30)
+
+This section supersedes the earlier v27 paragraph that described all twelve modules as source-only. The two implementation registers have been updated together.
+
+### Ten modules now have partial control-plane and Android-service adapters
+
+- **SEC-01 DeviceRecovery:** a root-owner-signed, single-use recovery verifier is persisted server-side; the high-entropy code is shown only in a native Android dialog. Redemption provisions a new P-256 device identity and links it to the existing root. It does not export the old Android Keystore key, restore old group memberships or transfer root authority.
+- **SEC-01 DeviceRevocation:** a root-signed global revocation snapshots current group peers, atomically revokes the enrolled device and queues per-recipient notices. Android verifies the owner signature before acknowledging. Notice polling/ACK is explicit; it is not a guaranteed background delivery service.
+- **ISSUE-20 SybilResistance:** an owner-root registry binds separately enrolled P-256 device identities, applies a maximum of ten active identities including the root, and exposes authenticated group readiness. This is not proof of one physical human per identity.
+- **ISSUE-23 ServiceOffersAndConsent:** provider-signed offer terms and consent receipts are stored; signed withdrawal blocks future offer allocation. A policy version is recorded as an acknowledgement, not a legal compliance certification.
+- **ISSUE-23 RelaySplitAndGateway:** owner/manager-signed short-lived capacity leases are reserved atomically across multiple gateway identities with byte conservation and idempotent retry. The API explicitly returns `dataPlaneConfigured=false`: only the existing restricted single-gateway worker is deployed; independent multi-gateway workers, routing accountability and TUN/VPN integration remain open.
+- **ISSUE-24 DualSignatureExchange:** buyer and provider signatures bind one order, amount and evidence digest. Both consents create pending debit/credit rows; consent alone never releases funds.
+- **ISSUE-24 ReceiverPayloadAccounting:** the receiver signs usage bound to its authenticated gateway session; the server checks session bounds and observed downstream bytes. The receipt is immutable/idempotent and explicitly non-payable by itself; trusted payload-level delivery and order correlation remain open.
+- **ISSUE-24 WalletSettlementReconciliation:** online bilateral ledger rows are exposed to both parties and only transition on a configured, signed internal indexer event for the matching order, amount, escrow program and mint at finalized commitment. Production escrow deployment, RPC trust and independent financial audits remain open.
+- **ISSUE-26 EvidencePrivacyAndAppeal:** client-encrypted evidence ciphertext is digest-checked and stored with case-party/frozen-panel ACLs; signed access grants and party-signed appeals are accepted. The server does not decrypt evidence.
+- **ISSUE-26 QuorumTimeoutAndReplacement:** arbitration cases bind named parties and a frozen odd role-based panel; immutable votes, quorum/timed-out rounds and owner/manager generation-CAS replacement are persisted. This remains a server-recorded vote, not independent arbitrator selection or a binding legal ruling.
+
+### Two boundaries deliberately remain distinct
+
+- **ISSUE-25 PendingConfirmedReversedLedger:** the online bilateral settlement service has a chain-finality-gated pending/confirmed/reversed ledger. The Android offline `MESH-LOCAL-UNIT` voucher ledger is not connected to that money ledger; it remains provisional, local and non-monetary, with no global disconnected-device double-spend prevention.
+- **PAY-01 ClusterMintConfirmation:** the active wallet constructs native SOL Devnet transfers only and has no SPL-token instruction path. The mint allow-list remains reserved and is intentionally not applied to native SystemProgram transfers.
+
+### Added validation cases and current acceptance boundary
+
+Infrastructure regression coverage now includes root-owner linking and the ten-device cap, one-time recovery replay, global signed revocation and ACK, signed relay withdrawal, multi-gateway byte conservation and retry, expired-lease renewal, bilateral consent and matching finalized-event ledger transition, receiver attestation replay/alteration/overrun, case evidence ACLs, party appeal, arbitration timeout/replacement and migration idempotency.
+
+The exact current branch head still requires its own CI result. Earlier exact-head checks on the prior source revision passed the web typecheck/production build and offline infrastructure validation; Android CI was cancelled as commits advanced. No APK/device, production gateway, deployed escrow, legal authority, physical-human Sybil oracle or independent security/financial audit is claimed by source wiring.
+
