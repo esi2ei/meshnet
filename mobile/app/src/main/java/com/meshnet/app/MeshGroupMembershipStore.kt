@@ -229,7 +229,7 @@ internal class MeshGroupMembershipStore(
                 """INSERT OR REPLACE INTO membership_sync_cursors_quarantine(
                     peer_id, remote_store_id, cursor, updated_at, quarantined_at, reason
                 ) SELECT peer_id, remote_store_id, cursor, updated_at, ?, ? FROM membership_sync_cursors""".trimIndent(),
-                arrayOf(System.currentTimeMillis(), "Legacy cursor had no group scope; replay from cursor zero is required.")
+                arrayOf<Any?>(System.currentTimeMillis(), "Legacy cursor had no group scope; replay from cursor zero is required.")
             )
             db.execSQL("DROP TABLE membership_sync_cursors")
         }
