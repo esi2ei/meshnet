@@ -30,7 +30,7 @@ object AuthenticatedRouteAdvertisementCodec {
         bytes.toByteArray()
     }
 
-    fun create(
+    internal fun create(
         identity: MeshDeviceIdentity,
         destination: String,
         path: List<String>,
