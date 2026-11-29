@@ -224,6 +224,299 @@ class MeshForegroundService : Service() {
             .put("members", members)
     }
 
+    /** Server-derived identity grouping; unlinked devices remain separate roots. */
+    fun sybilReadinessJson(): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        return client.sybilReadiness(groupId)
+    }
+
+    /** Creates a 24-hour, single-use recovery verifier; the plaintext code is returned only once. */
+    fun createDeviceRecoveryCode(): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
+        require(client.listManagerRecords(groupId).optBoolean("isOwner")) {
+            "Only the root device owner can create a recovery code"
+        }
+        val recovery = com.meshnet.app.roadmap.DeviceRecovery()
+        val code = recovery.createOneTimeCode()
+        val verifier = recovery.verifier(code)
+        val encoder = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        val salt = Base64.encodeToString(verifier.salt, encoder)
+        val derived = Base64.encodeToString(verifier.derivedHash, encoder)
+        val recoveryId = UUID.randomUUID().toString().replace("-", "")
+        val expiresAt = Math.addExact(System.currentTimeMillis(), 24L * 60L * 60L * 1000L)
+        val canonical = listOf(
+            "meshnet.device.recovery.grant.v1", identity.nodeId, recoveryId, salt, derived,
+            verifier.iterations.toString(), expiresAt.toString()
+        ).joinToString("\n").toByteArray(Charsets.UTF_8)
+        val signature = identity.signDetachedBytes("meshnet.device.recovery.grant.v1", canonical)
+        client.createDeviceRecoveryGrant(recoveryId, salt, derived, verifier.iterations, expiresAt, signature)
+        emit("Single-use device recovery code created; only its verifier is stored by the control plane")
+        return JSONObject().put("recoveryId", recoveryId).put("code", code)
+            .put("expiresAt", expiresAt).put("singleUse", true)
+            .put("groupMembershipRestored", false).put("displayOnce", true)
+    }
+
+    /** New or reset phones redeem recovery before they have an enrolled signed API identity. */
+    fun redeemDeviceRecoveryCode(controlPlaneBaseUrl: String, recoveryId: String, code: String): JSONObject {
+        require(recoveryId.matches(Regex("[A-Za-z0-9_-]{16,96}")) && code.length in 32..128) {
+            "Invalid recovery ID or one-time code"
+        }
+        val client = createControlPlaneClient(controlPlaneBaseUrl)
+        val result = client.redeemDeviceRecovery(recoveryId, code)
+        emit("Device recovery completed; group membership must be re-approved separately")
+        return result
+    }
+
+    fun listOwnedDevicesJson(): JSONObject {
+        val (_, client) = activeSignedGroupControlPlane()
+        return client.listOwnedDevices()
+    }
+
+    /** Links an independently enrolled device after the root device signs its actual public-key fingerprint. */
+    fun approveOwnedDevice(deviceIdInput: String, fingerprintInput: String): JSONObject {
+        val deviceId = deviceIdInput.trim()
+        val fingerprint = fingerprintInput.trim().lowercase(java.util.Locale.ROOT)
+        require(deviceId.matches(Regex("[A-Za-z0-9_-]{16,64}")) &&
+            fingerprint.matches(Regex("[a-f0-9]{64}"))) { "Invalid device ID or SHA-256 key fingerprint" }
+        val (_, client) = activeSignedGroupControlPlane()
+        val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
+        val rows = client.listOwnedDevices().optJSONArray("devices") ?: JSONArray()
+        val previous = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+            .firstOrNull { it.optString("deviceId") == deviceId }
+        val generation = Math.addExact(previous?.optLong("generation", 0L) ?: 0L, 1L)
+        val createdAt = System.currentTimeMillis()
+        val canonical = listOf(
+            "meshnet.owner-device-approval.v1", identity.nodeId, deviceId, fingerprint,
+            generation.toString(), createdAt.toString()
+        ).joinToString("\n").toByteArray(Charsets.UTF_8)
+        val signature = identity.signDetachedBytes("meshnet.owner-device-approval.v1", canonical)
+        val result = client.approveOwnedDevice(deviceId, fingerprint, generation, createdAt, signature)
+        emit("Root-device owner signature recorded for linked device $deviceId")
+        return result
+    }
+
+    fun revokeOwnedDevice(deviceIdInput: String): JSONObject {
+        val deviceId = deviceIdInput.trim()
+        require(deviceId.matches(Regex("[A-Za-z0-9_-]{16,64}"))) { "Invalid linked device ID" }
+        val (_, client) = activeSignedGroupControlPlane()
+        val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
+        val preview = client.deviceRevocationPreview(deviceId)
+        val recipientsJson = preview.optJSONArray("recipients") ?: JSONArray()
+        val recipients = (0 until recipientsJson.length()).map { recipientsJson.getString(it) }.sorted()
+        val generation = preview.optLong("generation", 0L)
+        val createdAt = System.currentTimeMillis()
+        val fingerprint = preview.optString("fingerprint")
+        require(generation > 1L && fingerprint.matches(Regex("[a-f0-9]{64}"))) {
+            "Control plane returned invalid device revocation metadata"
+        }
+        val canonical = buildString {
+            append("meshnet-device-revocation-v1\n").append(deviceId).append('\n')
+                .append(fingerprint).append('\n').append(generation).append('\n').append(createdAt).append('\n')
+            recipients.forEach { append(it).append('\n') }
+        }.toByteArray(Charsets.UTF_8)
+        val signature = identity.signDetachedBytes("meshnet-device-revocation-v1", canonical)
+        val eventId = UUID.randomUUID().toString().replace("-", "")
+        val result = client.revokeOwnedDevice(deviceId, eventId, generation, createdAt, recipients, signature)
+        deviceTrustRuntime?.forgetAfterControlPlaneRemoval(deviceId, true)
+        emit("Signed global device revocation committed; recipient acknowledgements remain tracked by the control plane")
+        return result
+    }
+
+    /** Verifies owner signatures locally before exposing queued revocations to the UI or acknowledging them. */
+    fun pendingDeviceRevocationsJson(): JSONObject {
+        val (_, client) = activeSignedGroupControlPlane()
+        val remote = client.pendingDeviceRevocations().optJSONArray("events") ?: JSONArray()
+        val verified = JSONArray()
+        for (index in 0 until remote.length()) {
+            val event = remote.optJSONObject(index) ?: continue
+            val ownerId = event.optString("ownerDeviceId")
+            val ownerKey = event.optString("ownerPublicKey")
+            val targetId = event.optString("deviceId")
+            val fingerprint = event.optString("fingerprint")
+            val generation = event.optLong("generation", 0L)
+            val createdAt = event.optLong("createdAt", 0L)
+            val recipientsJson = event.optJSONArray("recipients") ?: JSONArray()
+            val recipients = (0 until recipientsJson.length()).map { recipientsJson.getString(it) }.sorted()
+            val signature = runCatching {
+                Base64.decode(event.optString("signature"), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            }.getOrNull() ?: continue
+            if (!targetId.matches(Regex("[A-Za-z0-9_-]{16,64}")) ||
+                !fingerprint.matches(Regex("[a-f0-9]{64}")) || generation <= 0L || createdAt <= 0L ||
+                recipients.any { !it.matches(Regex("[A-Za-z0-9_-]{16,64}")) }) continue
+            val canonical = buildString {
+                append("meshnet-device-revocation-v1\n").append(targetId).append('\n')
+                    .append(fingerprint).append('\n').append(generation).append('\n').append(createdAt).append('\n')
+                recipients.forEach { append(it).append('\n') }
+            }.toByteArray(Charsets.UTF_8)
+            val valid = MeshDeviceIdentity.verifyDetachedBytes(
+                ownerKey, ownerId, "meshnet-device-revocation-v1", canonical, signature
+            )
+            if (!valid) continue
+            event.put("signatureVerified", true)
+            verified.put(event)
+            deviceTrustRuntime?.forgetAfterControlPlaneRemoval(targetId, true)
+        }
+        return JSONObject().put("available", true).put("events", verified)
+    }
+
+    fun acknowledgeDeviceRevocation(eventId: String): JSONObject {
+        require(eventId.matches(Regex("[A-Za-z0-9_-]{16,96}"))) { "Invalid revocation event ID" }
+        val (_, client) = activeSignedGroupControlPlane()
+        return client.acknowledgeDeviceRevocation(eventId)
+    }
+
+    fun createSignedRelayOffer(maxBytes: Long, legalPolicyVersion: String): JSONObject {
+        require(maxBytes in 1L..1_000_000_000_000L &&
+            legalPolicyVersion.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid relay offer terms" }
+        val (groupId, client) = activeSignedGroupControlPlane()
+        val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
+        val offerId = UUID.randomUUID().toString().replace("-", "")
+        val receiptId = UUID.randomUUID().toString().replace("-", "")
+        val consentedAt = System.currentTimeMillis()
+        val expiresAt = Math.addExact(consentedAt, 60L * 60L * 1000L)
+        val canonical = listOf(
+            "meshnet.relay.consent.v1", offerId, identity.nodeId, maxBytes.toString(),
+            expiresAt.toString(), legalPolicyVersion, receiptId, consentedAt.toString()
+        ).joinToString("|").toByteArray(Charsets.UTF_8)
+        val signature = identity.signDetachedBytes("meshnet.relay.consent.v1", canonical)
+        return client.createRelayOffer(groupId, offerId, maxBytes, expiresAt, legalPolicyVersion,
+            receiptId, consentedAt, signature)
+    }
+
+    fun withdrawSignedRelayOffer(offerIdInput: String): JSONObject {
+        val offerId = offerIdInput.trim()
+        require(offerId.matches(Regex("[A-Za-z0-9_-]{8,96}"))) { "Invalid relay offer ID" }
+        val (groupId, client) = activeSignedGroupControlPlane()
+        val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
+        val offers = client.listRelayOffers(groupId).optJSONArray("offers") ?: JSONArray()
+        val offer = (0 until offers.length()).mapNotNull { offers.optJSONObject(it) }
+            .firstOrNull { it.optString("offerId") == offerId }
+            ?: throw IllegalArgumentException("Active relay offer was not found")
+        val receiptId = offer.optString("consentReceiptId")
+        val withdrawnAt = System.currentTimeMillis()
+        val canonical = listOf(
+            "meshnet.relay.consent.withdraw.v1", offerId, identity.nodeId, receiptId, withdrawnAt.toString()
+        ).joinToString("|").toByteArray(Charsets.UTF_8)
+        val signature = identity.signDetachedBytes("meshnet.relay.consent.withdraw.v1", canonical)
+        return client.withdrawRelayOffer(groupId, offerId, receiptId, withdrawnAt, signature)
+    }
+
+    fun publishSignedGatewayCapacity(quotaBytes: Long): JSONObject {
+        require(quotaBytes in 1L..1_000_000_000_000L) { "Gateway capacity must be positive and bounded" }
+        val (groupId, client) = activeSignedGroupControlPlane()
+        val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
+        val rows = client.listGatewayCapacities(groupId).optJSONArray("capacities") ?: JSONArray()
+        val current = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+            .firstOrNull { it.optString("gatewayId") == identity.nodeId }
+        val assigned = current?.optLong("assignedBytes", 0L) ?: 0L
+        require(assigned <= quotaBytes) { "New quota cannot be lower than already reserved gateway bytes" }
+        val issuedAt = System.currentTimeMillis()
+        val expiresAt = Math.addExact(issuedAt, 10L * 60L * 1000L)
+        val canonical = listOf(
+            "meshnet.relay.gateway-capacity.v1", identity.nodeId, quotaBytes.toString(), assigned.toString(),
+            issuedAt.toString(), expiresAt.toString()
+        ).joinToString("|").toByteArray(Charsets.UTF_8)
+        val signature = identity.signDetachedBytes("meshnet.relay.gateway-capacity.v1", canonical)
+        return client.publishGatewayCapacity(groupId, quotaBytes, assigned, issuedAt, expiresAt, signature)
+    }
+
+    fun allocateSignedGatewayCapacity(transferId: String, totalBytes: Long): JSONObject {
+        require(transferId.matches(Regex("[A-Za-z0-9_-]{8,96}")) && totalBytes > 0L) {
+            "Invalid transfer ID or allocation byte count"
+        }
+        val (groupId, client) = activeSignedGroupControlPlane()
+        return client.allocateGatewayCapacity(groupId, transferId, totalBytes)
+    }
+
+    fun recordBilateralSettlementConsent(
+        orderId: String, buyerDeviceId: String, providerDeviceId: String,
+        amountBaseUnits: Long, evidenceHash: String
+    ): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
+        require(identity.nodeId == buyerDeviceId || identity.nodeId == providerDeviceId) {
+            "Only a buyer or provider device can sign settlement consent"
+        }
+        val createdAt = System.currentTimeMillis()
+        val canonical = listOf(
+            "meshnet.settlement.consent.v1", orderId, identity.nodeId,
+            amountBaseUnits.toString(), evidenceHash, createdAt.toString()
+        ).joinToString("|").toByteArray(Charsets.UTF_8)
+        val signature = identity.signDetachedBytes("meshnet.settlement.consent.v1", canonical)
+        return client.recordSettlementConsent(groupId, orderId, buyerDeviceId, providerDeviceId,
+            amountBaseUnits, evidenceHash, createdAt, signature)
+    }
+
+    fun recordSignedReceiverUsage(
+        sessionId: String, transferId: String, bytesAccepted: Long, bytesDelivered: Long
+    ): JSONObject {
+        require(sessionId.matches(Regex("[A-Za-z0-9_-]{16,64}")) &&
+            transferId.matches(Regex("[A-Za-z0-9_-]{8,96}")) &&
+            bytesAccepted >= 0L && bytesDelivered in 0L..bytesAccepted) { "Invalid receiver-usage receipt" }
+        val (groupId, client) = activeSignedGroupControlPlane()
+        val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
+        val canonical = listOf(
+            "meshnet.receiver-usage.v1", transferId, identity.nodeId, bytesAccepted.toString(),
+            bytesDelivered.toString(), sessionId
+        ).joinToString("|").toByteArray(Charsets.UTF_8)
+        val signature = identity.signDetachedBytes("meshnet.receiver-usage.v1", canonical)
+        return client.recordReceiverUsage(groupId, sessionId, transferId, bytesAccepted, bytesDelivered, signature)
+    }
+
+    fun settlementReconciliationJson(orderId: String): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        return client.settlementReconciliation(groupId, orderId)
+    }
+
+    fun settlementLedgerJson(orderId: String): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        return client.settlementLedger(groupId, orderId)
+    }
+
+    fun uploadEncryptedDisputeEvidence(
+        caseId: String, evidenceId: String, digest: String, ciphertextB64: String, visibleTo: List<String>
+    ): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        return client.createDisputeEvidence(groupId, caseId, evidenceId, digest, ciphertextB64, visibleTo)
+    }
+
+    fun accessEncryptedDisputeEvidence(
+        caseId: String, evidenceId: String, expiresAt: Long
+    ): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
+        val canonical = listOf(
+            "meshnet.dispute.evidence-acl.v1", evidenceId, identity.nodeId, expiresAt.toString(), caseId
+        ).joinToString("|").toByteArray(Charsets.UTF_8)
+        val signature = identity.signDetachedBytes("meshnet.dispute.evidence-acl.v1", canonical)
+        return client.accessDisputeEvidence(groupId, caseId, evidenceId, expiresAt, signature)
+    }
+
+    fun submitSignedDisputeAppeal(caseId: String, appealId: String, evidenceId: String, digest: String): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
+        val createdAt = System.currentTimeMillis()
+        val canonical = listOf(
+            "meshnet.dispute.appeal.v1", caseId, evidenceId, digest, identity.nodeId, createdAt.toString()
+        ).joinToString("|").toByteArray(Charsets.UTF_8)
+        val signature = identity.signDetachedBytes("meshnet.dispute.appeal.v1", canonical)
+        return client.submitDisputeAppeal(groupId, caseId, appealId, evidenceId, digest, createdAt, signature)
+    }
+
+    fun replaceTimedOutArbitrationRound(
+        caseId: String, expectedGeneration: Long, proposalId: String,
+        panel: List<String>, endsAtSeconds: Long
+    ): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        return client.replaceArbitrationRound(groupId, caseId, expectedGeneration, proposalId, panel, endsAtSeconds)
+    }
+
+    fun arbitrationRoundsJson(caseId: String): JSONObject {
+        val (groupId, client) = activeSignedGroupControlPlane()
+        return client.listArbitrationRounds(groupId, caseId)
+    }
+
     /** Adds a device only through the owner-authenticated control-plane membership endpoint. */
     fun addAuthoritativeGroupMember(deviceIdInput: String, roleInput: String): JSONObject {
         val deviceId = deviceIdInput.trim()
