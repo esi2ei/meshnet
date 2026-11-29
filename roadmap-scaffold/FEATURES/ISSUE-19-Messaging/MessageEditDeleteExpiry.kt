@@ -20,7 +20,7 @@ data class MessageMutation(
     companion object {
         const val DOMAIN = "meshnet.message.mutation.v1"
 
-        fun create(
+        internal fun create(
             identity: com.meshnet.app.MeshDeviceIdentity,
             groupId: String,
             messageId: String,
