@@ -450,6 +450,12 @@ class Handler(BaseHTTPRequestHandler):
                 after = int(urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("after", ["0"])[0])
                 if after < 0: raise ApiError(400, "invalid event cursor")
                 return self._respond(200, {"events": self._group_events(actor, match.group(1), after)})
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/settlements/([1-9A-HJ-NP-Za-km-z]{32,100})/reconciliation", path)
+            if match:
+                return self._respond(200, self._settlement_reconciliation(actor, match.group(1), match.group(2)))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/settlements/([1-9A-HJ-NP-Za-km-z]{32,100})/ledger", path)
+            if match:
+                return self._respond(200, self._settlement_ledger(actor, match.group(1), match.group(2)))
             match = re.fullmatch(r"/v1/settlements/([1-9A-HJ-NP-Za-km-z]{32,100})", path)
             if match:
                 return self._respond(200, self._settlement_status(actor, match.group(1)))
@@ -1545,14 +1551,14 @@ class Handler(BaseHTTPRequestHandler):
     def _pending_device_revocations(self, actor):
         with self.db.session() as conn:
             rows=self.db.fetchall(conn,
-                "SELECT e.event_id,e.owner_device_id,e.target_device_id,e.key_fingerprint,e.generation,e.created_at,e.signature_b64,d.public_key_b64 "
+                "SELECT e.event_id,e.owner_device_id,e.target_device_id,e.key_fingerprint,e.generation,e.created_at,e.signature_b64,e.required_recipients_json,d.public_key_b64 "
                 "FROM device_revocation_deliveries delivery JOIN device_revocation_events e ON e.event_id=delivery.event_id "
                 "JOIN devices d ON d.device_id=e.owner_device_id "
                 "WHERE delivery.recipient_device_id=? AND delivery.acknowledged_at IS NULL ORDER BY e.created_at,e.event_id LIMIT 100",
                 (actor,))
         result=[]
         for r in rows:
-            recipients=json.loads(self.db.fetchone(conn,"SELECT required_recipients_json FROM device_revocation_events WHERE event_id=?",(r["event_id"],))["required_recipients_json"]) if rows else []
+            recipients=json.loads(r["required_recipients_json"])
             canonical=("meshnet-device-revocation-v1\n"+r["target_device_id"]+"\n"+r["key_fingerprint"]+"\n"+
                 str(r["generation"])+"\n"+str(r["created_at"])+"\n"+"".join(x+"\n" for x in sorted(recipients))).encode()
             result.append({"eventId":r["event_id"],"ownerDeviceId":r["owner_device_id"],"ownerPublicKey":r["public_key_b64"],
