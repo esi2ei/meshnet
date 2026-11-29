@@ -762,6 +762,17 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         },expected=201)
         self.assertTrue(retry["idempotent"])
         self.assertEqual(retry["allocations"],allocation["allocations"])
+        # Capacity from an expired lease epoch is released for the next signed lease.
+        with api.DB.session(write=True) as conn:
+            api.DB.execute(conn,"UPDATE gateway_capacity_leases SET expires_at=? WHERE group_id=? AND gateway_device_id=?",
+                           (api.now_s()*1000-1,group,owner.device))
+        issued=int(time.time()*1000); expiry=issued+500000; quota=300
+        renewed_payload="|".join(("meshnet.relay.gateway-capacity.v1",owner.device,str(quota),"0",str(issued),str(expiry))).encode()
+        renewed=owner.request("POST",f"/v1/groups/{group}/gateway/capacity",{
+            "quotaBytes":quota,"assignedBytes":0,"issuedAt":issued,"expiresAt":expiry,
+            "signature":owner.sign_detached("meshnet.relay.gateway-capacity.v1",renewed_payload)
+        })
+        self.assertEqual(renewed["assignedBytes"],0)
 
     def test_bilateral_settlement_requires_matching_finalized_chain_event_for_ledger_confirmation(self):
         buyer,provider=SignedClient(self.base),SignedClient(self.base)
