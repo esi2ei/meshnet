@@ -427,6 +427,9 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/managers", path)
             if match:
                 return self._respond(200, self._manager_records(actor, match.group(1)))
+            match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/sybil-readiness", path)
+            if match:
+                return self._sybil_readiness(actor, match.group(1))
             match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/e2ee-readiness", path)
             if match:
                 return self._respond(200, self._e2ee_readiness(actor, match.group(1)))
@@ -880,13 +883,39 @@ class Handler(BaseHTTPRequestHandler):
         with self.db.session() as conn:
             require_member(self.db, conn, group_id, actor)
             rows = self.db.fetchall(conn,
-                "SELECT gm.device_id,gm.role,gm.joined_at,gm.joined_after_seq,d.public_key_b64 "
-                "FROM group_members gm JOIN devices d ON d.device_id=gm.device_id "
+                "SELECT gm.device_id,gm.role,gm.joined_at,gm.joined_after_seq,d.public_key_b64,r.root_device_id "
+                "FROM group_members gm JOIN devices d ON d.device_id=gm.device_id LEFT JOIN device_identity_roots r ON r.device_id=gm.device_id "
                 "WHERE gm.group_id=? AND gm.state='ACTIVE' AND d.state='ACTIVE' ORDER BY gm.device_id",
                 (group_id,))
         return [{"deviceId":row["device_id"],"role":row["role"],"joinedAt":row["joined_at"],
                  "joinedAfterSeq":int(row["joined_after_seq"] or 0),
-                 "publicKey":row["public_key_b64"]} for row in rows]
+                 "publicKey":row["public_key_b64"],"identityOwnerId":row["root_device_id"]} for row in rows]
+
+    def _sybil_readiness(self, actor, group_id):
+        with self.db.session() as conn:
+            require_member(self.db,conn,group_id,actor)
+            rows=self.db.fetchall(conn,
+                "SELECT gm.device_id,d.public_key_b64,r.root_device_id "
+                "FROM group_members gm JOIN devices d ON d.device_id=gm.device_id "
+                "LEFT JOIN device_identity_roots r ON r.device_id=gm.device_id "
+                "WHERE gm.group_id=? AND gm.state='ACTIVE' AND d.state='ACTIVE' ORDER BY gm.device_id",
+                (group_id,))
+        if not rows:
+            return {"available":False,"eligible":False,"reason":"empty_roster","identities":[]}
+        if any(not row["root_device_id"] for row in rows):
+            return {"available":False,"eligible":False,"reason":"unbound_device_identity","identities":[]}
+        owners={}
+        for row in rows:
+            owner=row["root_device_id"]
+            fingerprint=hashlib.sha256(b64u_decode(row["public_key_b64"])).hexdigest()
+            owners.setdefault(owner,[]).append({"deviceId":row["device_id"],"fingerprint":fingerprint})
+        violations=[owner for owner,devices in owners.items() if len(devices)>10]
+        return {"available":True,"eligible":not violations,"identityCount":len(owners),
+                "deviceCount":len(rows),"maxDevicesPerOwner":10,
+                "identities":[{"ownerDeviceId":owner,"devices":devices,"deviceCount":len(devices)}
+                              for owner,devices in sorted(owners.items())],
+                "violatingOwnerIds":sorted(violations),
+                "authority":"server-root-binding-backed-by-owner-signature-or-single-use-recovery"}
 
     def _e2ee_readiness(self, actor, group_id):
         """Expose readiness booleans only; public key material and private state remain separate."""
@@ -1107,6 +1136,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(supplied_parties,list) or len(set(supplied_parties))!=len(supplied_parties) or len(supplied_parties)>20:
                     raise ApiError(400,"casePartyIds must be a unique list of up to 20 device IDs")
                 case_parties=supplied_parties
+                if not case_parties:
+                    raise ApiError(400,"arbitration requires at least one named case party")
                 for party_id in case_parties:
                     if not isinstance(party_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}",party_id):
                         raise ApiError(400,"invalid case-party device ID")
@@ -1124,9 +1155,9 @@ class Handler(BaseHTTPRequestHandler):
                 "INSERT INTO proposals(proposal_id,group_id,kind,author_device_id,title,payload_hash,eligible_json,quorum_percent,ends_at,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,'OPEN',?)",
                 (proposal_id,group_id,kind,actor,title,payload_hash,json.dumps(eligible,separators=(",",":")),group["quorum_percent"],ends_at,now_s()))
             if kind=="ARBITRATION" and case_parties:
-                appeal_deadline=data.get("appealDeadline",ends_at+7*86400)
-                if type(appeal_deadline) is not int or appeal_deadline<ends_at or appeal_deadline>ends_at+30*86400:
-                    raise ApiError(400,"appeal deadline must be within 30 days after the arbitration vote deadline")
+                appeal_deadline=data.get("appealDeadline",ends_at*1000+7*86400*1000)
+                if type(appeal_deadline) is not int or appeal_deadline<ends_at*1000 or appeal_deadline>ends_at*1000+30*86400*1000:
+                    raise ApiError(400,"appeal deadline must be within 30 days after the arbitration vote deadline (milliseconds)")
                 absolute_quorum=max(1,(len(eligible)*int(group["quorum_percent"])+99)//100)
                 self.db.execute(conn,
                     "INSERT INTO dispute_cases(case_id,group_id,proposal_id,case_parties_json,appeal_deadline,current_round,generation,state,created_at) VALUES(?,?,?,?,?,1,1,'OPEN',?)",
@@ -1430,21 +1461,21 @@ class Handler(BaseHTTPRequestHandler):
             owned = self.db.fetchone(conn,
                 "SELECT COUNT(*) AS count FROM owner_device_approvals WHERE owner_device_id=? AND state='ACTIVE'",
                 (owner_root,))["count"]
-            if int(owned) >= 10:
+            if int(owned) >= 9:
                 raise ApiError(409, "owner device link limit reached; revoke an old linked device first")
             exists = self.db.fetchone(conn, "SELECT device_id FROM devices WHERE device_id=?", (device_id,))
             if exists:
                 raise ApiError(409, "recovery public key is already enrolled")
             self.db.execute(conn,
                 "INSERT INTO devices(device_id,public_key_b64,state,created_at,revoked_at) VALUES(?,?,'ACTIVE',?,NULL)",
-                (device_id, public_key_b64, current))
+                (device_id, public_key_b64, now_s()))
             fingerprint = hashlib.sha256(b64u_decode(public_key_b64)).hexdigest()
             self.db.execute(conn,
                 "INSERT INTO owner_device_approvals(owner_device_id,linked_device_id,key_fingerprint,generation,state,source,approval_signature_b64,created_at,updated_at) VALUES(?,?,?,1,'ACTIVE','RECOVERY_CODE',NULL,?,?)",
                 (owner_root, device_id, fingerprint, current, current))
             self.db.execute(conn,
                 "INSERT INTO device_identity_roots(device_id,root_device_id,created_at,updated_at) VALUES(?,?,?,?)",
-                (device_id,owner_root,current,current))
+                (device_id,owner_root,now_s(),now_s()))
             updated = self.db.execute(conn,
                 "UPDATE device_recovery_grants SET used_at=?,used_by_device_id=? WHERE recovery_id=? AND used_at IS NULL AND expires_at>?",
                 (current, device_id, recovery_id, current))
@@ -1478,7 +1509,7 @@ class Handler(BaseHTTPRequestHandler):
             if not verify_detached_device_signature(self.db, conn, actor, "meshnet.owner-device-approval.v1", canonical, signature):
                 raise ApiError(403, "owner device approval signature is invalid")
             prior = self.db.fetchone(conn,
-                "SELECT generation,state FROM owner_device_approvals WHERE owner_device_id=? AND linked_device_id=?",
+                "SELECT generation,state,created_at FROM owner_device_approvals WHERE owner_device_id=? AND linked_device_id=?",
                 (actor, target_id))
             expected_generation = int(prior["generation"]) + 1 if prior else 1
             if generation != expected_generation:
@@ -1486,7 +1517,7 @@ class Handler(BaseHTTPRequestHandler):
             count = self.db.fetchone(conn,
                 "SELECT COUNT(*) AS count FROM owner_device_approvals WHERE owner_device_id=? AND state='ACTIVE' AND linked_device_id<>?",
                 (actor, target_id))["count"]
-            if prior is None and int(count) >= 10:
+            if prior is None and int(count) >= 9:
                 raise ApiError(409, "maximum of ten linked devices per owner has been reached")
             target_root=self.db.fetchone(conn,"SELECT root_device_id FROM device_identity_roots WHERE device_id=?",(target_id,))
             if target_root and target_root["root_device_id"] not in (target_id,actor):
@@ -1499,9 +1530,9 @@ class Handler(BaseHTTPRequestHandler):
                 "INSERT INTO owner_device_approvals(owner_device_id,linked_device_id,key_fingerprint,generation,state,source,approval_signature_b64,created_at,updated_at) "
                 "VALUES(?,?,?,?,'ACTIVE','OWNER_SIGNATURE',?,?,?) "
                 "ON CONFLICT(owner_device_id,linked_device_id) DO UPDATE SET key_fingerprint=excluded.key_fingerprint,generation=excluded.generation,state='ACTIVE',source='OWNER_SIGNATURE',approval_signature_b64=excluded.approval_signature_b64,updated_at=excluded.updated_at",
-                (actor, target_id, fingerprint, generation, signature, current if prior is None else prior.get("created_at", current), current))
+                (actor, target_id, fingerprint, generation, signature, current if prior is None else int(prior["created_at"]), current))
         return {"ownerDeviceId": actor, "deviceId": target_id, "fingerprint": fingerprint,
-                "generation": generation, "state": "ACTIVE", "maxLinkedDevices": 10}
+                "generation": generation, "state": "ACTIVE", "maxLinkedDevices": 9}
 
     def _list_owned_devices(self, actor):
         with self.db.session() as conn:
@@ -1684,7 +1715,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400,"invalid gateway capacity values")
         if type(issued) is not int or type(expires) is not int or issued<=0 or expires<=now_ms() or expires-issued>600000:
             raise ApiError(400,"gateway capacity lease must expire within ten minutes")
-        if issued>now_ms()+CLOCK_SKEW_SECONDS or now_ms()-issued>600000:
+        if issued>now_ms()+CLOCK_SKEW_SECONDS*1000 or now_ms()-issued>600000:
             raise ApiError(400,"gateway capacity lease timestamp outside policy")
         canonical="|".join(("meshnet.relay.gateway-capacity.v1",actor,str(quota),str(assigned),str(issued),str(expires))).encode()
         with self.db.session(write=True) as conn:
@@ -1723,13 +1754,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400,"invalid relay transfer ID")
         if type(total) is not int or not 1 <= total <= 1_000_000_000_000:
             raise ApiError(400,"invalid relay transfer byte count")
-        now=now_s()
+        now=now_ms()
         with self.db.session(write=True) as conn:
             require_member(self.db,conn,group_id,actor)
             rows=self.db.fetchall(conn,
                 "SELECT gateway_device_id,quota_bytes,assigned_bytes,issued_at,expires_at FROM gateway_capacity_leases "
                 "WHERE group_id=? AND expires_at>? AND issued_at>=? ORDER BY gateway_device_id",
-                (group_id,now,now-600))
+                (group_id,now,now-600000))
             capacities=[{"gatewayId":r["gateway_device_id"],"remaining":int(r["quota_bytes"])-int(r["assigned_bytes"]),
                          "expiresAt":int(r["expires_at"])} for r in rows]
             if not capacities or sum(x["remaining"] for x in capacities)<total:
@@ -1871,8 +1902,8 @@ class Handler(BaseHTTPRequestHandler):
             if int(event["amount_base_units"])!=int(agreement["amount_base_units"]):
                 raise ApiError(409,"finalized chain amount does not match bilateral consent")
             rows=self.db.fetchall(conn,
-                "SELECT entry_id,owner_device_id,side,amount_base_units,state,sequence,chain_signature,confirmed_at FROM wallet_ledger_entries WHERE order_id=? ORDER BY side",
-                (order_id,))
+                "SELECT entry_id,owner_device_id,side,amount_base_units,state,sequence,chain_signature,confirmed_at FROM wallet_ledger_entries WHERE order_id=? AND owner_device_id IN (?,?) ORDER BY side",
+                (order_id,agreement["buyer_device_id"],agreement["provider_device_id"]))
         entries=[]
         for r in rows:
             amount=int(r["amount_base_units"])
