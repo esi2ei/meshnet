@@ -139,4 +139,28 @@ class MeshOfflineWalletStoreTest {
         }
     }
 
+    @Test
+    fun outgoingJournalRejectsPersistedMetadataThatDiffersFromSignedVoucher() {
+        val voucher = sender.createPayment(recipient.address(), 875L)
+        sender.recordOutgoing(voucher)
+
+        // Simulate local preference corruption/tampering without changing the original
+        // sender-signed voucher bytes. The next journal append must fail closed.
+        val preferences = context.getSharedPreferences(
+            "meshnet-offline-wallet-v1-$senderId", Context.MODE_PRIVATE
+        )
+        val rows = org.json.JSONArray(preferences.getString("outgoing_payment_history", "[]"))
+        rows.getJSONObject(0).put("recipient", "f".repeat(64))
+        assertTrue(preferences.edit().putString("outgoing_payment_history", rows.toString()).commit())
+
+        val nextVoucher = sender.createPayment(recipient.address(), 25L)
+        try {
+            sender.recordOutgoing(nextVoucher)
+            throw AssertionError("Expected corrupted signed-voucher metadata to be rejected")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("metadata"))
+        }
+    }
+
+
 }
