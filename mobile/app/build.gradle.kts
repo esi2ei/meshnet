@@ -3,8 +3,11 @@ import org.gradle.api.GradleException
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileSystemOperations
+import org.gradle.process.ExecOperations
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
@@ -17,6 +20,34 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+
+abstract class BuildNativeE2ee : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceDirectory: DirectoryProperty
+
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val buildScript: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    @TaskAction
+    fun buildLibraries() {
+        execOperations.exec {
+            workingDir(sourceDirectory.get().asFile)
+            commandLine(
+                "bash",
+                buildScript.get().asFile.absolutePath,
+                outputDirectory.get().asFile.absolutePath
+            )
+        }
+    }
+}
 
 abstract class PrepareRoadmapKotlinSources : DefaultTask() {
     @get:InputDirectory
@@ -73,14 +104,12 @@ abstract class BundleWebDashboard : DefaultTask() {
 val repositoryRoot = rootProject.projectDir.parentFile
 val bundledWebAssets = layout.buildDirectory.dir("generated/meshnet-web-assets")
 val nativeE2eeJniLibs = layout.buildDirectory.dir("generated/meshnet-jniLibs")
-val buildNativeE2ee = tasks.register<Exec>("buildMeshnetE2eeNative") {
+val buildNativeE2ee = tasks.register<BuildNativeE2ee>("buildMeshnetE2eeNative") {
     group = "build"
     description = "Build audited vodozemac Olm/Megolm JNI libraries for Android ABIs."
-    workingDir(repositoryRoot.resolve("mobile/native/meshnet-e2ee"))
-    commandLine("bash", repositoryRoot.resolve("mobile/native/scripts/build-android.sh").absolutePath,
-        nativeE2eeJniLibs.get().asFile.absolutePath)
-    inputs.files(fileTree(repositoryRoot.resolve("mobile/native/meshnet-e2ee")))
-    outputs.dir(nativeE2eeJniLibs)
+    sourceDirectory.set(repositoryRoot.resolve("mobile/native/meshnet-e2ee"))
+    buildScript.set(repositoryRoot.resolve("mobile/native/scripts/build-android.sh"))
+    outputDirectory.set(nativeE2eeJniLibs)
 }
 val npmExecutable = if (System.getProperty("os.name").lowercase().contains("windows")) "npm.cmd" else "npm"
 
@@ -198,7 +227,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    sourceSets.getByName("main").jniLibs.srcDir(nativeE2eeJniLibs)
 
     packaging {
         resources {
@@ -223,6 +251,9 @@ val roadmapAndroidTestSources = tasks.register<PrepareRoadmapKotlinSources>("pre
     includeTests.set(true)
 }
 androidComponents.onVariants { variant ->
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(
+        buildNativeE2ee, BuildNativeE2ee::outputDirectory
+    )
     variant.sources.kotlin?.addGeneratedSourceDirectory(
         roadmapMainSources, PrepareRoadmapKotlinSources::outputDirectory
     )
