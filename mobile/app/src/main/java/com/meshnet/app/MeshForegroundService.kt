@@ -180,7 +180,7 @@ class MeshForegroundService : Service() {
      * Callers must invoke its blocking methods from Dispatchers.IO / a worker thread.
      */
     @Synchronized
-    fun createControlPlaneClient(baseUrl: String, enrollmentToken: String? = null): MeshControlPlaneClient {
+    internal fun createControlPlaneClient(baseUrl: String, enrollmentToken: String? = null): MeshControlPlaneClient {
         val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
         nodeId = identity.nodeId
         return MeshControlPlaneClient(baseUrl, identity, enrollmentToken)
@@ -1181,7 +1181,7 @@ class MeshForegroundService : Service() {
      * This performs network I/O; call it from Dispatchers.IO, then construct the call on the UI flow.
      */
     @Synchronized
-    fun fetchTurnIceServers(baseUrl: String, groupId: String): List<MeshWebRtcVideoCall.IceServerConfig> {
+    internal fun fetchTurnIceServers(baseUrl: String, groupId: String): List<MeshWebRtcVideoCall.IceServerConfig> {
         val identity = deviceIdentity ?: MeshDeviceIdentity.loadOrCreate(this).also { deviceIdentity = it }
         nodeId = identity.nodeId
         val response = MeshControlPlaneClient(baseUrl, identity).turnCredentials(groupId)
@@ -1204,7 +1204,7 @@ class MeshForegroundService : Service() {
 
     /** Creates the media/signalling session after permissions and the short-lived ICE config are ready. */
     @Synchronized
-    fun createOneToOneVideoCall(
+    internal fun createOneToOneVideoCall(
         baseUrl: String,
         groupId: String,
         roomId: String,
@@ -1272,7 +1272,7 @@ class MeshForegroundService : Service() {
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
-            val cleared = runCatching { secretStore.clear() }.getOrDefault(false)
+            val cleared = runCatching { secretStore.clear(); true }.getOrDefault(false)
             if (!cleared) {
                 serviceSessionState = ServiceSessionState.STOPPED
                 emit("Saved credentials could not be safely reset; refusing to continue with a new group")
@@ -2092,7 +2092,7 @@ class MeshForegroundService : Service() {
         val exporter = com.meshnet.app.roadmap.DeviceExportAndRecovery(
             com.meshnet.app.roadmap.PassphraseAesGcmRecoveryBundleProtector()
         )
-        try {
+        return try {
             val unsigned = exporter.canonicalUnsigned(identity.nodeId, publicKeyBytes, now)
                 ?: throw SecurityException("Public device identity could not be canonicalized")
             val signature = identity.signDetachedBytes("meshnet-public-device-identity.v1", unsigned)
@@ -2317,10 +2317,11 @@ class MeshForegroundService : Service() {
         activeRouter.sendEphemeral("~L1A2|${item.id}|${item.size}|${item.revision}|${item.name}")
     }
 
-    private fun announceOfflineRevocation(item: MeshOfflineLibrary.Revocation) {
-        val activeRouter = router ?: return
-        activeRouter.sendMessage("~L1R|${item.id}")
-        activeRouter.sendEphemeral("~L1R2|${item.id}|${item.revision}|${item.revokedAt}")
+    private fun announceOfflineRevocation(item: MeshOfflineLibrary.Revocation): Boolean {
+        val activeRouter = router ?: return false
+        val messageSent = activeRouter.sendMessage("~L1R|${item.id}")
+        val ephemeralSent = activeRouter.sendEphemeral("~L1R2|${item.id}|${item.revision}|${item.revokedAt}")
+        return messageSent && ephemeralSent
     }
 
     private fun announceOfflineLibrary() {
@@ -2776,7 +2777,7 @@ class MeshForegroundService : Service() {
             plaintext = message.toByteArray(Charsets.UTF_8),
             expiresAt = System.currentTimeMillis() + 7L * 24L * 60L * 60L * 1000L
         )
-        when (result) {
+        return when (result) {
             com.meshnet.app.roadmap.GroupDeliveryServiceIntegration.SendResult.DISPATCHED -> {
                 emit("Experimental v7 group message durably queued; awaiting per-member receipts")
                 true
