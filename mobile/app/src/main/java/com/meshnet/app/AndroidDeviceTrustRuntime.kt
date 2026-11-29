@@ -50,10 +50,9 @@ internal class AndroidDeviceTrustRuntime(
             decoded.takeIf { it.isNotEmpty() && canonical == encodedPublicKey }
         }.getOrNull() ?: return false
         val fingerprint = FingerprintVerification.fingerprint(publicKey) ?: return false
-        val existing = approvals.get(deviceId)
-        if (existing?.state == com.meshnet.app.roadmap.DeviceTrustState.APPROVED &&
-            existing.keyFingerprint == fingerprint) return true
-
+        // Always require a fresh signature from the current owner identity, even when the
+        // same device/key is already cached. This prevents silently carrying approval across
+        // a group-owner identity change.
         val request = EnrollmentRequest(
             deviceId = deviceId,
             publicKey = publicKey,
