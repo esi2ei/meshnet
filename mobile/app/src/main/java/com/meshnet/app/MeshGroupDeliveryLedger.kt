@@ -235,7 +235,8 @@ internal class MeshGroupDeliveryLedger(context: Context) : AutoCloseable {
 
     @Synchronized
     fun createSnapshot(snapshot: MeshGroupDeliverySnapshot): Boolean {
-        require(snapshot.verify()) { "Invalid sender signature or recipient snapshot" }
+        // Invalid or out-of-window signed snapshots are rejected without mutating state.
+        if (!snapshot.verify()) return false
         val db = database
         db.beginTransaction()
         try {
