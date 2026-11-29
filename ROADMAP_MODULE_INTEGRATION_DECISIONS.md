@@ -67,10 +67,10 @@ MeshOneToOneVideoCall ──> VideoCallLifecycle (observational state only)
 
 These app-side connections reuse existing service/API/UI paths. The message-mutation and owner manager-lifecycle policies are now correctly represented as live application paths in the register; no new scaffold main source is added.
 
-## Why some source modules are deliberately not inserted into the live path (v26)
+## Remaining source modules and their real integration boundaries (v27)
 
 
-The 33 modules below remain `SOURCE_ADDED_NOT_PRODUCTION_WIRED` in the status register. This is intentional and individually reasoned; a module is not made “live” by adding a no-op reference or an unrelated constructor call. Some are alternative adapters superseded by a transactionally stronger active implementation. Others require infrastructure, identity authority, financial settlement, or legally valid consent that is absent from this offline bundle.
+The 31 modules below remain `SOURCE_ADDED_NOT_PRODUCTION_WIRED` in the status register. This is intentional and individually reasoned; a module is not made “live” by adding a no-op reference or an unrelated constructor call. Some are alternative adapters superseded by a transactionally stronger active implementation. Others require infrastructure, identity authority, financial settlement, or legally valid consent that is absent from this offline bundle.
 
 ### Superseded by an active adapter or transaction boundary
 
@@ -118,20 +118,28 @@ The 33 modules below remain `SOURCE_ADDED_NOT_PRODUCTION_WIRED` in the status re
 | `FEATURES/ISSUE-24-FairSettlement/DualSignatureExchange.kt` | Audited escrow and durable counterparty signature exchange/settlement authority. |
 | `FEATURES/ISSUE-24-FairSettlement/ReceiverPayloadAccounting.kt` | Payment-grade receiver attestation tied to a trusted relay session and order. |
 | `FEATURES/ISSUE-24-FairSettlement/WalletSettlementReconciliation.kt` | App now exposes a read-only query for an order's finalized event through the signed control plane and optional indexer. The arithmetic reconciliation object is not yet invoked against a global debit/credit ledger; no Devnet deployment, watcher runtime or audited reconciliation is claimed. |
-| `FEATURES/ISSUE-25-OfflineWallet/DoubleSpendReconciliation.kt` | Shared authoritative ledger; peer-local de-duplication cannot establish global uniqueness. |
+
 | `FEATURES/ISSUE-25-OfflineWallet/PendingConfirmedReversedLedger.kt` | Authoritative chain/clearing-house finality adapter; local vouchers remain non-monetary records. |
 | `FEATURES/ISSUE-26-Arbitration/ArbitratorEligibilityAndSelection.kt` | Connected to the authenticated ACTIVE owner/manager/arbitrator roster for deterministic odd 3–21 member panels; case-party IDs are excluded and the proposing device must be in the frozen panel. | No independent conflict-of-interest or reputation oracle; selection is role-based and the final vote is not a binding legal ruling. |
 | `FEATURES/ISSUE-26-Arbitration/EvidencePrivacyAndAppeal.kt` | Private case-evidence vault and verified party/moderator ACL. |
 | `FEATURES/ISSUE-26-Arbitration/QuorumTimeoutAndReplacement.kt` | Replicated arbitration-round protocol and trusted voter set; current votes are advisory signals only. |
 | `P1/PAY-01/wallet/ClusterMintConfirmation.kt` | Reserved for an SPL-token instruction path. The current native SOL flow must not use a token-mint allow-list. |
 
-## v26 continued control-plane and settlement connections (2026-11-29)
+### Local offline-wallet reconciliation connected in v27
+
+- `MeshOfflineWalletStore.recordOutgoing` now adapts every persisted outgoing voucher and the candidate voucher into `SpendClaim` records, preserving the exact canonical bytes signed by the sender.
+- Before writing a new row, the app re-verifies each voucher's ECDSA signature against its embedded P-256 key, checks that the key hashes to the wallet address, and compares persisted row metadata against the signed payload.
+- `DoubleSpendReconciliation` now treats a reused nonce with a different recipient or asset as a conflict, not merely a duplicate with matching sender/amount.
+- This is a local journal-integrity and replay/conflict check. It cannot detect the same voucher spent on another disconnected device, create a global balance, or turn `MESH-LOCAL-UNIT` receipts into money. Those limits remain explicit in the source and UI contract.
+- Added Android instrumentation coverage for altered stored voucher metadata and module tests for same-nonce recipient conflict and identical replay classification. These tests are added to the branch but are not yet CI-verified.
+
+## v26 control-plane connections and v27 offline-wallet integration (2026-11-30)
 
 - `MeshForegroundService` now owns a dedicated single-thread control-plane executor, separate from the Olm/Megolm maintenance executor. The native bridge and `PhoneWorkspace` connect `MeshControlPlaneClient` proposal create/list/vote operations. Requests are signed with the enrolled P-256 device identity; the server freezes the ACTIVE voter snapshot, stores votes immutably, and returns only the requesting member's own `my_vote` field. A result such as `APPROVED` records the proposal outcome only; it does not execute role changes, payments, legal rulings or other side effects.
 - The group owner can set/disable the existing optional gateway's daily quota through the same signed control plane and explicitly request a one-use short-lived bearer credential. Credentials stay in the in-memory service status and are removed after expiry or any quota change. The Android client validates endpoint, port, expiry, cap and the server's descriptive HTTP CONNECT protocol string. The backend remains a restricted TCP 80/443 web proxy; it is not connected as a TUN/VPN transport, UDP relay or general NAT.
 - The Wallet view can query a finalized order event by Base58 order PDA through the signed control plane. This is read-only status from the optional Solana indexer; it does not send funds, establish a global balance, reconcile all counterparties or convert the offline local-unit ledger into money.
 - `my_vote` is returned only for the authenticated requester; the API does not expose an individual voter roster in the proposal-list response. Quota reconfiguration clears any previously displayed in-memory bearer token. A mismatch between the backend's descriptive protocol string and the client validator was found during source review and corrected to the actual HTTP CONNECT/TCP 80/443 contract.
-- The 72/104 source-wiring count now includes the signed opt-in E2EE edit/delete path and owner-signed manager lifecycle UI. The 32 source-only roadmap modules remain deliberately uncounted as complete; owner role changes, full arbitration case authority, multi-gateway split scheduling, payment-grade receiver attestation and global wallet reconciliation remain open.
+- The 73/104 source-wiring count includes the signed opt-in E2EE edit/delete path, owner-signed manager lifecycle UI, and the local outgoing-voucher adapter for `DoubleSpendReconciliation`. The remaining 31 source-only modules are either superseded by stronger active adapters or still require the external prerequisites listed above; owner device lifecycle, full arbitration case authority, multi-gateway split scheduling, payment-grade receiver attestation and global wallet reconciliation remain open.
 
 ## v25 source changes recorded (historical)
 
@@ -147,6 +155,6 @@ The 33 modules below remain `SOURCE_ADDED_NOT_PRODUCTION_WIRED` in the status re
 
 ## Count and validation boundary
 
-The synchronized root and nested registers contain **240** unique work-product records and retain **151/151** original roadmap slots. The roadmap scaffold contains **104 Kotlin main sources** and **64 Kotlin test sources**. The source-wiring register marks **72/104** main-source modules as live, runtime-adapter wired, experimental or release-gated; **32/104** remain source-only. Two pre-existing, fully wired modules—E2EE edit/delete and owner-signed manager lifecycle—are now correctly classified. These paths do not imply that every feature is complete, authoritative or production-ready.
+The synchronized root and nested registers contain **240** unique work-product records and retain **151/151** original roadmap slots. The roadmap scaffold contains **104 Kotlin main sources** and **64 Kotlin test sources**. The source-wiring register marks **73/104** main-source modules as live, runtime-adapter wired, experimental or release-gated; **31/104** remain source-only. Two pre-existing, fully wired modules—E2EE edit/delete and owner-signed manager lifecycle—are now correctly classified. These paths do not imply that every feature is complete, authoritative or production-ready.
 
 **No v26 tests, source validators, compiles or builds were run**, per the user's explicit instruction. v25 validation results are historical only. Android/Gradle and device instrumentation, Rust/JNI/Anchor, production web build, external owner/moderator/arbitrator authority, public gateway deployment, billing/settlement rails, global consensus, and independent security/financial audits remain external acceptance gates.
