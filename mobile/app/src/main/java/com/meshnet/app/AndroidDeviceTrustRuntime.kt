@@ -10,13 +10,12 @@ import com.meshnet.app.roadmap.FileDeviceTrustPersistence
 import com.meshnet.app.roadmap.FingerprintVerification
 import com.meshnet.app.roadmap.OwnerApprovalVerifier
 import com.meshnet.app.roadmap.RoadmapPrimitives
-import com.meshnet.app.roadmap.DeviceRevocationSigner
 
 /**
  * Owner-device local cache for control-plane-approved group devices.
  *
  * The control plane remains authoritative for membership. This cache stores a second,
- * owner-signed local record under the group's encrypted SQLite/Keystore blob namespace;
+ * owner-signature-verified approval state under the group's encrypted SQLite/Keystore blob namespace;
  * it is not a cross-peer registry and does not establish human/account identity.
  */
 internal class AndroidDeviceTrustRuntime(
@@ -24,10 +23,9 @@ internal class AndroidDeviceTrustRuntime(
     private val ownerIdentity: MeshDeviceIdentity,
     blobs: AtomicBlobPersistence
 ) {
-    private val persistence = FileDeviceTrustPersistence(
-        blobs,
-        DeviceRevocationSigner { domain, payload -> ownerIdentity.signDetachedBytes(domain, payload) }
-    )
+    // Device-global revocation is intentionally not wired here. Group removal clears only
+    // this local approval cache; the distributed DeviceRevocation outbox remains a separate gate.
+    private val persistence = FileDeviceTrustPersistence(blobs, revocationSigner = null)
     private val approvals = DeviceApprovalStore(persistence)
 
     init {
