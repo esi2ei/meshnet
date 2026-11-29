@@ -1286,6 +1286,241 @@ class Handler(BaseHTTPRequestHandler):
         result["amount_base_units"]=str(result["amount_base_units"])
         return result
 
+
+    def _create_recovery_grant(self, actor, data):
+        recovery_id = data.get("recoveryId")
+        salt_b64 = data.get("salt")
+        derived_b64 = data.get("derivedHash")
+        iterations = data.get("iterations")
+        expires_at = data.get("expiresAt")
+        signature = data.get("signature")
+        current = now_s()
+        if not isinstance(recovery_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,96}", recovery_id):
+            raise ApiError(400, "invalid recoveryId")
+        if type(iterations) is not int or not 210_000 <= iterations <= 2_000_000:
+            raise ApiError(400, "recovery PBKDF2 iteration count is outside policy")
+        if type(expires_at) is not int or not current + 60 <= expires_at <= current + 86400:
+            raise ApiError(400, "recovery grant expiry must be 60 seconds to 24 hours")
+        try:
+            salt = b64u_decode(salt_b64); derived = b64u_decode(derived_b64)
+        except Exception:
+            raise ApiError(400, "invalid recovery verifier encoding")
+        if not 16 <= len(salt) <= 64 or len(derived) != 32 or b64u(salt) != salt_b64 or b64u(derived) != derived_b64:
+            raise ApiError(400, "invalid recovery verifier shape")
+        canonical = "\n".join(("meshnet.device.recovery.grant.v1", actor, recovery_id, salt_b64,
+            derived_b64, str(iterations), str(expires_at))).encode()
+        with self.db.session(write=True) as conn:
+            if not verify_detached_device_signature(self.db, conn, actor, "meshnet.device.recovery.grant.v1", canonical, signature):
+                raise ApiError(403, "recovery grant is not signed by the active owner device")
+            # One outstanding verifier per owner; creating a new code invalidates the previous unused one.
+            self.db.execute(conn,
+                "UPDATE device_recovery_grants SET expires_at=? WHERE owner_device_id=? AND used_at IS NULL AND expires_at>?",
+                (current, actor, current))
+            self.db.execute(conn,
+                "INSERT INTO device_recovery_grants(recovery_id,owner_device_id,salt_b64,derived_hash_b64,iterations,expires_at,created_at) VALUES(?,?,?,?,?,?,?)",
+                (recovery_id, actor, salt_b64, derived_b64, iterations, expires_at, current))
+        return {"recoveryId": recovery_id, "expiresAt": expires_at, "singleUse": True,
+                "scope": "device-reenrollment-only", "restoresGroupMembership": False}
+
+    def _redeem_recovery_grant(self, raw):
+        data = self._json(raw)
+        recovery_id = data.get("recoveryId"); code = data.get("code")
+        device_id = data.get("deviceId"); public_key_b64 = data.get("publicKey")
+        if not isinstance(recovery_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,96}", recovery_id):
+            raise ApiError(400, "invalid recoveryId")
+        if not isinstance(code, str) or not 32 <= len(code) <= 128 or not re.fullmatch(r"[A-Za-z0-9_-]+", code):
+            raise ApiError(400, "recovery code must be a high-entropy base64url secret")
+        try:
+            key, derived_id = p256_public_key(public_key_b64)
+        except Exception:
+            raise ApiError(400, "invalid recovery device public key")
+        if derived_id != device_id:
+            raise ApiError(400, "device ID does not match the recovery public key")
+        current = now_s()
+        with self.db.session(write=True) as conn:
+            grant = self.db.fetchone(conn, "SELECT * FROM device_recovery_grants WHERE recovery_id=?", (recovery_id,))
+            if not grant or grant["used_at"] is not None or int(grant["expires_at"]) <= current:
+                raise ApiError(401, "recovery grant is missing, expired or already used")
+            if grant["owner_device_id"] == device_id:
+                raise ApiError(400, "recovery device must have a new identity")
+            try:
+                salt = b64u_decode(grant["salt_b64"])
+                expected = b64u_decode(grant["derived_hash_b64"])
+                actual = hashlib.pbkdf2_hmac("sha256", code.encode("ascii"), salt, int(grant["iterations"]), dklen=32)
+            except Exception:
+                raise ApiError(401, "recovery verifier is corrupt")
+            if not hmac.compare_digest(actual, expected):
+                raise ApiError(401, "recovery code is invalid")
+            owned = self.db.fetchone(conn,
+                "SELECT COUNT(*) AS count FROM owner_device_approvals WHERE owner_device_id=? AND state='ACTIVE'",
+                (grant["owner_device_id"],))["count"]
+            if int(owned) >= 10:
+                raise ApiError(409, "owner device link limit reached; revoke an old linked device first")
+            exists = self.db.fetchone(conn, "SELECT device_id FROM devices WHERE device_id=?", (device_id,))
+            if exists:
+                raise ApiError(409, "recovery public key is already enrolled")
+            self.db.execute(conn,
+                "INSERT INTO devices(device_id,public_key_b64,state,created_at,revoked_at) VALUES(?,?,'ACTIVE',?,NULL)",
+                (device_id, public_key_b64, current))
+            fingerprint = hashlib.sha256(b64u_decode(public_key_b64)).hexdigest()
+            self.db.execute(conn,
+                "INSERT INTO owner_device_approvals(owner_device_id,linked_device_id,key_fingerprint,generation,state,source,approval_signature_b64,created_at,updated_at) VALUES(?,?,?,1,'ACTIVE','RECOVERY_CODE',NULL,?,?)",
+                (grant["owner_device_id"], device_id, fingerprint, current, current))
+            updated = self.db.execute(conn,
+                "UPDATE device_recovery_grants SET used_at=?,used_by_device_id=? WHERE recovery_id=? AND used_at IS NULL AND expires_at>?",
+                (current, device_id, recovery_id, current))
+            if updated.rowcount != 1:
+                raise ApiError(409, "recovery grant was consumed concurrently")
+        return {"deviceId": device_id, "ownerDeviceId": grant["owner_device_id"],
+                "state": "ACTIVE", "recoveryLinked": True, "groupMembershipRestored": False}
+
+    def _approve_owned_device(self, actor, target_id, data):
+        fingerprint = data.get("fingerprint"); generation = data.get("generation")
+        created_at = data.get("createdAt"); signature = data.get("signature")
+        if not isinstance(fingerprint, str) or not re.fullmatch(r"[a-f0-9]{64}", fingerprint):
+            raise ApiError(400, "invalid device fingerprint")
+        if type(generation) is not int or generation < 1 or type(created_at) is not int or created_at <= 0:
+            raise ApiError(400, "invalid owner device approval generation/timestamp")
+        current = now_s()
+        if abs(current - created_at) > CLOCK_SKEW_SECONDS:
+            raise ApiError(400, "owner device approval timestamp outside allowed window")
+        canonical = "\n".join(("meshnet.owner-device-approval.v1", actor, target_id, fingerprint,
+            str(generation), str(created_at))).encode()
+        with self.db.session(write=True) as conn:
+            target = self.db.fetchone(conn, "SELECT public_key_b64,state FROM devices WHERE device_id=?", (target_id,))
+            if not target or target["state"] != "ACTIVE":
+                raise ApiError(404, "linked device is not enrolled and active")
+            actual_fp = hashlib.sha256(b64u_decode(target["public_key_b64"])).hexdigest()
+            if not hmac.compare_digest(actual_fp, fingerprint):
+                raise ApiError(403, "linked device fingerprint does not match its enrolled key")
+            if not verify_detached_device_signature(self.db, conn, actor, "meshnet.owner-device-approval.v1", canonical, signature):
+                raise ApiError(403, "owner device approval signature is invalid")
+            prior = self.db.fetchone(conn,
+                "SELECT generation,state FROM owner_device_approvals WHERE owner_device_id=? AND linked_device_id=?",
+                (actor, target_id))
+            expected_generation = int(prior["generation"]) + 1 if prior else 1
+            if generation != expected_generation:
+                raise ApiError(409, "owner device approval generation conflict", {"expectedGeneration": expected_generation})
+            count = self.db.fetchone(conn,
+                "SELECT COUNT(*) AS count FROM owner_device_approvals WHERE owner_device_id=? AND state='ACTIVE' AND linked_device_id<>?",
+                (actor, target_id))["count"]
+            if prior is None and int(count) >= 10:
+                raise ApiError(409, "maximum of ten linked devices per owner has been reached")
+            self.db.execute(conn,
+                "INSERT INTO owner_device_approvals(owner_device_id,linked_device_id,key_fingerprint,generation,state,source,approval_signature_b64,created_at,updated_at) "
+                "VALUES(?,?,?,?,'ACTIVE','OWNER_SIGNATURE',?,?,?) "
+                "ON CONFLICT(owner_device_id,linked_device_id) DO UPDATE SET key_fingerprint=excluded.key_fingerprint,generation=excluded.generation,state='ACTIVE',source='OWNER_SIGNATURE',approval_signature_b64=excluded.approval_signature_b64,updated_at=excluded.updated_at",
+                (actor, target_id, fingerprint, generation, signature, current if prior is None else prior.get("created_at", current), current))
+        return {"ownerDeviceId": actor, "deviceId": target_id, "fingerprint": fingerprint,
+                "generation": generation, "state": "ACTIVE", "maxLinkedDevices": 10}
+
+    def _list_owned_devices(self, actor):
+        with self.db.session() as conn:
+            rows = self.db.fetchall(conn,
+                "SELECT a.linked_device_id,a.key_fingerprint,a.generation,a.source,a.created_at,a.updated_at,d.public_key_b64,d.state AS device_state "
+                "FROM owner_device_approvals a JOIN devices d ON d.device_id=a.linked_device_id "
+                "WHERE a.owner_device_id=? AND a.state='ACTIVE' ORDER BY a.linked_device_id", (actor,))
+        return [{"deviceId":r["linked_device_id"],"fingerprint":r["key_fingerprint"],"generation":int(r["generation"]),
+                 "source":r["source"],"createdAt":int(r["created_at"]),"updatedAt":int(r["updated_at"]),
+                 "publicKey":r["public_key_b64"],"deviceState":r["device_state"]} for r in rows]
+
+    def _revocation_recipients(self, conn, target_id):
+        rows = self.db.fetchall(conn,
+            "SELECT DISTINCT recipient.device_id FROM group_members target "
+            "JOIN group_members recipient ON recipient.group_id=target.group_id "
+            "WHERE target.device_id=? AND target.state='ACTIVE' AND recipient.state='ACTIVE' AND recipient.device_id<>? "
+            "ORDER BY recipient.device_id", (target_id,target_id))
+        return [r["device_id"] for r in rows]
+
+    def _preview_owned_device_revocation(self, actor, target_id):
+        with self.db.session() as conn:
+            approval = self.db.fetchone(conn,
+                "SELECT key_fingerprint,generation FROM owner_device_approvals WHERE owner_device_id=? AND linked_device_id=? AND state='ACTIVE'",
+                (actor,target_id))
+            if not approval:
+                raise ApiError(403, "device is not linked to this owner")
+            recipients = self._revocation_recipients(conn,target_id)
+        return {"deviceId":target_id,"fingerprint":approval["key_fingerprint"],
+                "generation":int(approval["generation"])+1,"recipients":recipients,
+                "eventDomain":"meshnet-device-revocation-v1"}
+
+    def _revoke_owned_device(self, actor, target_id, data):
+        event_id = data.get("eventId"); generation = data.get("generation")
+        created_at = data.get("createdAt"); recipients = data.get("recipients")
+        signature = data.get("signature")
+        if not isinstance(event_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,96}",event_id):
+            raise ApiError(400,"invalid revocation event ID")
+        if type(generation) is not int or type(created_at) is not int or created_at <= 0:
+            raise ApiError(400,"invalid revocation generation/timestamp")
+        if not isinstance(recipients,list) or len(recipients)>256 or len(set(recipients))!=len(recipients):
+            raise ApiError(400,"invalid required revocation recipient list")
+        current=now_s()
+        if abs(current-created_at)>CLOCK_SKEW_SECONDS:
+            raise ApiError(400,"revocation timestamp outside allowed window")
+        with self.db.session(write=True) as conn:
+            approval=self.db.fetchone(conn,
+                "SELECT key_fingerprint,generation,state FROM owner_device_approvals WHERE owner_device_id=? AND linked_device_id=?",
+                (actor,target_id))
+            if not approval or approval["state"]!="ACTIVE":
+                raise ApiError(403,"device is not actively linked to this owner")
+            if generation!=int(approval["generation"])+1:
+                raise ApiError(409,"revocation generation conflict",{"expectedGeneration":int(approval["generation"])+1})
+            actual_recipients=self._revocation_recipients(conn,target_id)
+            if recipients!=actual_recipients:
+                raise ApiError(409,"revocation recipient snapshot changed",{"recipients":actual_recipients})
+            canonical=("meshnet-device-revocation-v1\n"+target_id+"\n"+approval["key_fingerprint"]+"\n"+
+                str(generation)+"\n"+str(created_at)+"\n"+"".join(x+"\n" for x in sorted(recipients))).encode()
+            if not verify_detached_device_signature(self.db,conn,actor,"meshnet-device-revocation-v1",canonical,signature):
+                raise ApiError(403,"device revocation owner signature is invalid")
+            target=self.db.fetchone(conn,"SELECT state FROM devices WHERE device_id=?",(target_id,))
+            if not target or target["state"]!="ACTIVE":
+                raise ApiError(409,"target device is already inactive")
+            self.db.execute(conn,
+                "INSERT INTO device_revocation_events(event_id,owner_device_id,target_device_id,key_fingerprint,generation,created_at,signature_b64,required_recipients_json) VALUES(?,?,?,?,?,?,?,?)",
+                (event_id,actor,target_id,approval["key_fingerprint"],generation,created_at,signature,json.dumps(recipients,separators=(",",":"))))
+            for recipient in recipients:
+                self.db.execute(conn,
+                    "INSERT INTO device_revocation_deliveries(event_id,recipient_device_id,acknowledged_at) VALUES(?,?,NULL)",
+                    (event_id,recipient))
+            self.db.execute(conn,"UPDATE devices SET state='REVOKED',revoked_at=? WHERE device_id=? AND state='ACTIVE'",(current,target_id))
+            self.db.execute(conn,"UPDATE group_members SET state='REVOKED',revoked_at=? WHERE device_id=? AND state='ACTIVE'",(current,target_id))
+            self.db.execute(conn,
+                "UPDATE owner_device_approvals SET state='REVOKED',generation=?,updated_at=? WHERE linked_device_id=? AND state='ACTIVE'",
+                (generation,current,target_id))
+        return {"eventId":event_id,"deviceId":target_id,"generation":generation,"state":"REVOKED",
+                "requiredRecipients":recipients,"deliveryPending":len(recipients)}
+
+    def _pending_device_revocations(self, actor):
+        with self.db.session() as conn:
+            rows=self.db.fetchall(conn,
+                "SELECT e.event_id,e.owner_device_id,e.target_device_id,e.key_fingerprint,e.generation,e.created_at,e.signature_b64,d.public_key_b64 "
+                "FROM device_revocation_deliveries delivery JOIN device_revocation_events e ON e.event_id=delivery.event_id "
+                "JOIN devices d ON d.device_id=e.owner_device_id "
+                "WHERE delivery.recipient_device_id=? AND delivery.acknowledged_at IS NULL ORDER BY e.created_at,e.event_id LIMIT 100",
+                (actor,))
+        result=[]
+        for r in rows:
+            recipients=json.loads(self.db.fetchone(conn,"SELECT required_recipients_json FROM device_revocation_events WHERE event_id=?",(r["event_id"],))["required_recipients_json"]) if rows else []
+            canonical=("meshnet-device-revocation-v1\n"+r["target_device_id"]+"\n"+r["key_fingerprint"]+"\n"+
+                str(r["generation"])+"\n"+str(r["created_at"])+"\n"+"".join(x+"\n" for x in sorted(recipients))).encode()
+            result.append({"eventId":r["event_id"],"ownerDeviceId":r["owner_device_id"],"ownerPublicKey":r["public_key_b64"],
+                "deviceId":r["target_device_id"],"fingerprint":r["key_fingerprint"],"generation":int(r["generation"]),
+                "createdAt":int(r["created_at"]),"recipients":recipients,"signature":r["signature_b64"],
+                "canonicalPayload":b64u(canonical)})
+        return result
+
+    def _ack_device_revocation(self, actor, event_id):
+        with self.db.session(write=True) as conn:
+            row=self.db.fetchone(conn,
+                "SELECT acknowledged_at FROM device_revocation_deliveries WHERE event_id=? AND recipient_device_id=?",
+                (event_id,actor))
+            if not row:
+                raise ApiError(403,"device is not a required revocation recipient")
+            self.db.execute(conn,
+                "UPDATE device_revocation_deliveries SET acknowledged_at=COALESCE(acknowledged_at,?) WHERE event_id=? AND recipient_device_id=?",
+                (now_s(),event_id,actor))
+        return {"eventId":event_id,"acknowledged":True}
+
     def _turn_credentials(self, actor, group_id):
         with self.db.session() as conn: require_member(self.db,conn,group_id,actor)
         secret=os.environ.get("MESHNET_TURN_SHARED_SECRET","")
