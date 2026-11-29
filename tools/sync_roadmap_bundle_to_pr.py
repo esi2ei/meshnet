@@ -50,7 +50,7 @@ def main() -> None:
     data = archive.read_bytes()
     existing_tree = api("GET", f"/repos/{owner}/{name}/git/trees/{parent['tree']['sha']}?recursive=1", token)
     current = next((item for item in existing_tree.get("tree", []) if item.get("path") == "roadmap-scaffold.zip"), None)
-    expected_blob_sha = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\\0" + data).hexdigest()
+    expected_blob_sha = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
     if current and current.get("sha") == expected_blob_sha:
         print("PASS: roadmap ZIP already matches the PR branch")
         return
