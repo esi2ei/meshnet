@@ -765,10 +765,13 @@ class Handler(BaseHTTPRequestHandler):
         with self.db.session() as conn:
             require_member(self.db, conn, group_id, actor)
             rows = self.db.fetchall(conn,
-                "SELECT device_id,role,joined_at,joined_after_seq FROM group_members WHERE group_id=? AND state='ACTIVE' ORDER BY device_id",
+                "SELECT gm.device_id,gm.role,gm.joined_at,gm.joined_after_seq,d.public_key_b64 "
+                "FROM group_members gm JOIN devices d ON d.device_id=gm.device_id "
+                "WHERE gm.group_id=? AND gm.state='ACTIVE' AND d.state='ACTIVE' ORDER BY gm.device_id",
                 (group_id,))
         return [{"deviceId":row["device_id"],"role":row["role"],"joinedAt":row["joined_at"],
-                 "joinedAfterSeq":int(row["joined_after_seq"] or 0)} for row in rows]
+                 "joinedAfterSeq":int(row["joined_after_seq"] or 0),
+                 "publicKey":row["public_key_b64"]} for row in rows]
 
     def _e2ee_readiness(self, actor, group_id):
         """Expose readiness booleans only; public key material and private state remain separate."""
