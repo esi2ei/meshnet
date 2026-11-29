@@ -166,9 +166,9 @@ class MeshOfflineLibraryTest {
 
     @Test fun failedCatalogueCommitRollsBackMemoryAndRemovesUnindexedPublishedBlob() {
         val failCommit = AtomicBoolean(false)
-        val failingLibrary = MeshOfflineLibrary(context, groupId) {
+        val failingLibrary = MeshOfflineLibrary(context, groupId, beforePersist = {
             if (failCommit.get()) throw IOException("injected catalogue write failure")
-        }
+        })
         failCommit.set(true)
         val expectedId = MessageDigest.getInstance("SHA-256").digest(source.readBytes())
             .joinToString("") { "%02x".format(it) }
@@ -186,9 +186,9 @@ class MeshOfflineLibraryTest {
         val id = "8".repeat(64)
         assertTrue(library.observeRemote("node_remote", id, 64, "remote.txt"))
         val failCommit = AtomicBoolean(false)
-        val failingLibrary = MeshOfflineLibrary(context, groupId) {
+        val failingLibrary = MeshOfflineLibrary(context, groupId, beforePersist = {
             if (failCommit.get()) throw IOException("injected catalogue write failure")
-        }
+        })
         assertNotNull(failingLibrary.remoteItem(id))
         failCommit.set(true)
 
@@ -206,9 +206,9 @@ class MeshOfflineLibraryTest {
         assertTrue(library.markPending(id))
 
         val failCommit = AtomicBoolean(false)
-        val failingLibrary = MeshOfflineLibrary(context, groupId) {
+        val failingLibrary = MeshOfflineLibrary(context, groupId, beforePersist = {
             if (failCommit.get()) throw IOException("injected catalogue write failure")
-        }
+        })
         failCommit.set(true)
         assertThrows(IOException::class.java) { failingLibrary.completeDownload(id, source) }
 
