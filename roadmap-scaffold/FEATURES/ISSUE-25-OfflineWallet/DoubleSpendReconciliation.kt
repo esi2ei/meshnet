@@ -75,10 +75,16 @@ class DoubleSpendReconciliation {
                 SpendClaimResolution(nonce, SpendClaimStatus.INVALID, null)
             }
         }
+        // Derive closed timestamp bounds without subtracting attacker-controlled future values.
+        // Direct (createdAt - now) can overflow for Long.MAX_VALUE and incorrectly accept a far-future claim.
+        val earliestAcceptedAt = (now - maxClaimAgeMs).coerceAtLeast(1L)
+        val latestAcceptedAt = if (now > Long.MAX_VALUE - MAX_CLOCK_SKEW_MS) {
+            Long.MAX_VALUE
+        } else {
+            now + MAX_CLOCK_SKEW_MS
+        }
         val verifiedClaims = claims.map { claim ->
-            val timestampValid = claim.createdAt > 0L &&
-                (claim.createdAt <= now || claim.createdAt - now <= MAX_CLOCK_SKEW_MS) &&
-                (claim.createdAt >= now || now - claim.createdAt <= maxClaimAgeMs)
+            val timestampValid = claim.createdAt in earliestAcceptedAt..latestAcceptedAt
             val voucherBindingPresent = claim.recipientId.isNotEmpty() || claim.asset.isNotEmpty() || claim.signedPayload.isNotEmpty()
             val voucherBindingValid = !voucherBindingPresent ||
                 (RoadmapPrimitives.isSha256(claim.recipientId) &&

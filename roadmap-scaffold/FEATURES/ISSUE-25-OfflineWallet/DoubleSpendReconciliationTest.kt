@@ -51,4 +51,28 @@ class DoubleSpendReconciliationTest {
         )
         assertEquals(SpendClaimStatus.DUPLICATE_REPLAY, result.single().status)
     }
+
+    @Test
+    fun farFutureTimestampCannotBypassClockSkewCheckThroughLongOverflow() {
+        val now = 1_800_000_000_000L
+        val claim = SpendClaim(
+            nonce = "voucher_nonce_future",
+            walletId = "a".repeat(64),
+            amount = 125L,
+            createdAt = Long.MAX_VALUE,
+            signatureVerified = false,
+            signature = ByteArray(64) { 3 },
+            recipientId = "b".repeat(64),
+            asset = "MESH-LOCAL-UNIT",
+            signedPayload = byteArrayOf(3)
+        )
+        val result = DoubleSpendReconciliation().resolveVerified(
+            claims = listOf(claim),
+            now = now,
+            maxClaimAgeMs = Long.MAX_VALUE,
+            verifier = SpendClaimSignatureVerifier { _, _, _ -> true }
+        )
+        assertEquals(1, result.size)
+        assertEquals(SpendClaimStatus.INVALID, result.single().status)
+    }
 }
