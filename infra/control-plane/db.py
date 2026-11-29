@@ -98,6 +98,10 @@ class Database:
                     "INSERT INTO group_manager_records(group_id,manager_device_id,generation,state,suspended_at,updated_at) "
                     "SELECT group_id,device_id,0,'ACTIVE',NULL,joined_at FROM group_members WHERE role='manager' AND state='ACTIVE' "
                     "ON CONFLICT(group_id,manager_device_id) DO NOTHING")
+                self.execute(migration_conn,
+                    "INSERT INTO device_identity_roots(device_id,root_device_id,created_at,updated_at) "
+                    "SELECT d.device_id,d.device_id,d.created_at,d.created_at FROM devices d "
+                    "ON CONFLICT(device_id) DO NOTHING")
         else:
             migration_conn = self._connect()
             try:
@@ -113,6 +117,10 @@ class Database:
                 migration_conn.execute(
                     "INSERT OR IGNORE INTO group_manager_records(group_id,manager_device_id,generation,state,suspended_at,updated_at) "
                     "SELECT group_id,device_id,0,'ACTIVE',NULL,joined_at FROM group_members WHERE role='manager' AND state='ACTIVE'"
+                )
+                migration_conn.execute(
+                    "INSERT OR IGNORE INTO device_identity_roots(device_id,root_device_id,created_at,updated_at) "
+                    "SELECT d.device_id,d.device_id,d.created_at,d.created_at FROM devices d"
                 )
             finally:
                 migration_conn.close()
