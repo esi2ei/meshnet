@@ -20,7 +20,7 @@ internal class MeshOneToOneVideoCall(
     roomId: String,
     private val isCaller: Boolean,
     iceServers: List<MeshWebRtcVideoCall.IceServerConfig>,
-    listener: Listener,
+    private val listener: Listener,
 ) : AutoCloseable {
     interface Listener {
         fun onState(state: PeerConnection.PeerConnectionState)
