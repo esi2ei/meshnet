@@ -514,7 +514,11 @@ export default function PhoneWorkspace() {
                 : 'More sections'
             }
             aria-current={['group', 'wallet', 'settings', 'activity'].includes(activeTab) ? 'page' : undefined}
-            onClick={() => setMoreMenuOpen((open) => !open)}
+            onClick={() => {
+              const nextOpen = !moreMenuOpenRef.current;
+              moreMenuOpenRef.current = nextOpen;
+              setMoreMenuOpen(nextOpen);
+            }}
             className={'mn-nav-item mn-more-button ' + (['group', 'wallet', 'settings', 'activity'].includes(activeTab) ? 'is-active' : '')}
           >
             <MoreHorizontal aria-hidden="true" />
