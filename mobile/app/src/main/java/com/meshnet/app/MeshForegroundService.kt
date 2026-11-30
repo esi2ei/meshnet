@@ -1299,7 +1299,7 @@ class MeshForegroundService : Service() {
             try {
                 val client = MeshControlPlaneClient(baseUrl, identity)
                 val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
-                coordinator.initializeAndPublishPrekeys(client)
+                coordinator.initializeAndPublishPrekeys(client, allowActivationAfterForget = true)
                 val readiness = client.e2eeReadiness(groupId)
                 val ready = readiness.optInt("readyCount", 0)
                 val total = readiness.optInt("memberCount", 0)
