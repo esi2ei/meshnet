@@ -173,7 +173,15 @@ class MeshForegroundService : Service() {
         )
         offlineLibrary.items().filter { it.pending }.forEach { pendingOfflineDownloadIds.add(it.id) }
         walletEnvelopePreferences = getSharedPreferences(WALLET_ENVELOPE_PREFERENCES, MODE_PRIVATE)
-        restorePendingOfflinePayments()
+        runCatching { restorePendingOfflinePayments() }.onFailure { error ->
+            // Keep the validated in-memory restore and let later wallet activity retry persistence.
+            // Do not emit a notification before the notification channel has been created.
+            android.util.Log.e(
+                "MeshForegroundService",
+                "Pending offline payment state could not be rewritten during startup",
+                error
+            )
+        }
         createNotificationChannel()
     }
 
