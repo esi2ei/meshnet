@@ -17,6 +17,8 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.provider.Settings
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -96,6 +98,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashDiagnostics()
         walletAuthStore = MeshWalletAuthorizationStore(applicationContext)
         offlineWalletStore = MeshOfflineWalletStore(applicationContext)
         receivedFileAccess = MeshFileTransfer(
@@ -120,7 +123,13 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        bound = bindService(Intent(this, MeshForegroundService::class.java), connection, BIND_AUTO_CREATE)
+        // Do not create MeshForegroundService merely because the launcher was opened.
+        // Attach only when the user has already started it; explicit mesh start binds with BIND_AUTO_CREATE.
+        bound = runCatching {
+            bindService(Intent(this, MeshForegroundService::class.java), connection, 0)
+        }.onFailure { error ->
+            append("Mesh service connection failed: ${error.message ?: error.javaClass.simpleName}")
+        }.getOrDefault(false)
     }
 
     private fun render() {
@@ -198,6 +207,25 @@ class MainActivity : Activity() {
                         append("Local dashboard load failed: ${error?.description ?: "unknown WebView error"}")
                     }
                 }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    val wasActiveView = webView === view
+                    if (wasActiveView) webView = null
+                    runCatching {
+                        view.stopLoading()
+                        view.removeJavascriptInterface("MeshNetNative")
+                        (view.parent as? ViewGroup)?.removeView(view)
+                        view.destroy()
+                    }.onFailure { error ->
+                        android.util.Log.e("MeshNet", "Could not dispose the failed WebView renderer", error)
+                    }
+                    if (wasActiveView && !isFinishing && !isDestroyed) {
+                        runOnUiThread {
+                            runCatching { render() }.onFailure { error -> showDashboardFailure(error) }
+                        }
+                    }
+                    return true
+                }
             }
         }
         webView = localWebView
@@ -216,6 +244,49 @@ class MainActivity : Activity() {
         }
         setContentView(localWebView)
         localWebView.loadUrl("https://appassets.androidplatform.net/assets/web/index.html")
+    }
+
+    private fun installCrashDiagnostics() {
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val report = buildString {
+                    append("MeshNet crash report\\n")
+                    append("timeMillis=").append(System.currentTimeMillis()).append('\\n')
+                    append("thread=").append(thread.name).append('\\n')
+                    append(android.util.Log.getStackTraceString(error))
+                }
+                File(filesDir, CRASH_REPORT_FILE).writeText(report.takeLast(MAX_CRASH_REPORT_CHARS))
+            }.onFailure { writeError ->
+                android.util.Log.e("MeshNet", "Could not persist crash report", writeError)
+            }
+            if (previousHandler != null) previousHandler.uncaughtException(thread, error)
+            else android.os.Process.killProcess(android.os.Process.myPid())
+        }
+    }
+
+    private fun showDashboardFailure(error: Throwable) {
+        val message = TextView(this).apply {
+            setTextColor(android.graphics.Color.WHITE)
+            textSize = 16f
+            setPadding(32, 48, 32, 48)
+            text = "MeshNet could not restore its local screen.\\n\\n${error.message ?: error.javaClass.simpleName}\\n\\nReopen the app and check Settings → Crash diagnostics."
+        }
+        setContentView(message)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        val current = webView
+        if (current == null) {
+            super.onBackPressed()
+            return
+        }
+        current.evaluateJavascript(
+            "(window.MeshNetUI && typeof window.MeshNetUI.onSystemBackPressed === 'function' && window.MeshNetUI.onSystemBackPressed() === true)"
+        ) { handled ->
+            if (handled != "true") super.onBackPressed()
+        }
     }
 
     private fun startOfflineVpnService() {
@@ -363,6 +434,40 @@ class MainActivity : Activity() {
     inner class MeshNetBridge {
         @JavascriptInterface
         fun getRuntimeStatus(): String = runtimeStatusJson()
+
+        @JavascriptInterface
+        fun getLastCrashReport(): String = runCatching {
+            File(filesDir, CRASH_REPORT_FILE).takeIf { it.isFile }?.readText()?.takeLast(MAX_CRASH_REPORT_CHARS).orEmpty()
+        }.getOrDefault("")
+
+        @JavascriptInterface
+        fun copyLastCrashReport(): Boolean = runOnMainBlocking {
+            val report = getLastCrashReport()
+            if (report.isBlank()) return@runOnMainBlocking false
+            runCatching {
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("MeshNet crash report", report))
+                toast("Crash report copied. Share it only with someone helping diagnose the app.")
+                true
+            }.getOrDefault(false)
+        } ?: false
+
+        @JavascriptInterface
+        fun clearLastCrashReport(): Boolean = runCatching {
+            val report = File(filesDir, CRASH_REPORT_FILE)
+            !report.exists() || report.delete()
+        }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun openAndroidAppSettings() {
+            runOnUiThread {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:$packageName")
+                    })
+                }.onFailure { error -> toast(error.message ?: "Unable to open Android app settings") }
+            }
+        }
 
         /** A WebView call can request, but cannot silently authorize, a privileged native operation. */
         private fun requireNativeConfirmation(
@@ -1877,6 +1982,8 @@ class MainActivity : Activity() {
 
     companion object {
         private const val KEY_ONLINE_INTEGRATIONS = "online_integrations_enabled"
+        private const val CRASH_REPORT_FILE = "meshnet-last-crash.txt"
+        private const val MAX_CRASH_REPORT_CHARS = 24000
         private const val REQUEST_PERMISSIONS = 4102
         private const val REQUEST_FILE = 4103
         private const val REQUEST_PUBLISH_CONTENT = 4108
