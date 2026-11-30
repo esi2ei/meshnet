@@ -244,6 +244,7 @@ class MeshFileTransfer(
             onEvent("No outgoing file transfer is currently active")
             return false
         }
+        val privateContent = active.any { (id, _) -> id in activePrivateSends }
         active.forEach { (id, thread) ->
             runCatching {
                 val destination = activeSendDestinations[id]
@@ -258,7 +259,7 @@ class MeshFileTransfer(
         }
         reportEvent(
             "Cancellation requested for ${active.size} outgoing file transfer(s)",
-            privateContent = active.any { (id, _) -> id in activePrivateSends }
+            privateContent = privateContent
         )
         return true
     }
