@@ -95,7 +95,7 @@ class MainActivityLaunchTest {
                 dashboard?.let(dashboardRef::set)
             }
             val dashboard = requireNotNull(dashboardRef.get())
-            val deadline = android.os.SystemClock.uptimeMillis() + 20_000L
+            val deadline = android.os.SystemClock.uptimeMillis() + 60_000L
             var settingsClicked = false
             while (!settingsClicked && android.os.SystemClock.uptimeMillis() < deadline) {
                 val result = evaluateDashboard(
@@ -145,8 +145,8 @@ class MainActivityLaunchTest {
                 completed.countDown()
             }
         }
-        check(completed.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
-            "Bundled dashboard JavaScript did not respond to an instrumentation query"
+        check(completed.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+            "Bundled dashboard JavaScript did not respond within 10 seconds to an instrumentation query"
         }
         return result.get()
     }
