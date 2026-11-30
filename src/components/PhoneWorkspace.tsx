@@ -615,7 +615,7 @@ export default function PhoneWorkspace() {
       </div>
 
 <div hidden={activeTab !== 'group'}>
-      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: configure end-to-end encrypted group messaging</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-3">
           <div className="text-sm font-semibold text-white"><ShieldCheck className="mr-2 inline h-4 w-4 text-cyan-300" /> End-to-end encrypted group messaging</div>
           <span className={`rounded-lg border px-2 py-1 text-xs font-semibold ${runtime.e2eeStatus.enabled ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-200' : runtime.e2eeStatus.state === 'BLOCKED' || runtime.e2eeStatus.state === 'DEGRADED' ? 'border-rose-500/30 bg-rose-500/5 text-rose-200' : 'border-amber-500/30 bg-amber-500/5 text-amber-100'}`}>{runtime.e2eeStatus.enabled ? 'E2EE ON' : runtime.e2eeStatus.state}</span>
@@ -647,7 +647,7 @@ export default function PhoneWorkspace() {
           </button>
           <p className="text-xs leading-relaxed text-slate-400">{runtime.globalBridgeStatus.detail} · {runtime.globalBridgeStatus.pendingCount} pending</p>
         </div>
-      <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: local signed governance journal</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-white"><Users className="h-4 w-4 text-cyan-400" /> Signed group governance journal</div>
         <p className="text-xs leading-relaxed text-slate-400">Proposals, votes, reports, appeals, arbitration signals and endorsements are signed by the device key, sent through the authenticated group overlay and stored in the group-scoped encrypted journal. Rebroadcast is best-effort; the journal does not yet have per-member delivery acknowledgements.</p>
         <label className="block text-xs text-slate-400" htmlFor="policy-kind">Record type</label>
@@ -664,7 +664,7 @@ export default function PhoneWorkspace() {
           if (sent) { setPolicyPayload(''); refresh(); }
         }}>Sign and store record</button>
         <p className="text-xs leading-relaxed text-amber-100/80">This is a signed replicated event log, not global consensus: it cannot change owner/manager/member roles or finalize arbitration. Reports and appeals should include evidence hashes only, not private files, passwords, seed phrases or keys.</p>
-      </section>
+      </section></div></details>
       <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: group proposals and voting</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Server-recorded signed group proposals</h3>
@@ -1750,7 +1750,7 @@ export default function PhoneWorkspace() {
         <button className="mt-3 text-xs text-cyan-300 underline underline-offset-4" onClick={refresh}>Refresh device status</button>
       </div>
       </div>
-    </section>
+    </section></div></details>
   );
 }
 
