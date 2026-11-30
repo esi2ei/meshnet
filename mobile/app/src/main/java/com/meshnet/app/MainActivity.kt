@@ -2039,10 +2039,22 @@ class MainActivity : Activity() {
         // Let the local dashboard return from a secondary section to Home first.
         // If Home is already selected (or React has not initialized), preserve Android's
         // normal Back behavior and finish the Activity without stopping the mesh service.
+        val handler = android.os.Handler(Looper.getMainLooper())
+        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val timeout = Runnable {
+            if (completed.compareAndSet(false, true) && !isFinishing && !isDestroyed) {
+                // A frozen WebView must never trap the Android Back key indefinitely.
+                super.onBackPressed()
+            }
+        }
+        handler.postDelayed(timeout, SYSTEM_BACK_FALLBACK_DELAY_MS)
         current.evaluateJavascript(
             "(window.MeshNetUI && typeof window.MeshNetUI.onSystemBackPressed === 'function' && window.MeshNetUI.onSystemBackPressed() === true)"
         ) { handled ->
-            if (handled != "true" && !isFinishing && !isDestroyed) super.onBackPressed()
+            if (completed.compareAndSet(false, true)) {
+                handler.removeCallbacks(timeout)
+                if (handled != "true" && !isFinishing && !isDestroyed) super.onBackPressed()
+            }
         }
     }
 
