@@ -235,4 +235,17 @@ class MeshServiceContractTest {
         assertEquals(event, MeshServiceNotificationText.forEvent(event))
     }
 
+    @Test
+    fun republishingAnExistingPrivateFileUsesGenericNotificationText() {
+        val event = "Published offline content to the mesh: confidential-note.pdf (4096 bytes)"
+
+        val notificationText = MeshServiceNotificationText.forEvent(
+            event,
+            containsPrivateContent = true
+        )
+
+        assertEquals(MeshServiceNotificationText.PRIVATE_GROUP_ACTIVITY, notificationText)
+        assertFalse(notificationText.contains("confidential-note.pdf"))
+    }
+
 }
