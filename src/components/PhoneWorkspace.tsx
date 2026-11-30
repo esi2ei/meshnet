@@ -278,6 +278,7 @@ const primaryClass = 'inline-flex min-h-11 items-center justify-center gap-2 rou
 export default function PhoneWorkspace() {
   const [runtime, setRuntime] = useState(initialStatus);
   const [activeTab, setActiveTab] = useState<'home' | 'settings' | 'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity'>('home');
+  const activeTabRef = useRef(activeTab);
   const [passphrase, setPassphrase] = useState('');
   const [e2eeControlPlaneUrl, setE2eeControlPlaneUrl] = useState('');
   const e2eeUrlInitialized = useRef(false);
@@ -351,6 +352,10 @@ export default function PhoneWorkspace() {
   const [arbitrationRounds, setArbitrationRounds] = useState<Array<{ round: number; state: string; quorum: number; yes: number; no: number; missing: number; generation: number }>>([]);
   const native = typeof window !== 'undefined' ? window.MeshNetNative : undefined;
 
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
   const refresh = () => {
     try {
       if (window.MeshNetNative) {
@@ -377,6 +382,13 @@ export default function PhoneWorkspace() {
           refresh();
         }
         if (event.message) setLastEvent(event.message);
+      },
+      onSystemBackPressed: () => {
+        if (activeTabRef.current !== 'home') {
+          setActiveTab('home');
+          return true;
+        }
+        return false;
       },
     };
     refresh();
@@ -626,12 +638,14 @@ export default function PhoneWorkspace() {
         <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
           <h3 className="text-sm font-semibold text-white">What each section is for</h3>
           <div className="grid gap-3 sm:grid-cols-2">
+            <div><div className="text-sm font-medium text-teal-100">Home</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Return to the getting-started steps, device readiness and common tasks.</p></div>
             <div><div className="text-sm font-medium text-teal-100">Network</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Start and stop your nearby-device mesh, choose radio connections and set up the private IP network.</p></div>
             <div><div className="text-sm font-medium text-teal-100">Messages</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Send direct or group messages, transfer files and use voice features.</p></div>
             <div><div className="text-sm font-medium text-teal-100">Group & safety</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Review group membership, device trust and optional security or governance controls.</p></div>
             <div><div className="text-sm font-medium text-teal-100">Library</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Keep files on this device, discover shared content or grant a verified member access.</p></div>
             <div><div className="text-sm font-medium text-teal-100">Wallet</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Use local-unit vouchers and spending limits. These are not real money or bank transfers.</p></div>
             <div><div className="text-sm font-medium text-teal-100">Activity</div><p className="mt-1 text-xs leading-relaxed text-slate-400">See the latest result from an action and native Android service events.</p></div>
+            <div><div className="text-sm font-medium text-teal-100">Settings</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Review permissions, online access, security choices and device recovery.</p></div>
           </div>
           <details className="rounded-lg border border-slate-800 bg-slate-950 p-3">
             <summary className="cursor-pointer text-sm font-medium text-slate-200">What do the technical terms mean?</summary>
