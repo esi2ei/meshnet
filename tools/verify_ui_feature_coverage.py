@@ -134,21 +134,26 @@ if not re.search(r"\.meshnet-control\s+summary\s*\{[^}]*min-height:\s*48px", sty
     fail("Dashboard disclosure summaries must retain 48 px minimum touch targets")
 
 
-# Keep the everyday journey visible without removing advanced controls.
+# Keep the everyday journey task-oriented without removing advanced controls.
 if "useState<'home' |" not in workspace or "('home')" not in workspace:
-    fail("The guided Home screen must be the default control-center view")
-for required_copy in (
-    "Getting started",
-    "Open network setup",
-    "What each section is for",
-    "Latest action:",
-    "What do the technical terms mean?",
-    "Android APK required",
+    fail("Home must remain the default control-center view")
+for required_marker in (
+    "YOUR MESH, AT A GLANCE",
+    "Set up your mesh",
+    "Quick actions",
+    "Connection status",
+    "How MeshNet works",
+    "mn-shortcut-grid",
+    "mn-readiness-grid",
+    "LATEST UPDATE",
+    "Android app required",
     "Message acknowledged on this device",
     "File transfer cancellation requested",
 ):
-    if required_copy not in workspace:
-        fail(f"Guided UI copy is missing: {required_copy}")
+    if required_marker not in workspace:
+        fail(f"Task-oriented Home/dashboard marker is missing: {required_marker}")
+if "mn-home-hero" not in workspace or "mn-help-disclosure" not in workspace:
+    fail("The Home screen must keep a clear primary action and a collapsed contextual explanation")
 if "This is a local voucher wallet" not in workspace:
     fail("The wallet must distinguish provisional local vouchers from real money")
 if "Live mesh topology and technical diagnostics" not in app:
@@ -392,10 +397,16 @@ for disclosure in (
 ):
     if disclosure not in workspace:
         fail(f"Advanced feature grouping is missing: {disclosure}")
-if "grid-cols-2 gap-1" not in workspace or "sm:grid-cols-4" not in workspace or "xl:grid-cols-8" not in workspace:
-    fail("All eight primary destinations must be visible in responsive phone, tablet and expanded grids")
-if len(declared_tabs) != 8 or "settings" not in declared_tabs:
-    fail("The eight primary destinations, including Settings, must be present")
+if 'aria-label="Main sections"' not in workspace or "className=\"mn-nav\"" not in workspace or "className=\"mn-more-menu\"" not in workspace:
+    fail("Primary navigation and the accessible More menu must both be present")
+if len(declared_tabs) != 8 or "settings" not in declared_tabs or "group" not in declared_tabs:
+    fail("All eight destinations, including Settings and Group & safety, must remain available")
+for secondary in ("Group & safety", "Wallet", "Settings", "Activity"):
+    if f"label: '{secondary}'" not in workspace:
+        fail(f"The More menu is missing the {secondary} destination")
+for primary in ("Home", "Messages", "Network", "Files"):
+    if f"label: '{primary}'" not in workspace:
+        fail(f"Primary navigation is missing the {primary} destination")
 if "onSystemBackPressed?: () => boolean;" not in workspace or "onSystemBackPressed: () => {" not in workspace:
     fail("The React workspace must expose a typed system-Back callback for secondary navigation")
 if "activeTabRef.current !== 'home'" not in workspace:
@@ -404,9 +415,9 @@ if "override fun onBackPressed()" not in activity or "window.MeshNetUI.onSystemB
     fail("The Android Activity must delegate system Back to the bundled dashboard before finishing")
 if "SYSTEM_BACK_FALLBACK_DELAY_MS = 750L" not in activity or "handler.removeCallbacks(timeout)" not in activity:
     fail("A stalled WebView must not trap Android system Back indefinitely")
-for section in ("Home", "Settings", "Network", "Messages", "Group & safety", "Library", "Wallet", "Activity"):
-    if f'<div><div className="text-sm font-medium text-teal-100">{section}</div>' not in workspace:
-        fail(f"The Home overview must explain the {section} destination")
+for section_id in ("home", "settings", "network", "messages", "group", "library", "wallet", "activity"):
+    if section_id not in nav_ids or section_id not in rendered_panels:
+        fail(f"The {section_id} destination must remain discoverable and retain its rendered panel")
 if workspace.count("runtime.e2eeInbox.map") != 1 or workspace.find("Received encrypted messages") < workspace.find("Queue encrypted message") or workspace.find("Received encrypted messages") > workspace.find("Destination-aware routing"):
     fail("The decrypted inbox must be displayed in the Messages section, next to the composer")
 for optional_panel in (
