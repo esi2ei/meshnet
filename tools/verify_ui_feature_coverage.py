@@ -269,6 +269,17 @@ if "if (storesInitialized) stopMesh()" not in service or "if (storesInitialized)
     fail("Service stop/destroy paths must not dereference persistent stores before lazy initialization")
 if "initializeLocalStores()" not in start_command[:start_command.find("ServiceLifecyclePolicy.canStartForeground")]:
     fail("Credential removal must initialize local stores before attempting cleanup")
+if "MeshE2eeStateStore(applicationContext).clearAll()" not in service:
+    fail("Forget credentials must delete the encrypted Olm/Megolm state vault, not only the legacy queue")
+if "e2eeStateCleared && e2eePreferencesCleared" not in service:
+    fail("Credential removal success must depend on encrypted E2EE state and opt-in preference cleanup")
+state_store = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshE2eeStateStore.kt").read_text(encoding="utf-8")
+for e2ee_guard in ("KEY_FORGOTTEN", "KEY_GENERATION", "lifecycleGeneration", "activateAfterExplicitOptIn"):
+    if e2ee_guard not in state_store:
+        fail(f"Encrypted E2EE state lifecycle must prevent stale coordinator writes: {e2ee_guard}")
+vault = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshE2eeVault.kt").read_text(encoding="utf-8")
+if "hasPersistedStateArtifacts()" not in vault or 'File(stateFile.path + ".bak")' not in vault:
+    fail("E2EE state removal must verify AtomicFile recovery artifacts are gone before reactivation")
 library = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshOfflineLibrary.kt").read_text(encoding="utf-8")
 if 'Recovered library index could not be persisted; keeping verified in-memory entries' not in library:
     fail("An offline-library index repair write failure must not discard verified loaded entries or abort startup")
