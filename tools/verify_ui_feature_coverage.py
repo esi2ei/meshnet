@@ -201,6 +201,22 @@ for rejection in (
     position = start_command.find(rejection)
     if position >= 0 and "stopForeground(STOP_FOREGROUND_REMOVE)" not in start_command[position:position + 500]:
         fail(f"Foreground startup rejection must remove its notification: {rejection}")
+mesh_start = service.find("private fun startMesh(passphrase: String)")
+mesh_try = service.find("try {\n            // The content catalogue, blobs, pending downloads and revocation tombstones are", mesh_start)
+mesh_failure = service.find('android.util.Log.e("MeshForegroundService", "Group startup initialization failed"', mesh_try)
+if min(mesh_start, mesh_try, mesh_failure) < 0:
+    fail("Group startup initialization must have an explicit failure boundary")
+mesh_startup = service[mesh_try:mesh_failure]
+for required_startup in (
+    "offlineLibrary = MeshOfflineLibrary(",
+    "membershipStore.append(localJoin)",
+    "router = MeshRouter(",
+    "transport = MeshBleTransport(",
+):
+    if required_startup not in mesh_startup:
+        fail(f"Group startup recovery boundary does not include {required_startup}")
+if "runCatching { stopMesh() }.onFailure" not in service[mesh_failure:mesh_failure + 600]:
+    fail("Partial group startup failures must attempt cleanup without allowing cleanup failure to crash the host process")
 library = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshOfflineLibrary.kt").read_text(encoding="utf-8")
 if 'Recovered library index could not be persisted; keeping verified in-memory entries' not in library:
     fail("An offline-library index repair write failure must not discard verified loaded entries or abort startup")
