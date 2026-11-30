@@ -1604,6 +1604,18 @@ class MeshForegroundService : Service() {
             if (action == ACTION_FORGET_CREDENTIALS) {
                 // Attempt every local cleanup independently: a failing secure-preference
                 // deletion must not prevent the queue or membership database from being erased.
+                val e2eeStateCleared = runCatching {
+                    // This durable generation fence blocks old coordinator instances from
+                    // recreating private pickles/ratchets after the vault is deleted.
+                    MeshE2eeStateStore(applicationContext).clearAll()
+                }.onFailure { emit("Could not clear encrypted Olm/Megolm account, session and inbox state: ${it.message}") }
+                    .isSuccess
+                val e2eePreferencesCleared = runCatching {
+                    getSharedPreferences(E2EE_PREFERENCES, MODE_PRIVATE).edit().clear().commit()
+                }.getOrDefault(false)
+                e2eeCoordinator = null
+                e2eeStateLabel = "DISABLED"
+                e2eeStateDetail = "E2EE state was explicitly forgotten on this device"
                 val secretCleared = runCatching { secretStore.clear() }
                     .onFailure { emit("Could not clear saved group credentials: ${it.message}") }
                     .isSuccess
@@ -1619,8 +1631,9 @@ class MeshForegroundService : Service() {
                 }.getOrDefault(false)
                 offlineLibrary = MeshOfflineLibrary(this, MeshOfflineLibrary.UNASSIGNED_GROUP_ID)
                 pendingOfflineDownloadIds.clear()
-                emit(if (secretCleared && queueCleared && membershipCleared && libraryCleared && featurePreferencesCleared) {
-                    "Saved group credentials, local message queue, delivery evidence, membership history and offline-library data deleted"
+                emit(if (secretCleared && queueCleared && membershipCleared && libraryCleared &&
+                    featurePreferencesCleared && e2eeStateCleared && e2eePreferencesCleared) {
+                    "Saved group credentials, encrypted E2EE vault and keys, local message queue, delivery evidence, membership history and offline-library data deleted"
                 } else {
                     "Credential forgetting is incomplete; see preceding errors and retry before reusing this device"
                 })
