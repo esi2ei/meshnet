@@ -61,11 +61,11 @@ def extract_braced_block(source: str, marker: str, label: str) -> str:
 runtime_type = extract_braced_block(
     workspace, "type NativeRuntimeStatus =", "NativeRuntimeStatus"
 )
-runtime_fields = set(re.findall(r"^  ([A-Za-z_]\\w*)\\??\\s*:", runtime_type, re.M))
+runtime_fields = set(re.findall(r"^  ([A-Za-z_]\w*)\??\s*:", runtime_type, re.M))
 initial_status = extract_braced_block(
     workspace, "const initialStatus: NativeRuntimeStatus =", "initialStatus"
 )
-initial_fields = set(re.findall(r"^  ([A-Za-z_]\\w*)\\s*:", initial_status, re.M))
+initial_fields = set(re.findall(r"^  ([A-Za-z_]\w*)\s*:", initial_status, re.M))
 if runtime_fields != initial_fields:
     fail(
         "NativeRuntimeStatus/browser initial-state mismatch: "
@@ -80,7 +80,7 @@ if min(snapshot_start, fallback_start, publish_start) < 0:
     fail("Android runtime-status snapshot/fallback boundaries were not found")
 runtime_snapshot = activity[snapshot_start:fallback_start]
 runtime_fallback = activity[fallback_start:publish_start]
-json_keys = lambda source: set(re.findall(r'\\.put\\("([A-Za-z_]\\w*)"\\s*,', source))
+json_keys = lambda source: set(re.findall(r'\.put\("([A-Za-z_]\w*)"\s*,', source))
 snapshot_fields = json_keys(runtime_snapshot)
 fallback_fields = json_keys(runtime_fallback)
 if runtime_fields - snapshot_fields:
