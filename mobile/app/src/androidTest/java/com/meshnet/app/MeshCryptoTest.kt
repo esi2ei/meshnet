@@ -47,6 +47,13 @@ class MeshCryptoTest {
     }
 
     @Test
+    fun acceptsTheDocumentedMinimumPassphraseLength() {
+        val crypto = MeshCrypto("a".repeat(MeshCrypto.MIN_PASSPHRASE_LENGTH).toCharArray())
+        assertEquals(64, crypto.groupId.length)
+        assertEquals(24, MeshCrypto.MIN_PASSPHRASE_LENGTH)
+    }
+
+    @Test
     fun groupIdIsStableForSameCredentialAndSeparatedForDifferentCredentials() {
         val first = MeshCrypto("a-high-entropy-meshnet-test-passphrase".toCharArray())
         val same = MeshCrypto("a-high-entropy-meshnet-test-passphrase".toCharArray())
