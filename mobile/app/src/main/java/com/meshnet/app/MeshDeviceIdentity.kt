@@ -152,11 +152,29 @@ internal class MeshDeviceIdentity private constructor(
          * mesh startup path. Their presence therefore identifies legacy installations that
          * predate the explicit identity marker but already have signed identity-bound data.
          */
-        private fun hasPersistedIdentityRecords(context: Context): Boolean =
-            listOf(
-                "meshnet-group-membership.db",
-                "meshnet-group-delivery.db"
-            ).any { databaseName -> context.getDatabasePath(databaseName).exists() }
+        private fun hasPersistedIdentityRecords(context: Context): Boolean {
+            if (listOf(
+                    "meshnet-group-membership.db",
+                    "meshnet-group-delivery.db"
+                ).any { databaseName -> context.getDatabasePath(databaseName).exists() }) {
+                return true
+            }
+
+            // MeshQueueStore is initialized before the foreground service loads the
+            // device identity. Its empty database is therefore not proof of prior use;
+            // only durable records in it count as evidence of a lost identity.
+            val outboxFile = context.getDatabasePath("meshnet-outbox.db")
+            if (!outboxFile.exists()) return false
+            val queue = MeshQueueStore(context)
+            return try {
+                queue.hasPersistedIdentityEvidence()
+            } catch (_: Exception) {
+                // A database that cannot be inspected must not authorize a replacement key.
+                true
+            } finally {
+                queue.close()
+            }
+        }
 
         fun generateEphemeral(): MeshDeviceIdentity {
             val generator = KeyPairGenerator.getInstance("EC")
