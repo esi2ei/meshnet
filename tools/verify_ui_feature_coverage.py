@@ -90,6 +90,8 @@ for required_copy in (
 ):
     if required_copy not in workspace:
         fail(f"Guided UI copy is missing: {required_copy}")
+if "This is a local voucher wallet" not in workspace:
+    fail("The wallet must distinguish provisional local vouchers from real money")
 if "Live mesh topology and technical diagnostics" not in app:
     fail("Technical telemetry must remain available in a clearly labeled diagnostics disclosure")
 if "if (interval === null && !document.hidden)" not in app or "if (document.hidden) stopPolling()" not in app:
@@ -111,6 +113,7 @@ if workspace.count("runtime.e2eeInbox.map") != 1 or workspace.find("Received enc
 for optional_panel in (
     "Advanced: configure end-to-end encrypted group messaging",
     "Advanced: local signed governance journal",
+    "Advanced: escrow, settlement and delivery verification",
 ):
     if optional_panel not in workspace:
         fail(f"Optional group security tools must stay discoverable but collapsed by default: {optional_panel}")
