@@ -1711,22 +1711,89 @@ class MeshForegroundService : Service() {
                         runCatching { MeshCrypto(previous.toCharArray()).groupId }.getOrNull()
                     }
                     stopMesh()
-                    // Stop serving or exposing the previous group's content while credentials change.
+                    // The signed membership log is a separate SQLite database from the
+                    // message outbox. Snapshot the affected events so a later outbox failure
+                    // can restore them rather than leaving the old credential with no roster.
                     offlineLibrary = MeshOfflineLibrary(this, MeshOfflineLibrary.UNASSIGNED_GROUP_ID)
                     pendingOfflineDownloadIds.clear()
-                    outbox.clearAll()
-                    val membershipCleared = if (previousGroupId != null) {
-                        clearMembershipGroupData(previousGroupId)
-                    } else {
-                        clearAllMembershipData()
+                    val membershipStore = MeshGroupMembershipStore(this)
+                    try {
+                        val membershipBackup = if (previousGroupId != null) {
+                            membershipStore.events(previousGroupId)
+                        } else {
+                            membershipStore.allEvents()
+                        }
+                        var credentialWriteAttempted = false
+                        var membershipCleared = false
+                        try {
+                            // Persist the replacement credential before deleting any old
+                            // group data. A failed Keystore/SharedPreferences write must not
+                            // destroy the only data that the still-active old credential opens.
+                            credentialWriteAttempted = true
+                            secretStore.save(supplied)
+                            if (previousGroupId != null) membershipStore.clearGroup(previousGroupId)
+                            else membershipStore.clearAll()
+                            membershipCleared = true
+                            // This is one SQLite transaction. If it fails, restore the
+                            // membership snapshot and roll the credential back below.
+                            outbox.clearAll()
+                        } catch (error: Exception) {
+                            var membershipRestored = true
+                            if (membershipCleared) {
+                                membershipRestored = runCatching {
+                                    membershipStore.merge(membershipBackup)
+                                }.onFailure { restoreError ->
+                                    android.util.Log.e(
+                                        "MeshForegroundService",
+                                        "Previous group membership rollback failed",
+                                        restoreError
+                                    )
+                                }.isSuccess
+                            }
+                            val credentialsRestored = if (credentialWriteAttempted) {
+                                runCatching {
+                                    if (stored != null) secretStore.save(stored) else secretStore.clear()
+                                }.onFailure { rollbackError ->
+                                    android.util.Log.e(
+                                        "MeshForegroundService",
+                                        "Previous group credential rollback failed",
+                                        rollbackError
+                                    )
+                                }.isSuccess
+                            } else {
+                                true
+                            }
+                            if (!credentialsRestored) {
+                                // Never allow old-key ciphertext to be replayed under a
+                                // replacement credential when rollback itself is unavailable.
+                                runCatching { outbox.clearAll() }.onFailure { clearError ->
+                                    android.util.Log.e(
+                                        "MeshForegroundService",
+                                        "Could not fail closed after credential rollback failure",
+                                        clearError
+                                    )
+                                }
+                                emit("Group switch rollback could not restore the old credential; queued frames were cleared best-effort")
+                            }
+                            if (!membershipRestored) {
+                                emit("Group switch rollback could not fully restore the previous membership log; reconnect and reconcile that group before relying on its roster")
+                            }
+                            throw IllegalStateException(
+                                "Group switch failed; previous credentials and membership were restored where possible: ${error.message}",
+                                error
+                            )
+                        }
+                    } finally {
+                        runCatching { membershipStore.close() }.onFailure { closeError ->
+                            android.util.Log.e("MeshForegroundService", "Could not close membership store after group transition", closeError)
+                        }
                     }
-                    if (!membershipCleared) {
-                        emit("Group switch cancelled because previous-group membership history could not be cleared")
-                        throw IllegalStateException("Previous group membership cleanup failed; new credentials were not saved")
+                    runCatching {
+                        emit("Group changed; old encrypted frames, replay IDs and prior group membership history were discarded")
                     }
-                    emit("Group changed; old encrypted frames, replay IDs and prior group membership history were discarded")
+                } else {
+                    secretStore.save(supplied)
                 }
-                secretStore.save(supplied)
                 supplied
             } else stored
         } catch (error: Exception) {
