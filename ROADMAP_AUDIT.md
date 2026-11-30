@@ -88,6 +88,8 @@ The fix does not implement export/import or restore. Retained EXPIRED/QUARANTINE
 
 PR [#78](https://github.com/esi2ei/meshnet/pull/78) remains a Draft against `main`. Its working branch preserves the eight feature panels and existing Android bridge contract while moving four everyday destinations into primary navigation and the other four into More. Home is organized around the local mesh's actual state and common tasks; no Kotlin, Rust, JNI, persistence, wire protocol or offline-first behavior is changed.
 
+The More menu also synchronizes its ref before Android Back handling to avoid a stale-state race; both Escape and Android Back restore focus to the menu toggle. The updated API 36 instrumentation verifies Back dismissal/focus restoration while More is open, then the secondary-destination path to Settings → Home.
+
 The post-review accessibility follow-up enforces the 12 px CSS text floor and 48 px Home disclosure target, adds Escape dismissal/focus restoration and announces the current More destination with `aria-current`. The Android Back instrumentation now follows the new More → Settings → Home interaction instead of querying the removed eight-tab navigation.
 
 The follow-up also darkens secondary text where the initial light theme measured below 4.5:1 and adds WCAG contrast calculations for representative normal-text pairs in the source verifier. A complete rendered-state audit remains open.
