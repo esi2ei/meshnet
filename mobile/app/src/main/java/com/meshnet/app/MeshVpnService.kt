@@ -402,10 +402,12 @@ class MeshVpnService : VpnService() {
         }
         meshService = null
         runCatching { input?.close() }
-        runCatching { output?.close() }
+        synchronized(outputLock) {
+            runCatching { output?.close() }
+            output = null
+        }
         runCatching { tun?.close() }
         input = null
-        output = null
         tun = null
         reader?.interrupt()
         reader = null
