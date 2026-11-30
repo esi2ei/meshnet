@@ -2,12 +2,23 @@
 
 **Audited:** 2026-11-30  
 **Repository:** `esi2ei/meshnet`  
-**Baseline:** `main` at `a70a20c900992eb0deb70c6a97e14eed95db92a9` (2026-11-30; squash-merged PR #61)  
+**Baseline:** `main` at `4ba6a13be8775c45d2ffa940d81378e9694cbe91` (2026-11-30; current remote audit snapshot; PR #61 remains the latest functional merge)  
 **Previous relevant merges:** PR #51 (`d423e462f782fdc7d02348a1321a9c3d0f5da412`), test-only PR #57 (`db5c472decd73fe0dfe6e842010a58a296ae3972`), PR #60 (`6555b75f213d5664967b3720fe354d83b1734119`) and PR #61 (`4f7372462461afb1d93482747b7f684d4d7d4786`).
+
+## GitHub issue and branch organization audit — 2026-11-30
+
+The live tracker and branch inventory were re-checked against the current remote repository, not inferred from older branch-local notes.
+
+- **Open issues:** 14 — #17–#28, #31 and #32. No closed issue was returned by the repository issue search. All 14 remain open because their acceptance criteria still include unresolved implementation, device, external-review or release evidence; none is a verified duplicate.
+- **Open pull requests:** 0. PRs #57, #60 and #61 are merged; historical Draft PRs and their branches are not current integration candidates.
+- **Issue categorization:** `enhancement` on #17–#28; `documentation` additionally on #28; `bug` on the cross-cutting risk/audit registers #31 and #32. Priority and closure gates are maintained in [docs/ISSUE_TRIAGE.md](docs/ISSUE_TRIAGE.md), while [ROADMAP_BACKLOG.md](ROADMAP_BACKLOG.md) remains the sole unfinished engineering queue.
+- **Branches:** the only remote refs at this snapshot are `main`, `docs/reconcile-mainline-roadmap-20261130`, `fix/android-crash-settings-ux-20261130` and `fix/android-startup-settings-20261130`. The docs branch is 9 commits behind main with no unique commits. The two Android branches are divergent (respectively 104 ahead / 10 behind and 6 ahead / 10 behind) and contain overlapping Android/UI work; neither was merged or deleted because a complete patch-by-patch rebase review is required.
+- **CI snapshot:** MeshNet CI run #586 and native E2EE run #264 were both `in_progress` on main SHA `4ba6a13be8775c45d2ffa940d81378e9694cbe91` when inspected. The last completed exact-head release-relevant evidence remains PR #61 CI #581 (API 36: 448 passed, 0 failed, 0 skipped) and native E2EE #260; post-merge native run #261 passed. No result is inferred for runs still in progress.
+- **Branch governance:** the Branches API reports `protected=false` for `main`. The connected integration cannot read branch-protection details (403), so required checks/rulesets must be confirmed and configured by a repository administrator. No protection policy is claimed to be active.
 
 ## Current source and evidence
 
-The current integration inventory is maintained in [meshnet-roadmap-integration-audit-v27.md](meshnet-roadmap-integration-audit-v27.md), with module-by-module dispositions in [ROADMAP_MODULE_INTEGRATION_DECISIONS.md](ROADMAP_MODULE_INTEGRATION_DECISIONS.md). The only active execution queue is [ROADMAP_BACKLOG.md](ROADMAP_BACKLOG.md).
+The current integration inventory is maintained in [meshnet-roadmap-integration-audit-v27.md](meshnet-roadmap-integration-audit-v27.md), with module-by-module dispositions in [ROADMAP_MODULE_INTEGRATION_DECISIONS.md](ROADMAP_MODULE_INTEGRATION_DECISIONS.md). The only active execution queue is [ROADMAP_BACKLOG.md](ROADMAP_BACKLOG.md). GitHub issue priority, branch disposition and closure evidence are tracked in [docs/ISSUE_TRIAGE.md](docs/ISSUE_TRIAGE.md).
 
 The v27 inventory classifies 77/104 modules as active wired/adapter/experimental/release-gated, 15/104 as superseded by stronger active adapters, and 12/104 as genuinely unconnected due to external authority or infrastructure requirements. These are source-integration classifications, not product-completion percentages.
 
