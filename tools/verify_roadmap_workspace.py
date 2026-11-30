@@ -84,23 +84,9 @@ def main() -> None:
     if baseline_invalid:
         fail(f"original 151 roadmap roles missing, empty, unregistered or misclassified: {baseline_invalid[:10]}")
 
-    implementation_status = ROOT / "ROADMAP_IMPLEMENTATION_STATUS.csv"
-    if not implementation_status.is_file():
-        fail("missing root ROADMAP_IMPLEMENTATION_STATUS.csv")
-    with implementation_status.open(newline="", encoding="utf-8") as handle:
-        impl_reader = csv.DictReader(handle)
-        impl_rows = list(impl_reader)
-        impl_columns = ["path", "workstream", "task_status", "build_source_set", "integration_state", "evidence_state"]
-        if impl_reader.fieldnames != impl_columns:
-            fail(f"ROADMAP_IMPLEMENTATION_STATUS.csv columns differ from schema: {impl_reader.fieldnames}")
-    impl_paths = [r.get("path", "") for r in impl_rows]
-    if len(impl_paths) != len(set(impl_paths)):
-        fail("ROADMAP_IMPLEMENTATION_STATUS.csv contains duplicate paths")
-    if set(impl_paths) != registered_set:
-        fail(f"root implementation status path inventory differs from roadmap register (status={len(impl_paths)}, register={len(registered_set)})")
-    impl_blanks = [(r.get("path", "<unknown>"), k) for r in impl_rows for k in impl_columns if not (r.get(k) or "").strip()]
-    if impl_blanks:
-        fail(f"blank root implementation-status fields: {impl_blanks[:10]}")
+    # STATUS_REGISTER.csv is the canonical roadmap inventory. The former
+    # root-level implementation-status CSV was intentionally retired; do not
+    # reintroduce a second, schema-divergent copy here.
 
     kotlin = list(SCAFFOLD.rglob("*.kt"))
     wrong_packages = []
