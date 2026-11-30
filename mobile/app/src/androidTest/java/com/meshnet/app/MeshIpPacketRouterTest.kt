@@ -66,7 +66,7 @@ class MeshIpPacketRouterTest {
         val bIp = MeshIpAddress.forNodeId(b)
         val frames = mutableListOf<String>()
         val delivered = mutableListOf<ByteArray>()
-        val sender = MeshIpPacketRouter(a, aIp, { _, m -> frames.add(m); true }) {}
+        val sender = MeshIpPacketRouter(a, aIp, { _, m -> frames.add(m); true }) { true }
         val receiver = MeshIpPacketRouter(b, bIp, { _, _ -> true }) { delivered.add(it) }
         sender.accept(b, receiver.announcement())
         receiver.accept(a, sender.announcement())
@@ -87,7 +87,7 @@ class MeshIpPacketRouterTest {
         val bIp = MeshIpAddress.forNodeId(b)
         val frames = mutableListOf<String>()
         val delivered = mutableListOf<ByteArray>()
-        val sender = MeshIpPacketRouter(a, aIp, { _, m -> frames.add(m); true }) {}
+        val sender = MeshIpPacketRouter(a, aIp, { _, m -> frames.add(m); true }) { true }
         val receiver = MeshIpPacketRouter(b, bIp, { _, _ -> true }) { delivered.add(it) }
         sender.accept(b, receiver.announcement())
         receiver.accept(a, sender.announcement())
@@ -100,7 +100,7 @@ class MeshIpPacketRouterTest {
         val local = "local_node_12345678"
         val remote = "remote_node_12345678"
         val localIp = MeshIpAddress.forNodeId(local)
-        val router = MeshIpPacketRouter(local, localIp, { _, _ -> true }) {}
+        val router = MeshIpPacketRouter(local, localIp, { _, _ -> true }) { true }
         router.accept(remote, "~IP1A|100.64.0.77")
         assertEquals(0, router.knownNodeCount())
         assertNull(router.addressForNode(remote))
@@ -124,7 +124,7 @@ class MeshIpPacketRouterTest {
         val receiverIp = MeshIpAddress.forNodeId(receiverId)
         val frames = mutableListOf<String>()
         val delivered = mutableListOf<ByteArray>()
-        val sender = MeshIpPacketRouter(senderId, senderIp, { _, message -> frames.add(message); true }) {}
+        val sender = MeshIpPacketRouter(senderId, senderIp, { _, message -> frames.add(message); true }) { true }
         val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) { delivered.add(it) }
         sender.accept(receiverId, receiver.announcement())
         receiver.accept(senderId, sender.announcement())
@@ -140,7 +140,7 @@ class MeshIpPacketRouterTest {
     @Test fun rejectsIpv4PacketsOutsideLengthAndHeaderBounds() {
         val node = "local_node_12345678"
         val localIp = MeshIpAddress.forNodeId(node)
-        val router = MeshIpPacketRouter(node, localIp, { _, _ -> true }) {}
+        val router = MeshIpPacketRouter(node, localIp, { _, _ -> true }) { true }
         val valid = ipv4Packet(localIp, localIp, 8)
 
         assertFalse(router.send(ByteArray(0)))
@@ -163,8 +163,8 @@ class MeshIpPacketRouterTest {
         val sender = MeshIpPacketRouter(senderId, senderIp, { _, _ ->
             attempts += 1
             attempts != 2
-        }) {}
-        val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) {}
+        }) { true }
+        val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) { true }
         sender.accept(receiverId, receiver.announcement())
 
         val packet = ipv4Packet(senderIp, receiverIp, 400)
@@ -188,7 +188,7 @@ class MeshIpPacketRouterTest {
             senderId, senderIp,
             { _, message -> outbound.add(message); true },
             nowMillis = { now },
-            deliverPacket = {}
+            deliverPacket = { true }
         )
         val receiver = MeshIpPacketRouter(
             receiverId, receiverIp,
@@ -217,6 +217,68 @@ class MeshIpPacketRouterTest {
         assertEquals(1, delivered.size)
     }
 
+    @Test fun receiverWithholdsAckWhenTunDeliveryRejectsPacketAndRetriesUntilAccepted() {
+        val senderId = "source_node_12345678"
+        val receiverId = "target_node_12345678"
+        val senderIp = MeshIpAddress.forNodeId(senderId)
+        val receiverIp = MeshIpAddress.forNodeId(receiverId)
+        val outbound = mutableListOf<String>()
+        val acknowledgements = mutableListOf<String>()
+        val delivered = mutableListOf<ByteArray>()
+        var tunAcceptsPacket = false
+        val sender = MeshIpPacketRouter(
+            senderId, senderIp,
+            { _, message -> outbound.add(message); true },
+            deliverPacket = { true }
+        )
+        val receiver = MeshIpPacketRouter(
+            receiverId, receiverIp,
+            { _, message -> acknowledgements.add(message); true },
+            deliverPacket = { packet ->
+                if (!tunAcceptsPacket) {
+                    false
+                } else {
+                    delivered.add(packet)
+                    true
+                }
+            }
+        )
+        sender.accept(receiverId, receiver.announcement())
+        receiver.accept(senderId, sender.announcement())
+        val packet = ipv4Packet(senderIp, receiverIp, 64)
+
+        assertTrue(sender.send(packet))
+        val firstTransmission = outbound.toList()
+        assertTrue(firstTransmission.isNotEmpty())
+        firstTransmission.forEach { receiver.accept(senderId, it) }
+
+        assertTrue("A rejected TUN write must not be recorded as completed", delivered.isEmpty())
+        assertTrue("A rejected TUN write must not be acknowledged", acknowledgements.isEmpty())
+        assertEquals(1, sender.pendingPacketCount())
+
+        // The sender retries the same durable packet after no ACK; once the TUN writer
+        // accepts it, the receiver may persist completion and ACK exactly that delivery.
+        tunAcceptsPacket = true
+        firstTransmission.forEach { receiver.accept(senderId, it) }
+        assertEquals(1, delivered.size)
+        assertArrayEquals(packet, delivered.single())
+        assertEquals(1, acknowledgements.size)
+        assertTrue(acknowledgements.single().startsWith("~IP1K|"))
+        sender.accept(receiverId, acknowledgements.single())
+        assertEquals(0, sender.pendingPacketCount())
+    }
+
+    @Test fun localPacketSendReturnsFalseWhenTunDeliveryIsRejected() {
+        val nodeId = "local_node_12345678"
+        val localIp = MeshIpAddress.forNodeId(nodeId)
+        val router = MeshIpPacketRouter(
+            nodeId, localIp, { _, _ -> true },
+            deliverPacket = { false }
+        )
+
+        assertFalse(router.send(ipv4Packet(localIp, localIp, 8)))
+    }
+
     @Test fun encryptedRetryQueueRestoresAfterRouterRestartAndCommitsAckRemoval() {
         val senderId = "source_node_12345678"
         val receiverId = "target_node_12345678"
@@ -239,7 +301,7 @@ class MeshIpPacketRouterTest {
         val delivered = mutableListOf<ByteArray>()
         val senderBeforeRestart = MeshIpPacketRouter(
             senderId, senderIp, { _, frame -> firstOutbound.add(frame); true },
-            nowMillis = { monotonicNow }, deliverPacket = {},
+            nowMillis = { monotonicNow }, deliverPacket = { true },
             retryQueueStore = retryStore, wallClockMillis = { wallNow }
         )
         val receiver = MeshIpPacketRouter(
@@ -269,7 +331,7 @@ class MeshIpPacketRouterTest {
         )
         val senderAfterRestart = MeshIpPacketRouter(
             senderId, senderIp, { _, frame -> retryOutbound.add(frame); true },
-            nowMillis = { monotonicNow }, deliverPacket = {},
+            nowMillis = { monotonicNow }, deliverPacket = { true },
             retryQueueStore = retryStore, wallClockMillis = { wallNow }
         )
         senderAfterRestart.accept(receiverId, receiverAfterRestart.announcement())
@@ -313,7 +375,7 @@ class MeshIpPacketRouterTest {
         val outbound = mutableListOf<String>()
         val acknowledgements = mutableListOf<String>()
         val delivered = mutableListOf<ByteArray>()
-        val sender = MeshIpPacketRouter(senderId, senderIp, { _, frame -> outbound.add(frame); true }) {}
+        val sender = MeshIpPacketRouter(senderId, senderIp, { _, frame -> outbound.add(frame); true }) { true }
         val receiver = MeshIpPacketRouter(
             receiverId, receiverIp, { _, frame -> acknowledgements.add(frame); true },
             nowMillis = { now }, deliverPacket = { delivered.add(it) },
@@ -367,7 +429,7 @@ class MeshIpPacketRouterTest {
         val capacity = com.meshnet.app.roadmap.IpRetryQueuePolicy.MAX_COMPLETED_PACKETS
         val sender = MeshIpPacketRouter(
             senderId, senderIp, { _, frame -> outbound.add(frame); true },
-            nowMillis = { now }, deliverPacket = {}
+            nowMillis = { now }, deliverPacket = { true }
         )
         val receiver = MeshIpPacketRouter(
             receiverId, receiverIp, { _, frame -> acknowledgements.add(frame); true },
@@ -430,7 +492,7 @@ class MeshIpPacketRouterTest {
                 if (firstAttempt && index == 1) false else { outbound.add(message); true }
             },
             nowMillis = { now },
-            deliverPacket = {}
+            deliverPacket = { true }
         )
         val receiver = MeshIpPacketRouter(
             receiverId, receiverIp,
@@ -472,9 +534,9 @@ class MeshIpPacketRouterTest {
             senderId, senderIp, { _, _ -> true },
             nowMillis = { now },
             onTransportStatus = statuses::add,
-            deliverPacket = {}
+            deliverPacket = { true }
         )
-        val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) {}
+        val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) { true }
         sender.accept(receiverId, receiver.announcement())
         assertTrue(sender.send(ipv4Packet(senderIp, receiverIp, 8)))
         assertEquals(1, sender.pendingPacketCount())
@@ -493,8 +555,8 @@ class MeshIpPacketRouterTest {
         val receiverId = "target_node_12345678"
         val senderIp = MeshIpAddress.forNodeId(senderId)
         val receiverIp = MeshIpAddress.forNodeId(receiverId)
-        val router = MeshIpPacketRouter(senderId, senderIp, { _, _ -> true }) {}
-        val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) {}
+        val router = MeshIpPacketRouter(senderId, senderIp, { _, _ -> true }) { true }
+        val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) { true }
         router.accept(receiverId, receiver.announcement())
         val packet = ipv4Packet(
             senderIp, receiverIp,
@@ -509,8 +571,8 @@ class MeshIpPacketRouterTest {
         val receiverId = "target_node_12345678"
         val senderIp = MeshIpAddress.forNodeId(senderId)
         val receiverIp = MeshIpAddress.forNodeId(receiverId)
-        val sender = MeshIpPacketRouter(senderId, senderIp, { _, _ -> true }) {}
-        val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) {}
+        val sender = MeshIpPacketRouter(senderId, senderIp, { _, _ -> true }) { true }
+        val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) { true }
         sender.accept(receiverId, receiver.announcement())
         val packet = ipv4Packet(senderIp, receiverIp, 8)
 
@@ -530,9 +592,9 @@ class MeshIpPacketRouterTest {
         val sender = MeshIpPacketRouter(
             senderId, senderIp, { _, message -> outbound.add(message); true },
             nowMillis = { now },
-            deliverPacket = {}
+            deliverPacket = { true }
         )
-        val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) {}
+        val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) { true }
         sender.accept(receiverId, receiver.announcement())
         val packet = ipv4Packet(senderIp, receiverIp, 400)
         val fragmentsPerPacket = (packet.size + MeshIpPacketRouter.FRAGMENT_BYTES - 1) /
@@ -556,7 +618,7 @@ class MeshIpPacketRouterTest {
         val receiverIp = MeshIpAddress.forNodeId(receiverId)
         val frames = mutableListOf<String>()
         val delivered = mutableListOf<ByteArray>()
-        val sender = MeshIpPacketRouter(senderId, senderIp, { _, message -> frames.add(message); true }) {}
+        val sender = MeshIpPacketRouter(senderId, senderIp, { _, message -> frames.add(message); true }) { true }
         val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) { delivered.add(it) }
         sender.accept(receiverId, receiver.announcement())
         receiver.accept(senderId, sender.announcement())
@@ -596,7 +658,7 @@ class MeshIpPacketRouterTest {
         val receiverIp = MeshIpAddress.forNodeId(receiverId)
         val frames = mutableListOf<String>()
         val delivered = mutableListOf<ByteArray>()
-        val sender = MeshIpPacketRouter(senderId, senderIp, { _, message -> frames.add(message); true }) {}
+        val sender = MeshIpPacketRouter(senderId, senderIp, { _, message -> frames.add(message); true }) { true }
         val receiver = MeshIpPacketRouter(receiverId, receiverIp, { _, _ -> true }) { delivered.add(it) }
         sender.accept(receiverId, receiver.announcement())
         receiver.accept(senderId, sender.announcement())
@@ -625,7 +687,7 @@ class MeshIpPacketRouterTest {
         val frames = mutableListOf<String>()
         val delivered = mutableListOf<ByteArray>()
         var now = 1_000L
-        val sender = MeshIpPacketRouter(senderId, senderIp, { _, message -> frames.add(message); true }) {}
+        val sender = MeshIpPacketRouter(senderId, senderIp, { _, message -> frames.add(message); true }) { true }
         val receiver = MeshIpPacketRouter(
             receiverId, receiverIp, { _, _ -> true },
             nowMillis = { now },
@@ -792,7 +854,7 @@ class MeshIpPacketRouterTest {
     @Test fun rejectsIpv4PacketWithInvalidHeaderChecksum() {
         val node = "local_node_12345678"
         val localIp = MeshIpAddress.forNodeId(node)
-        val router = MeshIpPacketRouter(node, localIp, { _, _ -> true }) {}
+        val router = MeshIpPacketRouter(node, localIp, { _, _ -> true }) { true }
         val valid = ipv4Packet(localIp, localIp, 8)
         assertTrue(router.send(valid))
         val corrupted = valid.copyOf().apply { this[8] = (this[8].toInt() xor 0x01).toByte() }
@@ -807,7 +869,7 @@ class MeshIpPacketRouterTest {
         val sharedIp = MeshIpAddress.forNodeId(first)
         assertEquals(sharedIp, MeshIpAddress.forNodeId(second))
         var now = 1_000L
-        val router = MeshIpPacketRouter(local, localIp, { _, _ -> true }, nowMillis = { now }) {}
+        val router = MeshIpPacketRouter(local, localIp, { _, _ -> true }, nowMillis = { now }) { true }
         assertTrue(router.accept(first, "~IP1A|$sharedIp"))
         assertTrue(router.accept(second, "~IP1A|$sharedIp"))
         assertEquals(0, router.knownNodeCount())
@@ -858,7 +920,7 @@ class MeshIpPacketRouterTest {
             localIp,
             { _, _ -> true },
             nowMillis = { now },
-            deliverPacket = {}
+            deliverPacket = { true }
         )
 
         assertTrue(router.accept(remote, "~IP1A|$remoteIp"))
@@ -921,7 +983,7 @@ class MeshIpPacketRouterTest {
             onRemoteAddressClaim = { origin, address, generation, expiresAt ->
                 durable && origin == remote && address == remoteIp && generation == 2L && expiresAt == 200L
             },
-            deliverPacket = {}
+            deliverPacket = { true }
         )
         val announcement = "~IP1A2|$group|$remoteIp|2|100|200|${"c".repeat(64)}|signed"
         assertTrue(router.accept(remote, announcement))
@@ -946,7 +1008,7 @@ class MeshIpPacketRouterTest {
                 receivedGroup == claimedGroup && origin == remote && generation == nowGeneration
             },
             onRemoteAddressClaim = { _, _, _, _ -> true },
-            deliverPacket = {}
+            deliverPacket = { true }
         )
         fun claim(address: String, generation: Long, claimGroup: String = group) =
             "~IP1A2|$claimGroup|$address|$generation|100|200|${"e".repeat(64)}|signed"
