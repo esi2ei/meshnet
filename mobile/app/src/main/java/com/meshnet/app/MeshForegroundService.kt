@@ -58,7 +58,7 @@ class MeshForegroundService : Service() {
     private var ipPacketRouter: MeshIpPacketRouter? = null
     private var ipAddressLeaseStore: com.meshnet.app.roadmap.AddressLeaseStore? = null
     private var ipAddressLease: com.meshnet.app.roadmap.AddressLease? = null
-    private var ipPacketListener: ((ByteArray) -> Unit)? = null
+    @Volatile private var ipPacketListener: ((ByteArray) -> Boolean)? = null
     private var ipDnsForwarder: ((ByteArray) -> ByteArray?)? = null
     private var offlinePortalServer: MeshOfflinePortalServer? = null
     private lateinit var offlineLibrary: MeshOfflineLibrary
@@ -2095,10 +2095,7 @@ class MeshForegroundService : Service() {
             localIp = localIp,
             sendToNode = { destination, payload -> router?.sendEphemeralTo(destination, payload) == true },
             onTransportStatus = ::emit,
-            deliverPacket = { packet ->
-                val listener = ipPacketListener ?: error("VPN TUN packet listener is not attached")
-                listener(packet)
-            },
+            deliverPacket = { packet -> ipPacketListener?.invoke(packet) ?: false },
             resolveName = { name ->
                 val target = MeshIpAddress.nodeIdFromDnsName(name)
                 when {
@@ -2137,7 +2134,7 @@ class MeshForegroundService : Service() {
         emit("Offline IPv4 mesh active at $localIp · portal ${offlinePortalUrlValue()}")
     }
 
-    fun setIpPacketListener(listener: ((ByteArray) -> Unit)?) { ipPacketListener = listener }
+    fun setIpPacketListener(listener: ((ByteArray) -> Boolean)?) { ipPacketListener = listener }
     fun setIpDnsForwarder(forwarder: ((ByteArray) -> ByteArray?)?) { ipDnsForwarder = forwarder }
     fun sendIpPacket(packet: ByteArray): Boolean = ipPacketRouter?.send(packet) == true
 

@@ -125,7 +125,7 @@ internal class MeshIpPacketRouter(
     private val onRemoteAddressClaim: (origin: String, address: String, generation: Long, expiresAt: Long) -> Boolean = { _, _, _, _ -> true },
     /** Counts one logical overlay packet after durable queue acceptance or successful TUN delivery. */
     private val recordOverlayTraffic: (peerId: String, direction: String, payloadBytes: Long) -> Unit = { _, _, _ -> },
-    private val deliverPacket: (ByteArray) -> Unit
+    private val deliverPacket: (ByteArray) -> Boolean
 ) {
     private data class Assembly(
         val count: Int,
@@ -369,7 +369,7 @@ internal class MeshIpPacketRouter(
                     )
                     return true
                 }
-                val delivered = runCatching { deliverPacket(packet) }.isSuccess
+                val delivered = runCatching { deliverPacket(packet) }.getOrDefault(false)
                 if (delivered) {
                     runCatching { recordOverlayTraffic(origin, "DOWNLOAD", packet.size.toLong()) }
                     if (rememberCompletedPacket(key, packetId, now)) {
@@ -395,16 +395,16 @@ internal class MeshIpPacketRouter(
         val header = parseHeader(packet) ?: return false
         if (header.source != localIp || !MeshIpAddress.isOverlayAddress(header.destination) || localIp in conflicts) return false
         if (header.destination == DNS_SERVICE_IP && header.protocol == IP_PROTOCOL_UDP && isDnsQuery(packet, header)) {
-            buildDnsResponse(packet, header, DNS_SERVICE_IP)?.let(deliverPacket)
-            return true
+            val response = buildDnsResponse(packet, header, DNS_SERVICE_IP) ?: return true
+            return deliverPacketSafely(response)
         }
         if (header.destination == localIp) {
-            if (header.protocol == IP_PROTOCOL_UDP && isDnsQuery(packet, header)) {
-                buildDnsResponse(packet, header)?.let(deliverPacket)
+            val response = if (header.protocol == IP_PROTOCOL_UDP && isDnsQuery(packet, header)) {
+                buildDnsResponse(packet, header) ?: return true
             } else {
-                deliverPacket(packet)
+                packet
             }
-            return true
+            return deliverPacketSafely(response)
         }
         if (header.destination in conflicts) return false
         val target = nodesByIp[header.destination]?.nodeId ?: return false
@@ -447,6 +447,9 @@ internal class MeshIpPacketRouter(
         dispatchFragments(pending)
         return true
     }
+
+    private fun deliverPacketSafely(packet: ByteArray): Boolean =
+        runCatching { deliverPacket(packet) }.getOrDefault(false)
 
     /** Retry due packets with bounded attempts, age and queue size. Call from the service ticker. */
     @Synchronized

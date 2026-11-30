@@ -353,16 +353,31 @@ class MeshVpnService : VpnService() {
         }
     }
 
-    private fun writePacket(packet: ByteArray) {
-        synchronized(outputLock) {
-            val stream = output ?: return
-            try {
-                stream.write(packet)
-                stream.flush()
-            } catch (_: IOException) {
-                if (running.get()) fail("Offline IP tunnel delivery failed")
+    private fun writePacket(packet: ByteArray): Boolean {
+        var failure: String? = null
+        val accepted = try {
+            synchronized(outputLock) {
+                val stream = output
+                if (stream == null) {
+                    failure = "Offline IP tunnel output stream is unavailable"
+                    false
+                } else {
+                    try {
+                        stream.write(packet)
+                        stream.flush()
+                        true
+                    } catch (_: IOException) {
+                        failure = "Offline IP tunnel delivery failed"
+                        false
+                    }
+                }
             }
+        } catch (_: RuntimeException) {
+            failure = "Offline IP tunnel delivery failed"
+            false
         }
+        if (!accepted && running.get()) fail(failure ?: "Offline IP tunnel delivery failed")
+        return accepted
     }
 
     private fun fail(message: String) {
@@ -387,10 +402,12 @@ class MeshVpnService : VpnService() {
         }
         meshService = null
         runCatching { input?.close() }
-        runCatching { output?.close() }
+        synchronized(outputLock) {
+            runCatching { output?.close() }
+            output = null
+        }
         runCatching { tun?.close() }
         input = null
-        output = null
         tun = null
         reader?.interrupt()
         reader = null
