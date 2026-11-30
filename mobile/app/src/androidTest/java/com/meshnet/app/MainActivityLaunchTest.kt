@@ -82,11 +82,9 @@ class MainActivityLaunchTest {
     @Test
     fun systemBackReturnsFromSettingsToHomeWithoutFinishingActivity() {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
-        val activityRef = java.util.concurrent.atomic.AtomicReference<MainActivity>()
         val dashboardRef = java.util.concurrent.atomic.AtomicReference<WebView>()
         try {
             scenario.onActivity { activity ->
-                activityRef.set(activity)
                 val content = activity.findViewById<ViewGroup>(android.R.id.content)
                 val dashboard = (0 until content.childCount)
                     .mapNotNull { content.getChildAt(it) as? WebView }
@@ -96,26 +94,32 @@ class MainActivityLaunchTest {
             }
             val dashboard = requireNotNull(dashboardRef.get())
             val deadline = android.os.SystemClock.uptimeMillis() + 60_000L
+
+            val moreOpened = evaluateDashboard(
+                dashboard,
+                """(function(){const b=document.querySelector('button[aria-controls="meshnet-more-menu"]');if(!b||!window.MeshNetUI?.onSystemBackPressed)return false;b.click();return true;})()"""
+            ) == "true"
+            assertTrue("The redesigned navigation must expose the More menu and Back callback", moreOpened)
+
             var settingsClicked = false
             while (!settingsClicked && android.os.SystemClock.uptimeMillis() < deadline) {
-                val result = evaluateDashboard(
+                settingsClicked = evaluateDashboard(
                     dashboard,
-                    """(function(){const b=document.querySelector('button[aria-label^="Settings."]');if(!b||!window.MeshNetUI?.onSystemBackPressed)return false;b.click();return true;})()"""
-                )
-                settingsClicked = result == "true"
+                    """(function(){const menu=document.querySelector('#meshnet-more-menu');const b=Array.from(menu?.querySelectorAll('button') ?? []).find(item=>item.textContent?.includes('Settings'));if(!b)return false;b.click();return true;})()"""
+                ) == "true"
                 if (!settingsClicked) Thread.sleep(150)
             }
-            assertTrue("The bundled dashboard must expose its Settings tab and Back callback", settingsClicked)
+            assertTrue("Settings must remain reachable from the More menu", settingsClicked)
 
             var settingsSelected = false
             while (!settingsSelected && android.os.SystemClock.uptimeMillis() < deadline) {
                 settingsSelected = evaluateDashboard(
                     dashboard,
-                    """document.querySelector('button[aria-label^="Settings."]')?.getAttribute('aria-pressed')"""
-                ) == "\"true\""
+                    """(function(){const b=document.querySelector('button[aria-controls="meshnet-more-menu"]');return !!b&&b.getAttribute('aria-current')==="page"&&(b.getAttribute('aria-label')||'').includes('Settings');})()"""
+                ) == "true"
                 if (!settingsSelected) Thread.sleep(100)
             }
-            assertTrue("Settings must be selected before Android Back is pressed", settingsSelected)
+            assertTrue("The More navigation control must announce Settings as the current section", settingsSelected)
 
             scenario.onActivity { it.onBackPressed() }
 
@@ -123,8 +127,8 @@ class MainActivityLaunchTest {
             while (!homeSelected && android.os.SystemClock.uptimeMillis() < deadline) {
                 homeSelected = evaluateDashboard(
                     dashboard,
-                    """document.querySelector('button[aria-label^="Home."]')?.getAttribute('aria-pressed')"""
-                ) == "\"true\""
+                    """document.querySelector('.mn-nav-item[aria-current="page"]')?.textContent?.trim() === "Home""""
+                ) == "true"
                 if (!homeSelected) Thread.sleep(100)
             }
             assertTrue("System Back should return the dashboard from Settings to Home", homeSelected)
