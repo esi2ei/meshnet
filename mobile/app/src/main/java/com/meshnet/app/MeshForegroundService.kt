@@ -2122,7 +2122,7 @@ class MeshForegroundService : Service() {
                     val accepted = groupRuntime.overlayTrafficLedger.record(
                         peerId, meterDirection, bytes, System.currentTimeMillis()
                     )
-                    if (!accepted) emit("Private overlay traffic diagnostic counter could not be committed")
+                    if (!accepted) emit("Private overlay traffic diagnostic counter could not be committed", containsPrivateContent = true)
                 }
             }
         )
@@ -3723,7 +3723,7 @@ class MeshForegroundService : Service() {
             privateFileAccessRuntime = roadmapDeliveryRuntime?.let { runtime ->
                 runCatching {
                     AndroidPrivateFileAccessRuntime(crypto.groupId, identity, runtime.blobs, membershipStore)
-                }.onFailure { error -> emit("Private-file grant storage is unavailable; private transfers remain blocked: ${error.message}") }
+                }.onFailure { error -> emit("Private-file grant storage is unavailable; private transfers remain blocked: ${error.message}", containsPrivateContent = true) }
                     .getOrNull()
             }
             fileTransfer = MeshFileTransfer(
