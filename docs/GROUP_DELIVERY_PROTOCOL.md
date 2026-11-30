@@ -1,6 +1,6 @@
 # Group Membership and Delivery Protocol
 
-**Current status (v19):** Experimental live v7 group delivery is integrated in the Android foreground service. v6 remains the default unless each device explicitly opts in for this group. v7 sends require a complete, conflict-free local membership projection, fresh signed capability leases for every ACTIVE snapshot recipient, an immutable recipient snapshot, and durable sender outbox persistence. Receivers verify the ACTIVE sender/key/capability binding, persist inbound replay/message state, and issue signed per-member receipts. A v7-selected send fails closed and never silently falls back to v6.
+**Current status (2026-11-30):** Experimental live v7 group delivery is integrated in the Android foreground service. v6 remains the default unless the user explicitly opts this group into v7. A v7 send requires a complete, conflict-free local membership projection and fresh signed capability readiness for every ACTIVE snapshot recipient; the sender commits a v7 frame, immutable snapshot and recipient rows atomically. Incoming v7 chunks require local opt-in and an ACTIVE authenticated sender with a fresh signed capability. The receiver verifies frame/snapshot/recipient bindings, atomically commits the message and replay marker, then persists and sends a signed per-member receipt; the sender verifies the receipt against the immutable snapshot and advances monotonic per-member progress. A selected v7 send fails closed and never silently falls back to v6. PR #61 changed v7 cleanup so expired partial and quarantined evidence is not automatically deleted after 90 days.
 
 **Security/release gate:** the application payload still uses the shared group AES-GCM key. This is not per-device end-to-end encryption, has no ratchet or forward secrecy, and has not passed independent cryptographic review or physical multi-device interoperability testing. This is an experimental source/runtime path, not release-approved messaging.
 
@@ -10,9 +10,9 @@
 
 A broadcast ACK must never delete a group message merely because one device possesses the shared group key. A group key proves access to the encrypted group, not membership completeness or delivery to every intended recipient.
 
-The current implementation therefore fails closed for broadcasts. Until this protocol is implemented, broadcast messages can remain in the durable outbox. Directed messages retain destination-bound receipt handling.
+The legacy v6 group-broadcast path still fails closed for interpreting generic ACKs as per-member delivery; a shared group key and one ACK do not prove delivery to the intended roster. The separate v7 path described above is wired behind explicit per-group opt-in and uses signed, snapshot-bound per-member receipts. That runtime path remains experimental and is not physical-device/release accepted.
 
-The invariant for the next implementation is:
+The invariant enforced by the v7 delivery path is:
 
 > A group message is complete only when every device in the immutable recipient snapshot committed with that message has a valid, identity-authenticated delivery receipt, or an explicit, user-visible terminal policy has been applied to that recipient.
 
@@ -197,3 +197,11 @@ This section supersedes earlier §9 statements that the production service did n
 - Incoming v7 transport chunks are accepted only when local group opt-in is enabled, the authenticated outer sender is ACTIVE and its signed capability is fresh/ready, and the local membership projection is complete. `allowDataTransfers` remains false otherwise. Existing v6 chat remains the default path.
 - The global bridge now dispatches a decoded frame to `MeshRouter.receive()` before storing the global replay marker. If marker persistence fails after a successful dispatch, the E2EE inbox event is left pending; router durable dedup permits safe retry. An already-seen event is only ACKed, and a permanent frame rejection is ACKed without being added to the relay replay cache.
 - Focused pure-JVM regression coverage for the bridge ordering/retry gate and DNS wire validation passed 8/8. This does not replace Android SQLite/Keystore Instrumentation, native/JNI build, two-phone delivery, process death or external protocol/security review. The group runtime remains experimental and must not be marked generally released.
+
+## 11. v7 evidence retention and capacity (PR #61, 2026-11-30)
+
+The live sender uses `SqliteAtomicGroupOutbox` in `meshnet-outbox.db`. It allows up to 2,000 message rows, at most 512 recipients per immutable snapshot and 100,000 aggregate recipient rows. Service-created v7 messages expire after seven days; retry dispatch uses a 30-second delay. Reaching capacity rejects new messages rather than deleting unresolved evidence.
+
+Automatic 90-day cleanup now applies only to `COMPLETE` records (all snapshot members have DELIVERED/READ) and `CANCELLED` records. Cancellation itself is possible only before a dispatch attempt. `EXPIRED` and `QUARANTINED` rows, recipient snapshots and receipt events are not automatically pruned. There is no user-facing encrypted evidence export/import or restore workflow yet; unresolved evidence may therefore exhaust capacity and remain until explicit whole-store action. This is safer than silently erasing partial delivery, but it is not a complete retention/recovery product.
+
+The old v6 `delivery_*` tables and `MeshGroupDeliveryLedger` have separate 6,000/250,000/250,000 limits and tests; they are not the live v7 foreground-service sender. Avoid introducing a second storage authority.
