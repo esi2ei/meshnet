@@ -137,3 +137,6 @@ A source-level pass after the first redesign commit found that some newly introd
 The More toggle announces which secondary destination is active, each More item exposes `aria-current`, and Escape closes the menu and returns keyboard focus to the toggle. The Android system-Back instrumentation now uses the redesigned More-menu flow rather than selectors from the removed eight-destination grid.
 
 This improves source-level accessibility and test alignment; it does not replace TalkBack, display/font-scale testing, device inspection or moderated user sessions. Exact-head API 36 CI remains the automated acceptance gate, and human UX acceptance remains pending.
+
+
+The accessibility follow-up also recalibrates muted text colors for the new light surfaces. Source calculations found that several inherited secondary labels did not meet 4.5:1; those tokens are now darker, and the offline verifier computes contrast ratios for representative dashboard text/background pairs. This is not a claim that every dynamic/conditional color has been fully audited in a rendered Android UI.
