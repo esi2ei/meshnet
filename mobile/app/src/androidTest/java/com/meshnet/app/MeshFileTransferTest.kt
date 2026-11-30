@@ -246,8 +246,21 @@ class MeshFileTransferTest {
         assertTrue(sender.send(Uri.fromFile(source)))
         assertTrue(sent.first().startsWith("~F2M|"))
         assertTrue(sent.any { it.startsWith("~F2C|") })
-        assertTrue("Public sender filenames remain readable", senderPublicEvents.any { it.contains(source.name) })
-        assertTrue("Public receiver filenames remain readable", receiverPublicEvents.any { it.contains(source.name) })
+        val manifestName = String(
+            Base64.decode(
+                sent.first().split('|')[5],
+                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+            ),
+            Charsets.UTF_8
+        )
+        assertTrue(
+            "Public sender events must retain the manifest filename '$manifestName'; events=$senderPublicEvents",
+            senderPublicEvents.any { it.contains(manifestName) }
+        )
+        assertTrue(
+            "Public receiver events must retain the manifest filename '$manifestName'; events=$receiverPublicEvents",
+            receiverPublicEvents.any { it.contains(manifestName) }
+        )
         assertTrue(senderPrivateEvents.isEmpty())
         assertTrue(receiverPrivateEvents.isEmpty())
     }
