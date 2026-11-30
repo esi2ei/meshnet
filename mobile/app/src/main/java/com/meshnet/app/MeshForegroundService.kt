@@ -3844,7 +3844,7 @@ class MeshForegroundService : Service() {
                         sendBroadcastChunk = { payload -> router?.sendEphemeral(payload) == true },
                         sendDirectedChunk = { destination, payload -> router?.sendEphemeralTo(destination, payload) == true },
                         onCommittedMessage = { frame, plaintext ->
-                            emit("${frame.origin}: ${String(plaintext, Charsets.UTF_8)}")
+                            emit("${frame.origin}: ${String(plaintext, Charsets.UTF_8)}", containsPrivateContent = true)
                         },
                         onCapabilityAnnouncement = ::acceptCapabilityPreview,
                         onPolicyCommand = ::acceptGroupPolicyCommand
@@ -4149,10 +4149,12 @@ class MeshForegroundService : Service() {
         }
     }
 
-    private fun emit(message: String) {
+    private fun emit(message: String, containsPrivateContent: Boolean = false) {
+        // Keep private message content in the active app UI, never in the OS notification shade.
         listener?.invoke(message)
+        val notificationText = MeshServiceNotificationText.forEvent(message, containsPrivateContent)
         getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, notification(message.take(80)))
+            .notify(NOTIFICATION_ID, notification(notificationText))
     }
 
     private fun createNotificationChannel() {
