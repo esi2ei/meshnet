@@ -218,20 +218,38 @@ class MeshFileTransferTest {
 
     @Test fun sendsThroughBoundedWindowsAndCompletesAfterReceiverAcknowledges() {
         val sent = mutableListOf<String>()
+        val senderPublicEvents = mutableListOf<String>()
+        val senderPrivateEvents = mutableListOf<String>()
+        val receiverPublicEvents = mutableListOf<String>()
+        val receiverPrivateEvents = mutableListOf<String>()
         lateinit var sender: MeshFileTransfer
         val receiver = track(
-            MeshFileTransfer(context, { message -> sender.accept(message); true }, {})
+            MeshFileTransfer(
+                context = context,
+                sendMessage = { message -> sender.accept(message); true },
+                onEvent = { receiverPublicEvents.add(it) },
+                onPrivateEvent = { receiverPrivateEvents.add(it) }
+            )
         )
         sender = track(
-            MeshFileTransfer(context, { message ->
-                sent.add(message)
-                receiver.accept(message)
-                true
-            }, {})
+            MeshFileTransfer(
+                context = context,
+                sendMessage = { message ->
+                    sent.add(message)
+                    receiver.accept(message)
+                    true
+                },
+                onEvent = { senderPublicEvents.add(it) },
+                onPrivateEvent = { senderPrivateEvents.add(it) }
+            )
         )
         assertTrue(sender.send(Uri.fromFile(source)))
         assertTrue(sent.first().startsWith("~F2M|"))
         assertTrue(sent.any { it.startsWith("~F2C|") })
+        assertTrue("Public sender filenames remain readable", senderPublicEvents.any { it.contains(source.name) })
+        assertTrue("Public receiver filenames remain readable", receiverPublicEvents.any { it.contains(source.name) })
+        assertTrue(senderPrivateEvents.isEmpty())
+        assertTrue(receiverPrivateEvents.isEmpty())
     }
 
     @Test fun exposesCompletedFilesAndExportsThemThroughContentResolver() {
@@ -483,10 +501,15 @@ class MeshFileTransferTest {
         val envelopeFile = File(context.cacheDir, "private-transfer-envelope.mnpe").apply { writeBytes(encoded) }
         lateinit var sender: MeshFileTransfer
         val completed = mutableListOf<File>()
+        val senderPublicEvents = mutableListOf<String>()
+        val senderPrivateEvents = mutableListOf<String>()
+        val receiverPublicEvents = mutableListOf<String>()
+        val receiverPrivateEvents = mutableListOf<String>()
         val receiver = track(MeshFileTransfer(
             context = context,
             sendMessage = { true },
-            onEvent = {},
+            onEvent = { receiverPublicEvents.add(it) },
+            onPrivateEvent = { receiverPrivateEvents.add(it) },
             onCompleted = { completed.add(it) },
             sendMessageTo = { _, message -> sender.accept(recipientId, message); true },
             localNodeId = recipientId,
@@ -500,7 +523,8 @@ class MeshFileTransferTest {
         sender = track(MeshFileTransfer(
             context = context,
             sendMessage = { true },
-            onEvent = {},
+            onEvent = { senderPublicEvents.add(it) },
+            onPrivateEvent = { senderPrivateEvents.add(it) },
             sendMessageTo = { _, message -> receiver.accept(senderId, message); true },
             localNodeId = senderId
         ))
@@ -510,6 +534,10 @@ class MeshFileTransferTest {
             assertEquals(1, completed.size)
             assertArrayEquals(clear, completed.single().readBytes())
             assertFalse(completed.single().readBytes().contentEquals(encoded))
+            assertTrue("Private sender progress must use the private event channel", senderPrivateEvents.any { it.contains("private-note.bin") })
+            assertFalse("Private filenames must not reach ordinary sender events", senderPublicEvents.any { it.contains("private-note.bin") })
+            assertTrue("Private receiver progress/completion must use the private event channel", receiverPrivateEvents.any { it.contains("private-note.bin") })
+            assertFalse("Private filenames must not reach ordinary receiver events", receiverPublicEvents.any { it.contains("private-note.bin") })
         } finally {
             envelopeFile.delete()
             clear.fill(0)
