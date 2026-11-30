@@ -46,6 +46,14 @@ internal class MeshE2eeStateStore(context: Context) {
         Unit
     }
 
+    /** Fail before network or cryptographic work when this coordinator belongs to a forgotten generation. */
+    fun assertActive() = synchronized(PROCESS_LOCK) {
+        check(!lifecyclePreferences.getBoolean(KEY_FORGOTTEN, false) &&
+            lifecyclePreferences.getLong(KEY_GENERATION, 0L) == lifecycleGeneration) {
+            "E2EE state was explicitly forgotten; only a new user opt-in may initialize a coordinator"
+        }
+    }
+
     /** Called only after a new explicit group-E2EE opt-in, never by passive service startup. */
     fun activateAfterExplicitOptIn() = synchronized(PROCESS_LOCK) {
         check(!vault.hasPersistedStateArtifacts()) {
