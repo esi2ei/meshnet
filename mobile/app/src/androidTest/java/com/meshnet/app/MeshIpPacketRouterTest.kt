@@ -574,6 +574,31 @@ class MeshIpPacketRouterTest {
         assertEquals(MeshIpPacketSendResult.REJECTED, missingRoute.sendWithResult(packet))
     }
 
+    @Test fun packetAdmissionSessionNeverSendsThroughReplacementGroupRouter() {
+        val senderId = "source_node_12345678"
+        val receiverId = "target_node_12345678"
+        val senderIp = MeshIpAddress.forNodeId(senderId)
+        val receiverIp = MeshIpAddress.forNodeId(receiverId)
+        val originalRouter = MeshIpPacketRouter(senderId, senderIp, { _, _ -> true }) { true }
+        val replacementRouter = MeshIpPacketRouter(senderId, senderIp, { _, _ -> true }) { true }
+        originalRouter.accept(receiverId, "~IP1A|$receiverIp")
+        replacementRouter.accept(receiverId, "~IP1A|$receiverIp")
+
+        val activeRouter = AtomicReference<MeshIpPacketRouter?>(originalRouter)
+        val session = MeshIpPacketAdmissionSession(originalRouter) {
+            activeRouter.get() === originalRouter
+        }
+        val packet = ipv4Packet(senderIp, receiverIp, 8)
+
+        // The group switch completes before this packet is admitted/retried.
+        activeRouter.set(replacementRouter)
+        assertEquals(MeshIpPacketSendResult.CANCELLED, session.send(packet))
+        assertEquals(MeshIpPacketQueueWaitResult.CANCELLED, session.awaitCapacity(20L) { true })
+        assertEquals(0, originalRouter.pendingPacketCount())
+        assertEquals("A held packet must never be dispatched through the replacement group",
+            0, replacementRouter.pendingPacketCount())
+    }
+
     @Test fun queueCapacityWaitWakesAfterDurableAckRemoval() {
         val senderId = "source_node_12345678"
         val receiverId = "target_node_12345678"
