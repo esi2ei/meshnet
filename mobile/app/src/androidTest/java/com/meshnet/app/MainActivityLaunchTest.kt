@@ -140,7 +140,7 @@ class MainActivityLaunchTest {
             while (!settingsSelected && android.os.SystemClock.uptimeMillis() < deadline) {
                 settingsSelected = evaluateDashboard(
                     dashboard,
-                    """(function(){const b=document.querySelector('button[aria-controls="meshnet-more-menu"]');return !!b&&b.getAttribute('aria-current')==="page"&&(b.getAttribute('aria-label')||'').includes('Settings');})()"""
+                    """(function(){const b=document.querySelector('button[aria-controls="meshnet-more-menu"]');return !!b&&b.getAttribute('aria-current')==="page"&&(b.getAttribute('aria-label')||'').includes('Settings')&&document.activeElement===b;})()"""
                 ) == "true"
                 if (!settingsSelected) Thread.sleep(100)
             }
