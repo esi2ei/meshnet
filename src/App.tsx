@@ -49,13 +49,12 @@ export default function App() {
         if (active) setRuntime(current => ({ ...current, recentEvents: [...current.recentEvents, 'Unable to read native runtime status'].slice(-30) }));
       }
     };
-    readNativeStatus();
     // Keep the header status and live diagnostics current while the app is
     // foregrounded, but stop periodic bridge reads when Android backgrounds it.
     let interval: number | null = null;
     const startPolling = () => {
       if (interval === null && !document.hidden) {
-        interval = window.setInterval(readNativeStatus, 1500);
+        interval = window.setInterval(readNativeStatus, 3000);
       }
     };
     const stopPolling = () => {

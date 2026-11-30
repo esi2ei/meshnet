@@ -24,6 +24,7 @@ native = read("mobile/native/meshnet-e2ee/src/lib.rs")
 cargo = read("mobile/native/meshnet-e2ee/Cargo.toml")
 vault = read("mobile/app/src/main/java/com/meshnet/app/MeshE2eeVault.kt")
 state = read("mobile/app/src/main/java/com/meshnet/app/MeshE2eeStateStore.kt")
+vault_tests = read("mobile/app/src/androidTest/java/com/meshnet/app/MeshE2eeVaultTest.kt")
 
 need("server verifies each OTK against enrolled P-256 identity with a separate signature domain",
      "meshnet.one-time-prekey.v1" in server and "identity_key.verify(raw_sig" in server)
@@ -81,6 +82,37 @@ need("Android Megolm roster fingerprint includes membership generation sequence"
      "${it.deviceId}:${it.joinedAfterSeq}" in coordinator)
 need("Android AtomicFile reads recover backup before reporting missing cryptographic state",
      "target.openRead()" in vault and "target.baseFile.exists()" not in vault)
+need("credential removal fences old E2EE coordinator generations and requires explicit opt-in to reactivate",
+     "KEY_GENERATION" in state and "KEY_FORGOTTEN" in state and
+     "fun assertActive()" in state and "fun activateAfterExplicitOptIn()" in state and
+     "allowActivationAfterForget: Boolean = false" in coordinator and
+     "state.assertActive()" in coordinator and
+     "allowActivationAfterForget = true" in service and
+     "coordinator.initializeAndPublishPrekeys(client)" in service and
+     "credentialRemovalDeletesEncryptedStateAndFencesStaleCoordinators" in vault_tests and
+     "hasPersistedStateArtifacts()" in vault)
+forget_helper_start = service.find("private fun clearE2eeStateForForget()")
+forget_helper_prefix = service[max(0, forget_helper_start - 80):forget_helper_start]
+need("credential forgetting waits for any in-flight E2EE coordinator operation before deleting its vault",
+     forget_helper_start >= 0 and "@Synchronized" in forget_helper_prefix and
+     "@Volatile private var e2eeCoordinator" in service and
+     "clearE2eeStateForForget()" in service and
+     "fun clearAllState() = synchronized(lock)" in coordinator)
+for protected_method in ("sendToDevice", "syncGroupEvents", "receiveEvent", "acknowledgeInboxEvent",
+                         "startGroupEpoch", "ensureGroupEpochCurrent", "resumeGroupEpochKeyDistribution",
+                         "sendGroupMessage", "flushOutbox", "mutateGroupMessage"):
+    method_start = coordinator.find(f"fun {protected_method}(")
+    lock_start = coordinator.find("= synchronized(lock) {", method_start)
+    if method_start < 0 or lock_start < 0 or "state.assertActive()" not in coordinator[lock_start:lock_start + 120]:
+        fail(f"Stale E2EE coordinator must fail closed before work in {protected_method}")
+
+explicit_optin = service[service.index("fun setGroupE2eeEnabled"):service.index("fun sendE2eeGroupMessage(")]
+if ("val coordinator = e2eeCoordinatorFor(identity)" not in explicit_optin or
+        explicit_optin.index("val coordinator = e2eeCoordinatorFor(identity)") > explicit_optin.index("e2eeExecutor.execute")):
+    fail("An explicit E2EE opt-in must capture its coordinator generation before entering the async executor queue")
+factory_marker = "e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }"
+if (service.count(factory_marker) != 1 or service.count("e2eeCoordinatorFor(identity)") < 10):
+    fail("All E2EE service operations must reuse the synchronized process-local coordinator factory")
 need("Kotlin compile and state-transition harnesses are reproducible from the source bundle",
      "test_e2ee_coordinator_compile.sh" in read("infra/scripts/validate-offline.sh") and
      "test_e2ee_epoch_gate.sh" in read("infra/scripts/validate-offline.sh") and

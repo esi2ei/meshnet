@@ -20,7 +20,7 @@ class MeshCrypto(passphrase: CharArray) {
     val groupId: String
 
     init {
-        require(passphrase.size >= 24) { "Use an out-of-band passphrase of at least 24 characters" }
+        require(passphrase.size >= MIN_PASSPHRASE_LENGTH) { "Use an out-of-band passphrase of at least $MIN_PASSPHRASE_LENGTH characters" }
         val spec = PBEKeySpec(passphrase, SALT, 210_000, 256)
         val bytes = try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
@@ -79,6 +79,7 @@ class MeshCrypto(passphrase: CharArray) {
     }
 
     companion object {
+        const val MIN_PASSPHRASE_LENGTH = 24
         private val random = SecureRandom()
         private val SALT = "MeshNet-native-group-v1".toByteArray(Charsets.UTF_8)
         private const val NONCE_BYTES = 12

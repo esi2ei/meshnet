@@ -164,6 +164,18 @@ class MeshOfflineLibraryTest {
     }
 
 
+    @Test fun startupIndexRepairFailureKeepsVerifiedRecoveredEntriesAvailable() {
+        val id = "7".repeat(64)
+        assertTrue(library.observeRemote("node_recovered", id, 64, "recovered.txt"))
+
+        val recovered = MeshOfflineLibrary(context, groupId, beforePersist = {
+            throw IOException("injected startup index repair failure")
+        })
+
+        assertEquals("node_recovered", recovered.remoteItem(id)?.origin)
+        assertTrue(recovered.items().any { it.id == id })
+    }
+
     @Test fun failedCatalogueCommitRollsBackMemoryAndRemovesUnindexedPublishedBlob() {
         val failCommit = AtomicBoolean(false)
         val failingLibrary = MeshOfflineLibrary(context, groupId, beforePersist = {

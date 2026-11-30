@@ -23,8 +23,19 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
     private val state = MeshE2eeStateStore(context)
     private val lock = Any()
 
+    /** Wait for any in-flight coordinator operation, then destructively remove all private E2EE state. */
+    fun clearAllState() = synchronized(lock) {
+        state.clearAll()
+    }
+
     /** Create or restore the Olm account and maintain a replenishable pool of published OTKs. */
-    fun initializeAndPublishPrekeys(client: MeshControlPlaneClient): JSONObject = synchronized(lock) {
+    fun initializeAndPublishPrekeys(
+        client: MeshControlPlaneClient,
+        allowActivationAfterForget: Boolean = false
+    ): JSONObject = synchronized(lock) {
+        // Only the explicit UI opt-in may release a forgotten-state fence. Scheduled
+        // maintenance is deliberately read/write-only within its existing generation.
+        if (allowActivationAfterForget) state.activateAfterExplicitOptIn() else state.assertActive()
         val status = client.prekeyStatus()
         var accountPickle = state.read(ACCOUNT_RECORD)
         if (accountPickle == null) {
@@ -82,6 +93,7 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
         targetDeviceId: String,
         plaintext: ByteArray
     ): JSONObject = synchronized(lock) {
+        state.assertActive()
         require(targetDeviceId != identity.nodeId) { "Cannot create an outbound peer session to this device" }
         require(plaintext.isNotEmpty() && plaintext.size <= MAX_PLAINTEXT_BYTES)
         checkOutboxCapacity(plaintext.size)
@@ -134,6 +146,7 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
      * committed atomically, so a crash cannot persist a ratchet step while replaying its event.
      */
     fun syncGroupEvents(client: MeshControlPlaneClient, groupId: String): JSONArray = synchronized(lock) {
+        state.assertActive()
         val cursorRecord = cursorRecord(groupId)
         var cursor = state.read(cursorRecord)?.toLongOrNull() ?: 0L
         val page = client.fetchEvents(groupId, cursor).getJSONArray("events")
@@ -162,6 +175,7 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
         event: JSONObject,
         eventSequence: Long = event.optLong("seq", 0L)
     ): JSONObject? = synchronized(lock) {
+        state.assertActive()
         val sequence = eventSequence
         require(sequence > 0) { "A positive server event sequence is required" }
         val cursorKey = cursorRecord(groupId)
@@ -351,6 +365,7 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
     }
 
     fun acknowledgeInboxEvent(groupId: String, eventSequence: Long) = synchronized(lock) {
+        state.assertActive()
         require(eventSequence > 0)
         val key = inboxRecord(groupId)
         val current = JSONArray(state.read(key) ?: "[]")
@@ -412,6 +427,7 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
 
     /** Create a new Megolm epoch and deliver its key individually to each active peer via Olm. */
     fun startGroupEpoch(client: MeshControlPlaneClient, groupId: String): JSONObject = synchronized(lock) {
+        state.assertActive()
         // The server is authoritative for both the roster and readiness. Do not trust a caller-supplied list.
         val readiness = client.e2eeReadiness(groupId)
         require(readiness.optBoolean("allReady", false)) {
@@ -452,6 +468,7 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
      * A roster change forces a new epoch; no old session key is sent to newly joined devices.
      */
     fun ensureGroupEpochCurrent(client: MeshControlPlaneClient, groupId: String): JSONObject? = synchronized(lock) {
+        state.assertActive()
         val members = client.listMembers(groupId).getJSONArray("members")
         val activeRoster = activeRoster(members)
         val active = activeRoster.map { it.deviceId }
@@ -467,6 +484,7 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
 
     /** Retry key distribution only to the exact roster for which this epoch was created. */
     fun resumeGroupEpochKeyDistribution(client: MeshControlPlaneClient, groupId: String): JSONObject = synchronized(lock) {
+        state.assertActive()
         val readiness = client.e2eeReadiness(groupId)
         require(readiness.optBoolean("allReady", false)) {
             "E2EE epoch recovery is waiting for every ACTIVE member to publish authenticated identity and one-time prekeys"
@@ -533,6 +551,7 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
         plaintext: ByteArray,
         expiresAt: Long? = null
     ): JSONObject = synchronized(lock) {
+        state.assertActive()
         require(plaintext.isNotEmpty() && plaintext.size <= MAX_PLAINTEXT_BYTES)
         val nowSeconds = System.currentTimeMillis() / 1000L
         require(expiresAt == null || expiresAt in (nowSeconds + 1L)..(nowSeconds + 30L * 24L * 60L * 60L)) {
@@ -582,6 +601,7 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
 
     /** Retry all encrypted pending sends using their original IDs and ciphertexts (idempotent). */
     fun flushOutbox(client: MeshControlPlaneClient): Int = synchronized(lock) {
+        state.assertActive()
         val raw = state.read(OUTBOX_RECORD) ?: return 0
         val queue = JSONArray(raw)
         val retained = JSONArray()
@@ -628,6 +648,7 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
         kind: com.meshnet.app.roadmap.MessageMutationKind,
         replacementPlaintext: ByteArray? = null
     ): JSONObject = synchronized(lock) {
+        state.assertActive()
         require(groupId.matches(Regex("[A-Za-z0-9_-]{8,96}")) &&
             messageId.matches(Regex("[A-Za-z0-9_-]{8,96}")))
         if (kind == com.meshnet.app.roadmap.MessageMutationKind.EDIT) {

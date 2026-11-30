@@ -103,8 +103,9 @@ class MeshForegroundService : Service() {
     private val e2eeLastMaintenanceAt = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile private var e2eeStateLabel = "DISABLED"
     @Volatile private var e2eeStateDetail = "E2EE is off until explicitly enabled for this group"
-    private var e2eeCoordinator: MeshE2eeCoordinator? = null
+    @Volatile private var e2eeCoordinator: MeshE2eeCoordinator? = null
     private lateinit var walletEnvelopePreferences: SharedPreferences
+    @Volatile private var storesInitialized = false
     private data class PendingOfflineWalletEnvelope(
         val count: Int,
         val prefix: String,
@@ -160,21 +161,56 @@ class MeshForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        outbox = MeshQueueStore(this)
-        secretStore = MeshSecretStore(this)
-        offlineWallet = MeshOfflineWalletStore(this)
-        // Restore only the namespace identified by the locally encrypted saved credential.
-        // If the Keystore is unavailable or no credential exists, expose an empty namespace.
-        val savedGroupId = runCatching {
-            secretStore.load()?.let { MeshCrypto(it.toCharArray()).groupId }
-        }.getOrNull()
-        offlineLibrary = MeshOfflineLibrary(
-            this, savedGroupId ?: MeshOfflineLibrary.UNASSIGNED_GROUP_ID
-        )
-        offlineLibrary.items().filter { it.pending }.forEach { pendingOfflineDownloadIds.add(it.id) }
-        walletEnvelopePreferences = getSharedPreferences(WALLET_ENVELOPE_PREFERENCES, MODE_PRIVATE)
-        restorePendingOfflinePayments()
+        // Keep Service creation fast. ACTION_START must enter foreground before opening
+        // SQLite, decrypting saved credentials or re-hashing local-library files.
         createNotificationChannel()
+    }
+
+    /**
+     * Opens durable stores only after an explicit mesh start has entered foreground, or
+     * when the user explicitly requests credential/data removal. Build into local values
+     * first so a failed constructor never leaves partially initialized lateinit fields.
+     */
+    @Synchronized
+    private fun initializeLocalStores() {
+        if (storesInitialized) return
+        val initializedOutbox = MeshQueueStore(this)
+        try {
+            val initializedSecretStore = MeshSecretStore(this)
+            val initializedOfflineWallet = MeshOfflineWalletStore(this)
+            // Restore only the namespace identified by the locally encrypted saved credential.
+            // If the Keystore is unavailable or no credential exists, expose an empty namespace.
+            val savedGroupId = runCatching {
+                initializedSecretStore.load()?.let { MeshCrypto(it.toCharArray()).groupId }
+            }.getOrNull()
+            val initializedLibrary = MeshOfflineLibrary(
+                this, savedGroupId ?: MeshOfflineLibrary.UNASSIGNED_GROUP_ID
+            )
+            val pendingDownloads = initializedLibrary.items().filter { it.pending }.map { it.id }
+            val initializedWalletPreferences =
+                getSharedPreferences(WALLET_ENVELOPE_PREFERENCES, MODE_PRIVATE)
+
+            outbox = initializedOutbox
+            secretStore = initializedSecretStore
+            offlineWallet = initializedOfflineWallet
+            offlineLibrary = initializedLibrary
+            walletEnvelopePreferences = initializedWalletPreferences
+            pendingOfflineDownloadIds.clear()
+            pendingOfflineDownloadIds.addAll(pendingDownloads)
+            storesInitialized = true
+
+            runCatching { restorePendingOfflinePayments() }.onFailure { error ->
+                // Keep the validated in-memory restore and let later wallet activity retry persistence.
+                android.util.Log.e(
+                    "MeshForegroundService",
+                    "Pending offline payment state could not be rewritten during startup",
+                    error
+                )
+            }
+        } catch (error: Exception) {
+            runCatching { initializedOutbox.close() }
+            throw error
+        }
     }
 
     /**
@@ -1236,6 +1272,23 @@ class MeshForegroundService : Service() {
         }
     }
 
+    /** Return the one process-local coordinator used by all UI and maintenance operations. */
+    @Synchronized
+    private fun e2eeCoordinatorFor(identity: MeshDeviceIdentity): MeshE2eeCoordinator =
+        e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+
+    /** Serialize Forget with every operation on the current coordinator, then detach that generation. */
+    @Synchronized
+    private fun clearE2eeStateForForget() {
+        try {
+            val current = e2eeCoordinator
+            if (current != null) current.clearAllState()
+            else MeshE2eeStateStore(applicationContext).clearAll()
+        } finally {
+            e2eeCoordinator = null
+        }
+    }
+
     /** Enrollment and group-key distribution are asynchronous; the feature is never enabled on partial setup. */
     fun setGroupE2eeEnabled(enabled: Boolean): Boolean {
         val groupId = localMembershipJoin?.groupId ?: return false
@@ -1259,11 +1312,13 @@ class MeshForegroundService : Service() {
         e2eeStateLabel = "PREPARING"
         e2eeStateDetail = "Local opt-in saved; publishing signed Olm identity and waiting for every ACTIVE member"
         emit("Group E2EE opt-in saved. This device will publish its keys and wait until all ACTIVE members are ready")
+        // Capture the coordinator generation when the user opts in, before this task can
+        // wait in the executor queue. A later Forget then fences this stale queued operation.
+        val coordinator = e2eeCoordinatorFor(identity)
         e2eeExecutor.execute {
             try {
                 val client = MeshControlPlaneClient(baseUrl, identity)
-                val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
-                coordinator.initializeAndPublishPrekeys(client)
+                coordinator.initializeAndPublishPrekeys(client, allowActivationAfterForget = true)
                 val readiness = client.e2eeReadiness(groupId)
                 val ready = readiness.optInt("readyCount", 0)
                 val total = readiness.optInt("memberCount", 0)
@@ -1308,7 +1363,7 @@ class MeshForegroundService : Service() {
         requireActiveLocalMessageMember()
         val baseUrl = prefs.getString(KEY_E2EE_CONTROL_PLANE_URL, null) ?: throw IllegalStateException("E2EE control plane is not configured")
         val client = MeshControlPlaneClient(baseUrl, identity)
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         require(expiresInSeconds == 0L || expiresInSeconds in 60L..(30L * 24L * 60L * 60L)) {
             "Message expiry must be 0 (never) or between one minute and 30 days"
         }
@@ -1331,7 +1386,7 @@ class MeshForegroundService : Service() {
         val (groupId, client) = activeSignedGroupControlPlane()
         check(e2eeEnabled(groupId)) { "Group E2EE must be enabled to mutate encrypted messages" }
         val identity = deviceIdentity ?: throw SecurityException("Device identity is unavailable")
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         val bytes = replacementText?.toByteArray(Charsets.UTF_8)
         val result = coordinator.mutateGroupMessage(client, groupId, messageId, kind, bytes)
         emit("E2EE message $messageId ${kind.name.lowercase(java.util.Locale.ROOT)} committed at revision ${result.optLong("revision")}")
@@ -1342,7 +1397,7 @@ class MeshForegroundService : Service() {
         val groupId = localMembershipJoin?.groupId ?: return JSONArray()
         if (!e2eeEnabled(groupId)) return JSONArray()
         val identity = deviceIdentity ?: return JSONArray()
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         return coordinator.ownedGroupMessages(groupId)
     }
 
@@ -1379,7 +1434,7 @@ class MeshForegroundService : Service() {
         val identity = deviceIdentity ?: return null
         val prefs = getSharedPreferences(E2EE_PREFERENCES, MODE_PRIVATE)
         val baseUrl = prefs.getString(KEY_E2EE_CONTROL_PLANE_URL, null)?.takeIf { it.isNotBlank() } ?: return null
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         val localFingerprint = com.meshnet.app.roadmap.RoadmapPrimitives.sha256(identity.publicKey.toByteArray(Charsets.UTF_8))
         val protector = MeshE2eePrivateContentKeyProtector(
             groupId, ownerId, localFingerprint, coordinator, MeshControlPlaneClient(baseUrl, identity)
@@ -1402,7 +1457,7 @@ class MeshForegroundService : Service() {
         val identity = deviceIdentity ?: return null
         val prefs = getSharedPreferences(E2EE_PREFERENCES, MODE_PRIVATE)
         val baseUrl = prefs.getString(KEY_E2EE_CONTROL_PLANE_URL, null)?.takeIf { it.isNotBlank() } ?: return null
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         val localFingerprint = com.meshnet.app.roadmap.RoadmapPrimitives.sha256(identity.publicKey.toByteArray(Charsets.UTF_8))
         val protector = MeshE2eePrivateContentKeyProtector(
             groupId, nodeId, localFingerprint, coordinator, MeshControlPlaneClient(baseUrl, identity)
@@ -1421,7 +1476,7 @@ class MeshForegroundService : Service() {
         val identity = deviceIdentity ?: throw SecurityException("Device identity is unavailable")
         require(destinationDeviceId in requireActiveLocalMessageMember()) { "Recipient is not an ACTIVE member of this group" }
         val baseUrl = prefs.getString(KEY_E2EE_CONTROL_PLANE_URL, null) ?: throw IllegalStateException("E2EE control plane is not configured")
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         val result = coordinator.sendToDevice(MeshControlPlaneClient(baseUrl, identity), groupId, destinationDeviceId, message.toByteArray(Charsets.UTF_8))
         emit(if (result.optBoolean("queuedForRetry")) "E2EE direct message encrypted and saved for retry" else "E2EE direct message encrypted and relayed")
         return true
@@ -1432,7 +1487,7 @@ class MeshForegroundService : Service() {
         val prefs = getSharedPreferences(E2EE_PREFERENCES, MODE_PRIVATE)
         if (!prefs.getBoolean(e2eeEnabledKey(groupId), false)) return JSONArray()
         val identity = deviceIdentity ?: return JSONArray()
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         val source = coordinator.pendingInbox(groupId)
         val result = JSONArray()
         for (index in 0 until source.length()) {
@@ -1452,7 +1507,7 @@ class MeshForegroundService : Service() {
     fun acknowledgeE2eeInboxEvent(sequence: Long): Boolean {
         val groupId = localMembershipJoin?.groupId ?: return false
         val identity = deviceIdentity ?: return false
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         coordinator.acknowledgeInboxEvent(groupId, sequence)
         return true
     }
@@ -1478,7 +1533,7 @@ class MeshForegroundService : Service() {
         e2eeExecutor.execute {
             try {
                 val client = MeshControlPlaneClient(baseUrl, identity)
-                val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+                val coordinator = e2eeCoordinatorFor(identity)
                 coordinator.initializeAndPublishPrekeys(client)
                 val readiness = client.e2eeReadiness(groupId)
                 if (readiness.optBoolean("allReady", false) && readiness.optInt("memberCount", 0) >= 2) {
@@ -1553,10 +1608,32 @@ class MeshForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         if (action == ACTION_STOP || action == ACTION_FORGET_CREDENTIALS) {
-            stopMesh()
+            if (action == ACTION_FORGET_CREDENTIALS) {
+                try {
+                    initializeLocalStores()
+                } catch (error: Exception) {
+                    android.util.Log.e("MeshForegroundService", "Could not initialize stores for credential removal", error)
+                    runCatching { emit("Credential removal could not initialize local storage; no data was cleared") }
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+            }
+            if (storesInitialized) stopMesh()
             if (action == ACTION_FORGET_CREDENTIALS) {
                 // Attempt every local cleanup independently: a failing secure-preference
                 // deletion must not prevent the queue or membership database from being erased.
+                val e2eeStateCleared = runCatching {
+                    // This durable generation fence blocks old coordinator instances from
+                    // recreating private pickles/ratchets after the vault is deleted.
+                    clearE2eeStateForForget()
+                }.onFailure { emit("Could not clear encrypted Olm/Megolm account, session and inbox state: ${it.message}") }
+                    .isSuccess
+                val e2eePreferencesCleared = runCatching {
+                    getSharedPreferences(E2EE_PREFERENCES, MODE_PRIVATE).edit().clear().commit()
+                }.getOrDefault(false)
+                e2eeStateLabel = "DISABLED"
+                e2eeStateDetail = "E2EE state was explicitly forgotten on this device"
                 val secretCleared = runCatching { secretStore.clear() }
                     .onFailure { emit("Could not clear saved group credentials: ${it.message}") }
                     .isSuccess
@@ -1572,8 +1649,9 @@ class MeshForegroundService : Service() {
                 }.getOrDefault(false)
                 offlineLibrary = MeshOfflineLibrary(this, MeshOfflineLibrary.UNASSIGNED_GROUP_ID)
                 pendingOfflineDownloadIds.clear()
-                emit(if (secretCleared && queueCleared && membershipCleared && libraryCleared && featurePreferencesCleared) {
-                    "Saved group credentials, local message queue, delivery evidence, membership history and offline-library data deleted"
+                emit(if (secretCleared && queueCleared && membershipCleared && libraryCleared &&
+                    featurePreferencesCleared && e2eeStateCleared && e2eePreferencesCleared) {
+                    "Saved group credentials, encrypted E2EE vault and keys, local message queue, delivery evidence, membership history and offline-library data deleted"
                 } else {
                     "Credential forgetting is incomplete; see preceding errors and retry before reusing this device"
                 })
@@ -1596,12 +1674,50 @@ class MeshForegroundService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        serviceSessionState = ServiceSessionState.STARTING
+        // Android starts the foreground-service deadline when the service is launched.
+        // Promote immediately after validating explicit user intent, before any Keystore,
+        // SQLite, membership cleanup or passphrase work can delay this main-thread callback.
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification("Preparing local mesh…"),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification("Preparing local mesh…"))
+            }
+        } catch (error: Exception) {
+            serviceSessionState = ServiceSessionState.STOPPED
+            android.util.Log.e("MeshForegroundService", "Could not enter foreground before mesh startup", error)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val supplied = intent?.getStringExtra(EXTRA_PASSPHRASE)?.takeIf { it.isNotBlank() }
+        if (supplied != null && supplied.length < MeshCrypto.MIN_PASSPHRASE_LENGTH) {
+            serviceSessionState = ServiceSessionState.STOPPED
+            emit("Group passphrase must contain at least ${MeshCrypto.MIN_PASSPHRASE_LENGTH} characters; existing group data was not changed")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        try {
+            initializeLocalStores()
+        } catch (error: Exception) {
+            serviceSessionState = ServiceSessionState.STOPPED
+            android.util.Log.e("MeshForegroundService", "Could not initialize local stores after foreground promotion", error)
+            runCatching { emit("Local storage could not be initialized; the mesh was not started") }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        serviceSessionState = ServiceSessionState.STARTING
         val stored = try { secretStore.load() } catch (error: Exception) {
             if (supplied == null) {
                 serviceSessionState = ServiceSessionState.STOPPED
                 emit(error.message ?: "Unable to unlock saved group credentials")
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
@@ -1609,6 +1725,7 @@ class MeshForegroundService : Service() {
             if (!cleared) {
                 serviceSessionState = ServiceSessionState.STOPPED
                 emit("Saved credentials could not be safely reset; refusing to continue with a new group")
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
@@ -1625,43 +1742,106 @@ class MeshForegroundService : Service() {
                         runCatching { MeshCrypto(previous.toCharArray()).groupId }.getOrNull()
                     }
                     stopMesh()
-                    // Stop serving or exposing the previous group's content while credentials change.
+                    // The signed membership log is a separate SQLite database from the
+                    // message outbox. Snapshot the affected events so a later outbox failure
+                    // can restore them rather than leaving the old credential with no roster.
                     offlineLibrary = MeshOfflineLibrary(this, MeshOfflineLibrary.UNASSIGNED_GROUP_ID)
                     pendingOfflineDownloadIds.clear()
-                    outbox.clearAll()
-                    val membershipCleared = if (previousGroupId != null) {
-                        clearMembershipGroupData(previousGroupId)
-                    } else {
-                        clearAllMembershipData()
+                    val membershipStore = MeshGroupMembershipStore(this)
+                    try {
+                        val membershipBackup = if (previousGroupId != null) {
+                            membershipStore.events(previousGroupId)
+                        } else {
+                            membershipStore.allEvents()
+                        }
+                        var credentialWriteAttempted = false
+                        var membershipCleared = false
+                        try {
+                            // Persist the replacement credential before deleting any old
+                            // group data. A failed Keystore/SharedPreferences write must not
+                            // destroy the only data that the still-active old credential opens.
+                            credentialWriteAttempted = true
+                            secretStore.save(supplied)
+                            if (previousGroupId != null) membershipStore.clearGroup(previousGroupId)
+                            else membershipStore.clearAll()
+                            membershipCleared = true
+                            // This is one SQLite transaction. If it fails, restore the
+                            // membership snapshot and roll the credential back below.
+                            outbox.clearAll()
+                        } catch (error: Exception) {
+                            var membershipRestored = true
+                            if (membershipCleared) {
+                                membershipRestored = runCatching {
+                                    membershipStore.merge(membershipBackup)
+                                }.onFailure { restoreError ->
+                                    android.util.Log.e(
+                                        "MeshForegroundService",
+                                        "Previous group membership rollback failed",
+                                        restoreError
+                                    )
+                                }.isSuccess
+                            }
+                            val credentialsRestored = if (credentialWriteAttempted) {
+                                runCatching {
+                                    if (stored != null) secretStore.save(stored) else secretStore.clear()
+                                }.onFailure { rollbackError ->
+                                    android.util.Log.e(
+                                        "MeshForegroundService",
+                                        "Previous group credential rollback failed",
+                                        rollbackError
+                                    )
+                                }.isSuccess
+                            } else {
+                                true
+                            }
+                            if (!credentialsRestored) {
+                                // Never allow old-key ciphertext to be replayed under a
+                                // replacement credential when rollback itself is unavailable.
+                                runCatching { outbox.clearAll() }.onFailure { clearError ->
+                                    android.util.Log.e(
+                                        "MeshForegroundService",
+                                        "Could not fail closed after credential rollback failure",
+                                        clearError
+                                    )
+                                }
+                                emit("Group switch rollback could not restore the old credential; queued frames were cleared best-effort")
+                            }
+                            if (!membershipRestored) {
+                                emit("Group switch rollback could not fully restore the previous membership log; reconnect and reconcile that group before relying on its roster")
+                            }
+                            throw IllegalStateException(
+                                "Group switch failed; previous credentials and membership were restored where possible: ${error.message}",
+                                error
+                            )
+                        }
+                    } finally {
+                        runCatching { membershipStore.close() }.onFailure { closeError ->
+                            android.util.Log.e("MeshForegroundService", "Could not close membership store after group transition", closeError)
+                        }
                     }
-                    if (!membershipCleared) {
-                        emit("Group switch cancelled because previous-group membership history could not be cleared")
-                        throw IllegalStateException("Previous group membership cleanup failed; new credentials were not saved")
+                    runCatching {
+                        emit("Group changed; old encrypted frames, replay IDs and prior group membership history were discarded")
                     }
-                    emit("Group changed; old encrypted frames, replay IDs and prior group membership history were discarded")
+                } else {
+                    secretStore.save(supplied)
                 }
-                secretStore.save(supplied)
                 supplied
             } else stored
         } catch (error: Exception) {
             serviceSessionState = ServiceSessionState.STOPPED
             emit(error.message ?: "Unable to save group credentials")
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return START_NOT_STICKY
         }
 
         if (router == null && !passphrase.isNullOrBlank()) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, notification("Starting local mesh…"),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-            } else {
-                startForeground(NOTIFICATION_ID, notification("Starting local mesh…"))
-            }
             startMesh(passphrase)
             serviceSessionState = if (router != null) ServiceSessionState.CONNECTED else ServiceSessionState.STOPPED
         } else if (router == null) {
             emit("No saved group credentials. Open MeshNet and enter the group passphrase.")
             serviceSessionState = ServiceSessionState.STOPPED
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return START_NOT_STICKY
         } else {
@@ -1759,6 +1939,11 @@ class MeshForegroundService : Service() {
                 .put("active", false)
                 .put("optedIn", isExperimentalGroupDeliveryEnabled())
                 .put("dataTransfersEnabled", false)
+                .put("activeMemberCount", 0)
+                .put("v7ReadyCount", 0)
+                .put("v6OnlyCount", 0)
+                .put("expiredCount", 0)
+                .put("unknownCount", 0)
                 .put("reason", "Mesh or capability inventory is not initialized")
                 .put("members", org.json.JSONArray())
                 .toString()
@@ -3445,280 +3630,285 @@ class MeshForegroundService : Service() {
             stopSelf()
             return
         }
-        // The content catalogue, blobs, pending downloads and revocation tombstones are
-        // isolated per derived group ID. Never reuse the unassigned or another group's store.
-        offlineLibrary = MeshOfflineLibrary(this, crypto.groupId, quotaGuard = { incomingBytes, usedBytes, now ->
-            val owner = nodeId
-            val quota = StorageQuota(
-                ownerId = owner,
-                maxBytes = MeshOfflineLibrary.MAX_STORAGE_BYTES,
-                usedBytes = usedBytes,
-                expiresAt = Long.MAX_VALUE
-            )
-            QuotaExpiryAndBackup.canStore(quota, incomingBytes, now)
-        })
-        roadmapDeliveryRuntime = runCatching {
-            AndroidGroupDeliveryRuntime(outbox, crypto.groupId, identity, crypto)
-        }.onFailure { error ->
-            emit("Reliable v7 group-delivery persistence is unavailable; v6 remains active: ${error.message}")
-        }.getOrNull()
-        groupPolicyJournal = roadmapDeliveryRuntime?.let { runtime ->
-            com.meshnet.app.roadmap.SignedGroupPolicyJournal(runtime.blobs, expectedGroupId = crypto.groupId)
-        }
-        deviceTrustRuntime = roadmapDeliveryRuntime?.let { runtime ->
-            runCatching { AndroidDeviceTrustRuntime(crypto.groupId, identity, runtime.blobs) }
-                .onFailure { error -> emit("Encrypted owner-device trust cache is unavailable: ${error.message}") }
-                .getOrNull()
-        }
-        if (roadmapDeliveryRuntime != null) {
-            emit("Encrypted group policy journal and signed v7 message stores initialized; experimental v7 remains opt-in")
-        }
-        pendingOfflineDownloadIds.clear()
-        offlineLibrary.items().filter { it.pending }.forEach { pendingOfflineDownloadIds.add(it.id) }
-
-        val membershipStore = MeshGroupMembershipStore(this)
-        groupMembershipStore = membershipStore
-        routeControlPreferences = getSharedPreferences(ROUTE_CONTROL_PREFERENCES, MODE_PRIVATE)
-        authenticatedRouteControl = AuthenticatedRouteControlPlane(
-            verifier = { route ->
-                val activeMember = runCatching { membershipStore.roster(crypto.groupId).singleOrNull {
-                    it.memberId == route.origin && it.status == "ACTIVE"
-                } }.getOrNull()
-                activeMember != null && MeshDeviceIdentity.verifyPublicKeyBinding(activeMember.publicKey, route.origin) &&
-                    AuthenticatedRouteAdvertisementCodec.verify(activeMember.publicKey, route)
-            },
-            watermarkStore = object : RouteSequenceWatermarkStore {
-                private fun key(origin: String, destination: String): String {
-                    val material = "${crypto.groupId}\u0000$origin\u0000$destination".toByteArray(Charsets.UTF_8)
-                    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(material)
-                        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                    return "$RECEIVED_ROUTE_SEQUENCE_PREFIX$digest"
-                }
-                override fun lastSequence(origin: String, destination: String): Long =
-                    routeControlPreferences.getLong(key(origin, destination), 0L)
-                override fun recordSequence(origin: String, destination: String, sequence: Long): Boolean =
-                    synchronized(routeControlPreferences) {
-                        val preferenceKey = key(origin, destination)
-                        val previous = routeControlPreferences.getLong(preferenceKey, 0L)
-                        if (sequence <= previous || sequence <= 0L) return@synchronized false
-                        val tracked = routeControlPreferences.all.keys.count { it.startsWith(RECEIVED_ROUTE_SEQUENCE_PREFIX) }
-                        if (previous == 0L && tracked >= MAX_RECEIVED_ROUTE_SEQUENCE_RECORDS) return@synchronized false
-                        routeControlPreferences.edit().putLong(preferenceKey, sequence).commit()
-                    }
-            }
-        )
-        val localCounter = membershipStore.events(crypto.groupId)
-            .filter { it.memberId == nodeId }
-            .maxOfOrNull { it.counter }?.plus(1L) ?: 1L
-        val localJoin = MeshMembershipEvent.create(
-            identity, crypto.groupId, localCounter, MeshMembershipEvent.JOIN
-        )
-        membershipStore.append(localJoin)
-        localMembershipJoin = localJoin
-        privateFileAccessRuntime = roadmapDeliveryRuntime?.let { runtime ->
-            runCatching {
-                AndroidPrivateFileAccessRuntime(crypto.groupId, identity, runtime.blobs, membershipStore)
-            }.onFailure { error -> emit("Private-file grant storage is unavailable; private transfers remain blocked: ${error.message}") }
-                .getOrNull()
-        }
-        fileTransfer = MeshFileTransfer(
-            context = this,
-            sendMessage = { text -> router?.sendMessage(text) ?: false },
-            onEvent = ::emit,
-            canQueueBatch = outbox::canAcceptBatch,
-            onCompleted = ::onOfflineFileCompleted,
-            sendMessageTo = { destination, text -> router?.sendMessageTo(destination, text) == true },
-            localNodeId = nodeId,
-            authorizeIncoming = ::authorizeIncomingOfflineTransfer,
-            authorizePrivateIncoming = ::authorizeIncomingPrivateTransfer,
-            decryptPrivateEnvelope = ::decryptIncomingPrivateEnvelope
-        )
-        router = MeshRouter(
-            nodeId = nodeId,
-            crypto = crypto,
-            send = { frame ->
-                if (!outbox.enqueue(frame)) {
-                    emit("Outbox is full or frame is invalid; message was not queued")
-                    false
-                } else {
-                    // Persist the local copy first, then optionally hand the same authenticated frame
-                    // to the global E2EE relay spool. The bridge never accepts EPHEMERAL/media frames.
-                    val globalAccepted = queueGlobalBridgeFrame(frame)
-                    // A receipt has no ACK-of-ACK. Once a connected peer accepts it into
-                    // an available local transport write queue, retain only the ability to regenerate it
-                    // when the original message is seen again.
-                    val bleAccepted = transport?.sendToPeers(frame) == true
-                    val wifiAccepted = wifiTransport?.sendToPeers(frame) == true
-                    val awareAccepted = wifiAwareTransport?.sendToPeers(frame) == true
-                    if (bleAccepted || wifiAccepted || awareAccepted) outbox.retireAcknowledgement(frame)
-                    bleAccepted || wifiAccepted || awareAccepted || globalAccepted || outbox.containsFrame(frame)
-                }
-            },
-            onMessage = ::emit,
-            hasReceived = outbox::hasReceived,
-            markReceived = outbox::markReceived,
-            acknowledge = outbox::acknowledge,
-            validateAcknowledgement = outbox::receiptMatches,
-            recordDestination = outbox::recordDestination,
-            forgetDestination = outbox::forgetDestination,
-            identity = identity,
-            authorizeInboundFrame = { frame, plaintext, _ ->
-                // A verified self-asserted device signature is necessary but not sufficient:
-                // regular traffic must also match one ACTIVE member's exact enrolled key.
-                // The only bootstrap exception is the signed membership anti-entropy control
-                // plane; it can replicate membership events but cannot carry user messages.
-                val rows = runCatching {
-                    groupMembershipStore?.roster(crypto.groupId).orEmpty().filter { it.memberId == frame.origin }
-                }.getOrDefault(emptyList())
-                when (rows.size) {
-                    0 -> frame.kind == MeshFrame.KIND_EPHEMERAL && plaintext.startsWith("~GM2|")
-                    1 -> {
-                        val member = rows.single()
-                        val keyBound = member.publicKey == frame.deviceKey &&
-                            MeshDeviceIdentity.verifyPublicKeyBinding(member.publicKey, frame.origin)
-                        when (member.status) {
-                            "ACTIVE" -> keyBound
-                            // An incomplete replica may receive only membership sync pages so
-                            // anti-entropy can repair the local projection; no application data.
-                            "INCOMPLETE" -> keyBound && frame.kind == MeshFrame.KIND_EPHEMERAL &&
-                                plaintext.startsWith("~GM2|")
-                            else -> false
-                        }
-                    }
-                    else -> false
-                }
-            },
-            onFramePayload = { origin, plaintext ->
-                handleOfflineLibraryPayload(origin, plaintext) || fileTransfer?.accept(origin, plaintext) == true
-            },
-            onPayload = { plaintext ->
-                if (plaintext.startsWith("$OFFLINE_PAYMENT_PREFIX|") || plaintext.startsWith("$OFFLINE_ACK_PREFIX|")) {
-                    handleRouterMessage(plaintext)
-                    true
-                } else false
-            },
-            sendEphemeralFrame = { frame ->
-                val bleSent = transport?.sendToPeers(frame) == true
-                val p2pSent = wifiTransport?.sendToPeers(frame) == true
-                val awareSent = wifiAwareTransport?.sendToPeers(frame) == true
-                bleSent || p2pSent || awareSent
-            },
-            onEphemeralPayload = { origin, plaintext ->
-                if (membershipSync?.accept(origin, plaintext) != true) {
-                    handleEphemeralPayload(origin, plaintext)
-                }
-            },
-            sendRelay = { frame, ingress ->
-                sendMeshFrameToOthers(frame, ingress)
-                val queued = outbox.containsFrame(frame)
-                if (queued) emit("Relay frame remains durable until a transport can accept it")
-                else emit("Relay frame could not be stored in the durable outbox")
-                queued
-            },
-            sendEphemeralRelay = { frame, ingress -> sendMeshFrameToOthers(frame, ingress, durable = false) },
-            resolveNextHops = routeRegistry::nextHopsFor,
-            sendToPeer = ::sendMeshFrameToPeer,
-            sendEphemeralToPeer = ::sendEphemeralMeshFrameToPeer,
-            onRouteObserved = { path, ingress ->
-                if (routeRegistry.observe(path, ingressPeer = ingress)) emit("Observed mesh route: ${path.joinToString(" → ")}")
-                val remoteOrigin = path.firstOrNull()
-                val activeMember = remoteOrigin?.let { memberId ->
-                    runCatching { groupMembershipStore?.roster(crypto.groupId)?.singleOrNull { it.memberId == memberId && it.status == "ACTIVE" } }
-                        .getOrNull()
-                }
-                if (remoteOrigin != null && activeMember != null && ingress != null &&
-                    MeshDeviceIdentity.verifyPublicKeyBinding(activeMember.publicKey, remoteOrigin) &&
-                    routeRegistry.observeAuthenticatedNeighbor(nodeId, remoteOrigin, ingress)) {
-                    publishAuthenticatedRouteAdvertisements(force = true)
-                }
-            },
-            onAuthenticatedControlPayload = ::acceptAuthenticatedRouteAdvertisement
-        )
-        roadmapDeliveryRuntime?.let { runtime ->
-            runCatching {
-                runtime.configureTransport(
-                    sendBroadcastChunk = { payload -> router?.sendEphemeral(payload) == true },
-                    sendDirectedChunk = { destination, payload -> router?.sendEphemeralTo(destination, payload) == true },
-                    onCommittedMessage = { frame, plaintext ->
-                        emit("${frame.origin}: ${String(plaintext, Charsets.UTF_8)}")
-                    },
-                    onCapabilityAnnouncement = ::acceptCapabilityPreview,
-                    onPolicyCommand = ::acceptGroupPolicyCommand
-                )
-                publishCapabilityPreview(force = true)
-            }.onFailure { error ->
-                roadmapDeliveryRuntime = null
-                emit("v7 integration initialization failed closed; v6 remains active: ${error.message}")
-            }
-        }
-        membershipSync = MeshMembershipSyncProtocol(
-            groupId = crypto.groupId,
-            localNodeId = nodeId,
-            store = membershipStore,
-            send = { destination, payload ->
-                val activeRouter = router
-                if (destination == null) activeRouter?.sendEphemeral(payload) == true
-                else activeRouter?.sendEphemeralTo(destination, payload) == true
-            },
-            onEvent = ::emit
-        )
-        ipAnnouncementHandler.removeCallbacks(membershipSyncTicker)
-        ipAnnouncementHandler.postDelayed(membershipSyncTicker, MEMBERSHIP_SYNC_TICK_MS)
-        processCompletedPendingOfflinePayments()
-        liveVoiceCall = MeshLiveVoiceCall(
-            context = this,
-            localNodeId = nodeId,
-            sendEphemeral = { text -> router?.sendEphemeral(text) ?: false },
-            onEvent = { message ->
-                emit(message)
-                if (message.contains("ended by another participant")) demoteMicrophoneForeground()
-            }
-        )
-        transport = MeshBleTransport(
-            this,
-            { address, connected -> recordPeerConnection("BLE/GATT", address, connected) },
-            { peer, payload -> router?.receive(payload, "BLE/$peer") },
-            { state ->
-                emit(state)
-                handleTransportState(state)
-            },
-            { address, rssi -> linkQualityRegistry.recordRssi("BLE/$address", rssi) }
-        )
         try {
-            runCatching { transport?.start() }.onFailure { error ->
-                emit("BLE unavailable on this device; continuing with local Wi-Fi transports: ${error.message}")
-                runCatching { transport?.stop() }
-                transport = null
+            // The content catalogue, blobs, pending downloads and revocation tombstones are
+            // isolated per derived group ID. Never reuse the unassigned or another group's store.
+            offlineLibrary = MeshOfflineLibrary(this, crypto.groupId, quotaGuard = { incomingBytes, usedBytes, now ->
+                val owner = nodeId
+                val quota = StorageQuota(
+                    ownerId = owner,
+                    maxBytes = MeshOfflineLibrary.MAX_STORAGE_BYTES,
+                    usedBytes = usedBytes,
+                    expiresAt = Long.MAX_VALUE
+                )
+                QuotaExpiryAndBackup.canStore(quota, incomingBytes, now)
+            })
+            roadmapDeliveryRuntime = runCatching {
+                AndroidGroupDeliveryRuntime(outbox, crypto.groupId, identity, crypto)
+            }.onFailure { error ->
+                emit("Reliable v7 group-delivery persistence is unavailable; v6 remains active: ${error.message}")
+            }.getOrNull()
+            groupPolicyJournal = roadmapDeliveryRuntime?.let { runtime ->
+                com.meshnet.app.roadmap.SignedGroupPolicyJournal(runtime.blobs, expectedGroupId = crypto.groupId)
             }
-            wifiTransport = MeshWifiDirectTransport(
+            deviceTrustRuntime = roadmapDeliveryRuntime?.let { runtime ->
+                runCatching { AndroidDeviceTrustRuntime(crypto.groupId, identity, runtime.blobs) }
+                    .onFailure { error -> emit("Encrypted owner-device trust cache is unavailable: ${error.message}") }
+                    .getOrNull()
+            }
+            if (roadmapDeliveryRuntime != null) {
+                emit("Encrypted group policy journal and signed v7 message stores initialized; experimental v7 remains opt-in")
+            }
+            pendingOfflineDownloadIds.clear()
+            offlineLibrary.items().filter { it.pending }.forEach { pendingOfflineDownloadIds.add(it.id) }
+
+            val membershipStore = MeshGroupMembershipStore(this)
+            groupMembershipStore = membershipStore
+            routeControlPreferences = getSharedPreferences(ROUTE_CONTROL_PREFERENCES, MODE_PRIVATE)
+            authenticatedRouteControl = AuthenticatedRouteControlPlane(
+                verifier = { route ->
+                    val activeMember = runCatching { membershipStore.roster(crypto.groupId).singleOrNull {
+                        it.memberId == route.origin && it.status == "ACTIVE"
+                    } }.getOrNull()
+                    activeMember != null && MeshDeviceIdentity.verifyPublicKeyBinding(activeMember.publicKey, route.origin) &&
+                        AuthenticatedRouteAdvertisementCodec.verify(activeMember.publicKey, route)
+                },
+                watermarkStore = object : RouteSequenceWatermarkStore {
+                    private fun key(origin: String, destination: String): String {
+                        val material = "${crypto.groupId}\u0000$origin\u0000$destination".toByteArray(Charsets.UTF_8)
+                        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(material)
+                            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                        return "$RECEIVED_ROUTE_SEQUENCE_PREFIX$digest"
+                    }
+                    override fun lastSequence(origin: String, destination: String): Long =
+                        routeControlPreferences.getLong(key(origin, destination), 0L)
+                    override fun recordSequence(origin: String, destination: String, sequence: Long): Boolean =
+                        synchronized(routeControlPreferences) {
+                            val preferenceKey = key(origin, destination)
+                            val previous = routeControlPreferences.getLong(preferenceKey, 0L)
+                            if (sequence <= previous || sequence <= 0L) return@synchronized false
+                            val tracked = routeControlPreferences.all.keys.count { it.startsWith(RECEIVED_ROUTE_SEQUENCE_PREFIX) }
+                            if (previous == 0L && tracked >= MAX_RECEIVED_ROUTE_SEQUENCE_RECORDS) return@synchronized false
+                            routeControlPreferences.edit().putLong(preferenceKey, sequence).commit()
+                        }
+                }
+            )
+            val localCounter = membershipStore.events(crypto.groupId)
+                .filter { it.memberId == nodeId }
+                .maxOfOrNull { it.counter }?.plus(1L) ?: 1L
+            val localJoin = MeshMembershipEvent.create(
+                identity, crypto.groupId, localCounter, MeshMembershipEvent.JOIN
+            )
+            membershipStore.append(localJoin)
+            localMembershipJoin = localJoin
+            privateFileAccessRuntime = roadmapDeliveryRuntime?.let { runtime ->
+                runCatching {
+                    AndroidPrivateFileAccessRuntime(crypto.groupId, identity, runtime.blobs, membershipStore)
+                }.onFailure { error -> emit("Private-file grant storage is unavailable; private transfers remain blocked: ${error.message}") }
+                    .getOrNull()
+            }
+            fileTransfer = MeshFileTransfer(
+                context = this,
+                sendMessage = { text -> router?.sendMessage(text) ?: false },
+                onEvent = ::emit,
+                canQueueBatch = outbox::canAcceptBatch,
+                onCompleted = ::onOfflineFileCompleted,
+                sendMessageTo = { destination, text -> router?.sendMessageTo(destination, text) == true },
+                localNodeId = nodeId,
+                authorizeIncoming = ::authorizeIncomingOfflineTransfer,
+                authorizePrivateIncoming = ::authorizeIncomingPrivateTransfer,
+                decryptPrivateEnvelope = ::decryptIncomingPrivateEnvelope
+            )
+            router = MeshRouter(
+                nodeId = nodeId,
+                crypto = crypto,
+                send = { frame ->
+                    if (!outbox.enqueue(frame)) {
+                        emit("Outbox is full or frame is invalid; message was not queued")
+                        false
+                    } else {
+                        // Persist the local copy first, then optionally hand the same authenticated frame
+                        // to the global E2EE relay spool. The bridge never accepts EPHEMERAL/media frames.
+                        val globalAccepted = queueGlobalBridgeFrame(frame)
+                        // A receipt has no ACK-of-ACK. Once a connected peer accepts it into
+                        // an available local transport write queue, retain only the ability to regenerate it
+                        // when the original message is seen again.
+                        val bleAccepted = transport?.sendToPeers(frame) == true
+                        val wifiAccepted = wifiTransport?.sendToPeers(frame) == true
+                        val awareAccepted = wifiAwareTransport?.sendToPeers(frame) == true
+                        if (bleAccepted || wifiAccepted || awareAccepted) outbox.retireAcknowledgement(frame)
+                        bleAccepted || wifiAccepted || awareAccepted || globalAccepted || outbox.containsFrame(frame)
+                    }
+                },
+                onMessage = ::emit,
+                hasReceived = outbox::hasReceived,
+                markReceived = outbox::markReceived,
+                acknowledge = outbox::acknowledge,
+                validateAcknowledgement = outbox::receiptMatches,
+                recordDestination = outbox::recordDestination,
+                forgetDestination = outbox::forgetDestination,
+                identity = identity,
+                authorizeInboundFrame = { frame, plaintext, _ ->
+                    // A verified self-asserted device signature is necessary but not sufficient:
+                    // regular traffic must also match one ACTIVE member's exact enrolled key.
+                    // The only bootstrap exception is the signed membership anti-entropy control
+                    // plane; it can replicate membership events but cannot carry user messages.
+                    val rows = runCatching {
+                        groupMembershipStore?.roster(crypto.groupId).orEmpty().filter { it.memberId == frame.origin }
+                    }.getOrDefault(emptyList())
+                    when (rows.size) {
+                        0 -> frame.kind == MeshFrame.KIND_EPHEMERAL && plaintext.startsWith("~GM2|")
+                        1 -> {
+                            val member = rows.single()
+                            val keyBound = member.publicKey == frame.deviceKey &&
+                                MeshDeviceIdentity.verifyPublicKeyBinding(member.publicKey, frame.origin)
+                            when (member.status) {
+                                "ACTIVE" -> keyBound
+                                // An incomplete replica may receive only membership sync pages so
+                                // anti-entropy can repair the local projection; no application data.
+                                "INCOMPLETE" -> keyBound && frame.kind == MeshFrame.KIND_EPHEMERAL &&
+                                    plaintext.startsWith("~GM2|")
+                                else -> false
+                            }
+                        }
+                        else -> false
+                    }
+                },
+                onFramePayload = { origin, plaintext ->
+                    handleOfflineLibraryPayload(origin, plaintext) || fileTransfer?.accept(origin, plaintext) == true
+                },
+                onPayload = { plaintext ->
+                    if (plaintext.startsWith("$OFFLINE_PAYMENT_PREFIX|") || plaintext.startsWith("$OFFLINE_ACK_PREFIX|")) {
+                        handleRouterMessage(plaintext)
+                        true
+                    } else false
+                },
+                sendEphemeralFrame = { frame ->
+                    val bleSent = transport?.sendToPeers(frame) == true
+                    val p2pSent = wifiTransport?.sendToPeers(frame) == true
+                    val awareSent = wifiAwareTransport?.sendToPeers(frame) == true
+                    bleSent || p2pSent || awareSent
+                },
+                onEphemeralPayload = { origin, plaintext ->
+                    if (membershipSync?.accept(origin, plaintext) != true) {
+                        handleEphemeralPayload(origin, plaintext)
+                    }
+                },
+                sendRelay = { frame, ingress ->
+                    sendMeshFrameToOthers(frame, ingress)
+                    val queued = outbox.containsFrame(frame)
+                    if (queued) emit("Relay frame remains durable until a transport can accept it")
+                    else emit("Relay frame could not be stored in the durable outbox")
+                    queued
+                },
+                sendEphemeralRelay = { frame, ingress -> sendMeshFrameToOthers(frame, ingress, durable = false) },
+                resolveNextHops = routeRegistry::nextHopsFor,
+                sendToPeer = ::sendMeshFrameToPeer,
+                sendEphemeralToPeer = ::sendEphemeralMeshFrameToPeer,
+                onRouteObserved = { path, ingress ->
+                    if (routeRegistry.observe(path, ingressPeer = ingress)) emit("Observed mesh route: ${path.joinToString(" → ")}")
+                    val remoteOrigin = path.firstOrNull()
+                    val activeMember = remoteOrigin?.let { memberId ->
+                        runCatching { groupMembershipStore?.roster(crypto.groupId)?.singleOrNull { it.memberId == memberId && it.status == "ACTIVE" } }
+                            .getOrNull()
+                    }
+                    if (remoteOrigin != null && activeMember != null && ingress != null &&
+                        MeshDeviceIdentity.verifyPublicKeyBinding(activeMember.publicKey, remoteOrigin) &&
+                        routeRegistry.observeAuthenticatedNeighbor(nodeId, remoteOrigin, ingress)) {
+                        publishAuthenticatedRouteAdvertisements(force = true)
+                    }
+                },
+                onAuthenticatedControlPayload = ::acceptAuthenticatedRouteAdvertisement
+            )
+            roadmapDeliveryRuntime?.let { runtime ->
+                runCatching {
+                    runtime.configureTransport(
+                        sendBroadcastChunk = { payload -> router?.sendEphemeral(payload) == true },
+                        sendDirectedChunk = { destination, payload -> router?.sendEphemeralTo(destination, payload) == true },
+                        onCommittedMessage = { frame, plaintext ->
+                            emit("${frame.origin}: ${String(plaintext, Charsets.UTF_8)}")
+                        },
+                        onCapabilityAnnouncement = ::acceptCapabilityPreview,
+                        onPolicyCommand = ::acceptGroupPolicyCommand
+                    )
+                    publishCapabilityPreview(force = true)
+                }.onFailure { error ->
+                    roadmapDeliveryRuntime = null
+                    emit("v7 integration initialization failed closed; v6 remains active: ${error.message}")
+                }
+            }
+            membershipSync = MeshMembershipSyncProtocol(
+                groupId = crypto.groupId,
+                localNodeId = nodeId,
+                store = membershipStore,
+                send = { destination, payload ->
+                    val activeRouter = router
+                    if (destination == null) activeRouter?.sendEphemeral(payload) == true
+                    else activeRouter?.sendEphemeralTo(destination, payload) == true
+                },
+                onEvent = ::emit
+            )
+            ipAnnouncementHandler.removeCallbacks(membershipSyncTicker)
+            ipAnnouncementHandler.postDelayed(membershipSyncTicker, MEMBERSHIP_SYNC_TICK_MS)
+            processCompletedPendingOfflinePayments()
+            liveVoiceCall = MeshLiveVoiceCall(
+                context = this,
+                localNodeId = nodeId,
+                sendEphemeral = { text -> router?.sendEphemeral(text) ?: false },
+                onEvent = { message ->
+                    emit(message)
+                    if (message.contains("ended by another participant")) demoteMicrophoneForeground()
+                }
+            )
+            transport = MeshBleTransport(
                 this,
-                { peer, payload -> router?.receive(payload, "P2P/$peer") },
+                { address, connected -> recordPeerConnection("BLE/GATT", address, connected) },
+                { peer, payload -> router?.receive(payload, "BLE/$peer") },
                 { state ->
                     emit(state)
-                    if (state.contains("data channel ready")) handleTransportState("Wi-Fi Direct channel ready")
+                    handleTransportState(state)
                 },
-                { address, connected -> recordPeerConnection("Wi-Fi Direct", address, connected) }
+                { address, rssi -> linkQualityRegistry.recordRssi("BLE/$address", rssi) }
             )
-            wifiAwareTransport = MeshWifiAwareTransport(
-                this,
-                passphrase,
-                { peer, payload -> router?.receive(payload, "AWARE/$peer") },
-                { state ->
-                    emit(state)
-                    if (state.contains("data channel ready")) handleTransportState("Wi-Fi Aware channel ready")
-                },
-                { address, connected -> recordPeerConnection("Wi-Fi Aware", address, connected) }
-            )
-            runCatching { wifiAwareTransport?.start() }
-                .onFailure { emit("Wi-Fi Aware unavailable; other transports remain active: ${it.message}") }
-            if (transport == null) startWifiDirectFallback("BLE could not initialize")
-            emit("Mesh service started · BLE ${if (transport != null) "initialized" else "unavailable"} · Node $nodeId; local Wi-Fi fallback is available when supported")
-            localMembershipJoin?.let { membershipSync?.publish(it) }
-            announceOfflineLibrary()
+                runCatching { transport?.start() }.onFailure { error ->
+                    emit("BLE unavailable on this device; continuing with local Wi-Fi transports: ${error.message}")
+                    runCatching { transport?.stop() }
+                    transport = null
+                }
+                wifiTransport = MeshWifiDirectTransport(
+                    this,
+                    { peer, payload -> router?.receive(payload, "P2P/$peer") },
+                    { state ->
+                        emit(state)
+                        if (state.contains("data channel ready")) handleTransportState("Wi-Fi Direct channel ready")
+                    },
+                    { address, connected -> recordPeerConnection("Wi-Fi Direct", address, connected) }
+                )
+                wifiAwareTransport = MeshWifiAwareTransport(
+                    this,
+                    passphrase,
+                    { peer, payload -> router?.receive(payload, "AWARE/$peer") },
+                    { state ->
+                        emit(state)
+                        if (state.contains("data channel ready")) handleTransportState("Wi-Fi Aware channel ready")
+                    },
+                    { address, connected -> recordPeerConnection("Wi-Fi Aware", address, connected) }
+                )
+                runCatching { wifiAwareTransport?.start() }
+                    .onFailure { emit("Wi-Fi Aware unavailable; other transports remain active: ${it.message}") }
+                if (transport == null) startWifiDirectFallback("BLE could not initialize")
+                emit("Mesh service started · BLE ${if (transport != null) "initialized" else "unavailable"} · Node $nodeId; local Wi-Fi fallback is available when supported")
+                localMembershipJoin?.let { membershipSync?.publish(it) }
+                announceOfflineLibrary()
+
         } catch (error: Exception) {
-            emit(error.message ?: "Unable to start BLE")
-            stopMesh()
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            serviceSessionState = ServiceSessionState.STOPPED
+            android.util.Log.e("MeshForegroundService", "Group startup initialization failed", error)
+            runCatching { emit(error.message ?: "Unable to initialize the local group") }
+            runCatching { stopMesh() }.onFailure { cleanup ->
+                android.util.Log.e("MeshForegroundService", "Partial group startup cleanup failed", cleanup)
+            }
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()
         }
     }
@@ -3983,11 +4173,15 @@ class MeshForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        stopMesh()
+        if (storesInitialized) {
+            runCatching { stopMesh() }.onFailure { error ->
+                android.util.Log.e("MeshForegroundService", "Service shutdown cleanup failed", error)
+            }
+        }
         ipAnnouncementHandler.removeCallbacks(membershipSyncTicker)
         e2eeExecutor.shutdownNow()
         governanceExecutor.shutdownNow()
-        outbox.close()
+        if (storesInitialized) runCatching { outbox.close() }
         super.onDestroy()
     }
 
