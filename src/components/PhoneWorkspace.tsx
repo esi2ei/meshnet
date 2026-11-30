@@ -1751,7 +1751,7 @@ export default function PhoneWorkspace() {
         <button className="mt-3 text-xs text-cyan-300 underline underline-offset-4" onClick={refresh}>Refresh device status</button>
       </div>
       </div>
-    </section></div></details>
+    </section>
   );
 }
 
