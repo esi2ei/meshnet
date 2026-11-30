@@ -396,7 +396,7 @@ internal class MeshIpPacketRouter(
         if (header.source != localIp || !MeshIpAddress.isOverlayAddress(header.destination) || localIp in conflicts) return false
         if (header.destination == DNS_SERVICE_IP && header.protocol == IP_PROTOCOL_UDP && isDnsQuery(packet, header)) {
             val response = buildDnsResponse(packet, header, DNS_SERVICE_IP) ?: return false
-            return runCatching { deliverPacket(response) }.getOrDefault(false)
+            return deliverPacketSafely(response)
         }
         if (header.destination == localIp) {
             val response = if (header.protocol == IP_PROTOCOL_UDP && isDnsQuery(packet, header)) {
@@ -404,7 +404,7 @@ internal class MeshIpPacketRouter(
             } else {
                 packet
             }
-            return runCatching { deliverPacket(response) }.getOrDefault(false)
+            return deliverPacketSafely(response)
         }
         if (header.destination in conflicts) return false
         val target = nodesByIp[header.destination]?.nodeId ?: return false
@@ -447,6 +447,9 @@ internal class MeshIpPacketRouter(
         dispatchFragments(pending)
         return true
     }
+
+    private fun deliverPacketSafely(packet: ByteArray): Boolean =
+        runCatching { deliverPacket(packet) }.getOrDefault(false)
 
     /** Retry due packets with bounded attempts, age and queue size. Call from the service ticker. */
     @Synchronized
