@@ -37,6 +37,58 @@ if typed_methods != android_methods:
         f"missing from TypeScript={sorted(android_methods - typed_methods)}"
     )
 
+# Keep the complete runtime-status contract aligned across TypeScript, Android
+# snapshots, the safe fallback snapshot and the browser-preview initial state.
+def extract_braced_block(source: str, marker: str, label: str) -> str:
+    start = source.find(marker)
+    if start < 0:
+        fail(f"{label} declaration was not found")
+    opening = source.find("{", start)
+    if opening < 0:
+        fail(f"{label} declaration has no opening brace")
+    depth = 0
+    for index in range(opening, len(source)):
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[opening + 1:index]
+    fail(f"{label} declaration has unbalanced braces")
+    return ""
+
+
+runtime_type = extract_braced_block(
+    workspace, "type NativeRuntimeStatus =", "NativeRuntimeStatus"
+)
+runtime_fields = set(re.findall(r"^  ([A-Za-z_]\\w*)\\??\\s*:", runtime_type, re.M))
+initial_status = extract_braced_block(
+    workspace, "const initialStatus: NativeRuntimeStatus =", "initialStatus"
+)
+initial_fields = set(re.findall(r"^  ([A-Za-z_]\\w*)\\s*:", initial_status, re.M))
+if runtime_fields != initial_fields:
+    fail(
+        "NativeRuntimeStatus/browser initial-state mismatch: "
+        f"missing defaults={sorted(runtime_fields - initial_fields)}, "
+        f"unexpected defaults={sorted(initial_fields - runtime_fields)}"
+    )
+
+snapshot_start = activity.find("private fun runtimeStatusJson(): String {")
+fallback_start = activity.find("private fun runtimeStatusUnavailableJson(): String =")
+publish_start = activity.find("private fun publishRuntimeStatus(", fallback_start)
+if min(snapshot_start, fallback_start, publish_start) < 0:
+    fail("Android runtime-status snapshot/fallback boundaries were not found")
+runtime_snapshot = activity[snapshot_start:fallback_start]
+runtime_fallback = activity[fallback_start:publish_start]
+json_keys = lambda source: set(re.findall(r'\\.put\\("([A-Za-z_]\\w*)"\\s*,', source))
+snapshot_fields = json_keys(runtime_snapshot)
+fallback_fields = json_keys(runtime_fallback)
+if runtime_fields - snapshot_fields:
+    fail(f"Android runtime snapshot is missing typed fields: {sorted(runtime_fields - snapshot_fields)}")
+if runtime_fields - fallback_fields:
+    fail(f"Android unavailable fallback is missing typed fields: {sorted(runtime_fields - fallback_fields)}")
+
+
 unwired = typed_methods - ui_calls
 unknown = ui_calls - android_methods
 if unwired or unknown:
