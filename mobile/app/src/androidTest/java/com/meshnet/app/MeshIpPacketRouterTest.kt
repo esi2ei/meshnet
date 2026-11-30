@@ -591,7 +591,7 @@ class MeshIpPacketRouterTest {
         assertEquals(MeshIpPacketSendResult.QUEUE_FULL, router.sendWithResult(packet))
 
         val started = CountDownLatch(1)
-        val result = AtomicReference<Boolean?>(null)
+        val result = AtomicReference<MeshIpPacketQueueWaitResult?>(null)
         val waiter = Thread {
             started.countDown()
             result.set(router.awaitPendingQueueCapacity(2_000L) { true })
@@ -608,7 +608,7 @@ class MeshIpPacketRouterTest {
         assertTrue(router.accept(receiverId, "~IP1K|$firstPacketId"))
         waiter.join(2_000L)
         assertFalse("ACK removal must wake the capacity waiter", waiter.isAlive)
-        assertEquals(true, result.get())
+        assertEquals(MeshIpPacketQueueWaitResult.AVAILABLE, result.get())
         assertEquals(capacity - 1, router.pendingPacketCount())
         assertEquals(MeshIpPacketSendResult.ACCEPTED, router.sendWithResult(packet))
         assertEquals(capacity, router.pendingPacketCount())
@@ -625,11 +625,11 @@ class MeshIpPacketRouterTest {
         repeat(com.meshnet.app.roadmap.IpRetryQueuePolicy.MAX_PENDING_PACKETS) {
             assertEquals(MeshIpPacketSendResult.ACCEPTED, router.sendWithResult(packet))
         }
-        assertFalse(router.awaitPendingQueueCapacity(20L) { true })
+        assertEquals(MeshIpPacketQueueWaitResult.TIMED_OUT, router.awaitPendingQueueCapacity(20L) { true })
 
         val keepWaiting = AtomicBoolean(true)
         val started = CountDownLatch(1)
-        val result = AtomicReference<Boolean?>(null)
+        val result = AtomicReference<MeshIpPacketQueueWaitResult?>(null)
         val waiter = Thread {
             started.countDown()
             result.set(router.awaitPendingQueueCapacity(5_000L) { keepWaiting.get() })
@@ -645,7 +645,7 @@ class MeshIpPacketRouterTest {
         router.wakePendingQueueWaiters()
         waiter.join(1_000L)
         assertFalse("Stopping the VPN must wake the capacity waiter", waiter.isAlive)
-        assertEquals(false, result.get())
+        assertEquals(MeshIpPacketQueueWaitResult.CANCELLED, result.get())
     }
 
     @Test fun tunAdmissionWaitsOnlyForQueueFullAndRetriesTheHeldPacket() {
