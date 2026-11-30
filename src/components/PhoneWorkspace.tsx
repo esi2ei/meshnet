@@ -235,6 +235,7 @@ declare global {
     MeshNetNative?: NativeBridge;
     MeshNetUI?: {
       onNativeEvent: (event: { message?: string; status?: NativeRuntimeStatus }) => void;
+      onSystemBackPressed?: () => boolean;
     };
   }
 }
