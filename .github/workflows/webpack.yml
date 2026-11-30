@@ -103,7 +103,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - name: Set up pinned Rust toolchain for native E2EE
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # immutable action revision
         with:
           toolchain: 1.89.0
           targets: aarch64-linux-android,x86_64-linux-android
