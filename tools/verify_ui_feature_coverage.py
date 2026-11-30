@@ -132,6 +132,11 @@ if not re.search(r"\.meshnet-control\s+:is\(button, input, select, textarea\)\s*
     fail("Dashboard interactive controls must retain 48 px minimum targets")
 if not re.search(r"\.meshnet-control\s+summary\s*\{[^}]*min-height:\s*48px", styles, re.S):
     fail("Dashboard disclosure summaries must retain 48 px minimum touch targets")
+if not re.search(r"\.mn-help-disclosure\s+summary\s*\{[^}]*min-height:\s*48px", styles, re.S):
+    fail("The Home help disclosure must not override the 48 px touch-target floor")
+small_font_sizes = [float(size) for size in re.findall(r"font-size:\s*(\d+(?:\.\d+)?)px", styles) if float(size) < 12]
+if small_font_sizes:
+    fail(f"Dashboard CSS contains text below 12 px: {small_font_sizes}")
 
 
 # Keep the everyday journey task-oriented without removing advanced controls.
@@ -413,6 +418,10 @@ if "moreMenuOpenRef.current" not in workspace or "setMoreMenuOpen(false)" not in
     fail("Android system Back must dismiss the open More menu before navigating away")
 if "activeTabRef.current !== 'home'" not in workspace:
     fail("System Back must return secondary destinations to the Home tab")
+if "const moreMenuButtonRef = useRef<HTMLButtonElement | null>(null);" not in workspace:
+    fail("The More navigation control must have a focus-return target")
+if "if (event.key !== 'Escape') return;" not in workspace or "moreMenuButtonRef.current?.focus();" not in workspace:
+    fail("Escape must close the More menu and return keyboard focus to its toggle")
 if "override fun onBackPressed()" not in activity or "window.MeshNetUI.onSystemBackPressed()" not in activity:
     fail("The Android Activity must delegate system Back to the bundled dashboard before finishing")
 if "SYSTEM_BACK_FALLBACK_DELAY_MS = 750L" not in activity or "handler.removeCallbacks(timeout)" not in activity:
