@@ -353,15 +353,15 @@ class MeshVpnService : VpnService() {
         }
     }
 
-    private fun writePacket(packet: ByteArray) {
-        synchronized(outputLock) {
-            val stream = output ?: return
-            try {
-                stream.write(packet)
-                stream.flush()
-            } catch (_: IOException) {
-                if (running.get()) fail("Offline IP tunnel delivery failed")
-            }
+    private fun writePacket(packet: ByteArray): Boolean = synchronized(outputLock) {
+        val stream = output ?: return@synchronized false
+        try {
+            stream.write(packet)
+            stream.flush()
+            true
+        } catch (_: IOException) {
+            if (running.get()) fail("Offline IP tunnel delivery failed")
+            false
         }
     }
 
