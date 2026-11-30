@@ -87,6 +87,9 @@ for required_copy in (
     "What each section is for",
     "Latest action:",
     "What do the technical terms mean?",
+    "Android APK required",
+    "Message acknowledged on this device",
+    "File transfer cancellation requested",
 ):
     if required_copy not in workspace:
         fail(f"Guided UI copy is missing: {required_copy}")
