@@ -190,6 +190,26 @@ for guarded_group_action in (
     if guarded_group_action not in workspace:
         fail(f"Group policy / revocation action must require an active local mesh: {guarded_group_action}")
 
+# Devnet transfer UI must report the native acceptance result, not an optimistic success.
+transfer_start = activity.find("private fun submitSolanaDevnetTransfer(")
+transfer_end = activity.find("private fun fetchDevnetRecentBlockhash()", transfer_start)
+if min(transfer_start, transfer_end) < 0:
+    fail("Devnet transfer implementation boundaries were not found")
+transfer_method = activity[transfer_start:transfer_end]
+consent_guard = transfer_method.find("if (!appPreferences.getBoolean(KEY_ONLINE_INTEGRATIONS, false))")
+wallet_lookup = transfer_method.find("walletAuthStore.load()")
+if consent_guard < 0 or wallet_lookup < 0 or consent_guard > wallet_lookup:
+    fail("Devnet transfer must reject missing online consent before wallet authorization")
+if "fun sendSolanaDevnetTransfer(recipientAddress: String, amountSol: String): Boolean" not in activity:
+    fail("Android Devnet bridge must return the actual transfer-start result")
+if "sendSolanaDevnetTransfer: (recipientAddress: string, amountSol: string) => boolean;" not in workspace:
+    fail("TypeScript Devnet bridge return type must match Android Boolean result")
+if "Devnet transfer opened · approve or reject in your wallet" in workspace:
+    fail("The dashboard must not announce wallet handoff before Android accepts the request")
+if ("Devnet transfer request accepted by Android; waiting for wallet authorization" not in workspace or
+        "Android did not start the Devnet transfer" not in workspace):
+    fail("The dashboard must distinguish accepted and rejected Devnet transfer requests")
+
 # Verify two-way state synchronization and complete disconnected defaults.
 settings_write = activity[activity.index("fun setOnlineIntegrationsEnabled"):activity.index("fun copyOfflineWalletAddress")]
 append_method = activity[activity.index("private fun append("):activity.index("private fun toast(")]
