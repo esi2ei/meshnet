@@ -2671,7 +2671,7 @@ class MeshForegroundService : Service() {
         router ?: throw IllegalStateException("Start the local mesh before publishing offline content")
         val item = offlineLibrary.publish(uri, ensureLocalNodeId())
         announceOfflineItem(item)
-        emit("Published offline content to the mesh: ${item.name} (${item.size} bytes)")
+        emit("Published offline content to the mesh: ${item.name} (${item.size} bytes)", containsPrivateContent = item.isPrivate)
         return item.id
     }
 
