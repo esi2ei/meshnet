@@ -253,7 +253,7 @@ if '"NO_RECIPIENTS"' not in backend or '"complete": bool(recipients) and pending
 if "'NO_RECIPIENTS'" not in bridge or "no peer ACK was expected" not in bridge:
     raise SystemExit("FAIL: dashboard must distinguish revocations with no required peer recipients")
 
-control_client = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshControlPlaneClient.kt").read_text(encoding="utf-8")control_client = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshControlPlaneClient.kt").read_text(encoding="utf-8")
+control_client = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshControlPlaneClient.kt").read_text(encoding="utf-8")
 for relative, content, token in (
     ("MeshControlPlaneClient.kt", control_client, "fun ownedDeviceRevocations()"),
     ("MeshForegroundService.kt", service, "fun ownedDeviceRevocationsJson()"),
