@@ -2142,18 +2142,15 @@ class MeshForegroundService : Service() {
     fun sendIpPacket(packet: ByteArray): Boolean =
         sendIpPacketResult(packet) == MeshIpPacketSendResult.ACCEPTED
 
-    fun awaitIpPacketQueueCapacity(
+    internal fun awaitIpPacketQueueCapacity(
         timeoutMillis: Long,
         shouldContinue: () -> Boolean
-    ): Boolean {
-        val current = ipPacketRouter ?: return false
+    ): MeshIpPacketQueueWaitResult {
+        val current = ipPacketRouter ?: return MeshIpPacketQueueWaitResult.CANCELLED
         return current.awaitPendingQueueCapacity(timeoutMillis) {
             shouldContinue() && ipPacketRouter === current
         }
     }
-
-    /** True only while the current group has an attached IPv4 overlay router. */
-    internal fun isIpOverlayActive(): Boolean = ipPacketRouter != null
 
     fun stopIpOverlay() {
         // Detach the active router before waking the TUN reader so its identity check
