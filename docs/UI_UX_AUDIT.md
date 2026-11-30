@@ -94,3 +94,9 @@ A device logcat is needed to identify the original force-close stack trace with 
 
 - Replaced the horizontally scrolling eight-tab strip with a responsive 2-column phone grid, 4-column medium-screen grid and 8-column expanded-screen grid. All eight sections are visible without requiring a swipe to discover Settings or Activity.
 - The source verifier now guards the responsive navigation layout and all eight destination panels.
+
+
+### Follow-up: consume native event snapshots once
+
+- `publishRuntimeStatus` already includes the full runtime snapshot. The React callback previously set that state and then immediately fetched the same snapshot again. It now consumes the event payload directly, initializes the E2EE HTTPS endpoint from the same payload when needed, and only falls back to a read when the event has no status object.
+- The offline verifier guards against reintroducing a duplicate bridge read on native events.

@@ -128,6 +128,13 @@ for field in ("activeMemberCount", "v7ReadyCount", "v6OnlyCount", "expiredCount"
         fail(f"Service-not-ready group capability status is missing {field}")
 if "setRuntime(current => ({ ...current, onlineIntegrationsEnabled: enabled }))" not in workspace:
     fail("The online-integration checkbox must update its controlled UI state immediately")
+event_start = workspace.index("onNativeEvent: (event) => {")
+event_end = workspace.index("      },\n    };", event_start)
+native_event_handler = workspace[event_start:event_end]
+if "setRuntime(event.status)" not in native_event_handler or "if (event.status)" not in native_event_handler:
+    fail("Native status events must update the workspace from the supplied status snapshot")
+if native_event_handler.count("refresh();") != 1 or "} else {\n          refresh();" not in native_event_handler:
+    fail("Native status events must not trigger a duplicate bridge read when a snapshot is present")
 disconnected_group = activity[activity.index('.put("groupCapabilityStatus", meshService?.groupCapabilityStatusJson()'):activity.index('.put("groupDeliveryProgressStatus"', activity.index('.put("groupCapabilityStatus", meshService?.groupCapabilityStatusJson()'))]
 for field in ('optedIn', 'activeMemberCount', 'v7ReadyCount', 'v6OnlyCount', 'expiredCount', 'unknownCount'):
     if f'.put("{field}",' not in disconnected_group:

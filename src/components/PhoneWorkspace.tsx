@@ -366,9 +366,17 @@ export default function PhoneWorkspace() {
   useEffect(() => {
     window.MeshNetUI = {
       onNativeEvent: (event) => {
-        if (event.status) setRuntime(event.status);
+        if (event.status) {
+          setRuntime(event.status);
+          const controlPlaneUrl = event.status.e2eeStatus?.controlPlaneUrl;
+          if (!e2eeUrlInitialized.current && controlPlaneUrl) {
+            setE2eeControlPlaneUrl(controlPlaneUrl);
+            e2eeUrlInitialized.current = true;
+          }
+        } else {
+          refresh();
+        }
         if (event.message) setLastEvent(event.message);
-        refresh();
       },
     };
     refresh();
