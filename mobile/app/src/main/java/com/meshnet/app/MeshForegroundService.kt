@@ -2091,6 +2091,8 @@ class MeshForegroundService : Service() {
         if (ipPacketRouter != null) return
         val groupRuntime = roadmapDeliveryRuntime
             ?: throw IllegalStateException("Group-scoped encrypted persistence is unavailable; refusing memory-only VPN retry queue")
+        // Keep DNS resolution bound to this overlay's address map across group switches.
+        val packetRouterRef = arrayOfNulls<MeshIpPacketRouter>(1)
         val packetRouter = MeshIpPacketRouter(
             localNodeId = nodeId,
             localIp = localIp,
@@ -2101,7 +2103,7 @@ class MeshForegroundService : Service() {
                 val target = MeshIpAddress.nodeIdFromDnsName(name)
                 when {
                     target == nodeId -> localIp
-                    target != null -> ipPacketRouter?.addressForNode(target)
+                    target != null -> packetRouterRef[0]?.addressForNode(target)
                     else -> null
                 }
             },
@@ -2124,6 +2126,7 @@ class MeshForegroundService : Service() {
                 }
             }
         )
+        packetRouterRef[0] = packetRouter
         ipPacketRouter = packetRouter
         offlinePortalServer = MeshOfflinePortalServer(localIp, offlineLibrary, onEvent = ::emit).also { it.start() }
         announceIpAddress()
