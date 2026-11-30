@@ -1620,6 +1620,7 @@ class MeshForegroundService : Service() {
         } catch (error: Exception) {
             serviceSessionState = ServiceSessionState.STOPPED
             android.util.Log.e("MeshForegroundService", "Could not enter foreground before mesh startup", error)
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return START_NOT_STICKY
         }
