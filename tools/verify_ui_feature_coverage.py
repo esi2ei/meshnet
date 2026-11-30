@@ -485,6 +485,10 @@ if "const moreMenuButtonRef = useRef<HTMLButtonElement | null>(null);" not in wo
     fail("The More navigation control must have a focus-return target")
 if "const nextOpen = !moreMenuOpenRef.current;" not in workspace or "moreMenuOpenRef.current = nextOpen;" not in workspace:
     fail("The More toggle must synchronously update its ref before Android system-Back can arrive")
+if "const returnFocusToMoreRef = useRef(false);" not in workspace or "returnFocusToMoreRef.current = ['group', 'wallet', 'settings', 'activity'].includes(tab);" not in workspace:
+    fail("Secondary navigation must request focus restoration to the More toggle")
+if "if (!returnFocusToMoreRef.current) return;" not in workspace or "moreMenuButtonRef.current?.focus();" not in workspace:
+    fail("Secondary navigation must restore focus after the new section is rendered")
 if "if (event.key !== 'Escape') return;" not in workspace or "moreMenuButtonRef.current?.focus();" not in workspace:
     fail("Escape must close the More menu and return keyboard focus to its toggle")
 back_handler_start = workspace.index("onSystemBackPressed: () => {")
@@ -493,6 +497,8 @@ if "moreMenuButtonRef.current?.focus();" not in workspace[back_handler_start:bac
     fail("Android system Back must return keyboard focus when it dismisses the More menu")
 if 'document.activeElement===b' not in android_tests or "Android Back must dismiss More and return focus to its toggle" not in android_tests:
     fail("Android instrumentation must verify focus restoration when Back dismisses More")
+if "&&document.activeElement===b" not in android_tests:
+    fail("Android instrumentation must verify focus remains on More after selecting a secondary destination")
 if "override fun onBackPressed()" not in activity or "window.MeshNetUI.onSystemBackPressed()" not in activity:
     fail("The Android Activity must delegate system Back to the bundled dashboard before finishing")
 if "SYSTEM_BACK_FALLBACK_DELAY_MS = 750L" not in activity or "handler.removeCallbacks(timeout)" not in activity:
