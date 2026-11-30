@@ -112,7 +112,7 @@ class MainActivityLaunchTest {
                 settingsSelected = evaluateDashboard(
                     dashboard,
                     """document.querySelector('button[aria-label^="Settings."]')?.getAttribute('aria-pressed')"""
-                ) == "\\"true\\""
+                ) == "\"true\""
                 if (!settingsSelected) Thread.sleep(100)
             }
             assertTrue("Settings must be selected before Android Back is pressed", settingsSelected)
@@ -124,7 +124,7 @@ class MainActivityLaunchTest {
                 homeSelected = evaluateDashboard(
                     dashboard,
                     """document.querySelector('button[aria-label^="Home."]')?.getAttribute('aria-pressed')"""
-                ) == "\\"true\\""
+                ) == "\"true\""
                 if (!homeSelected) Thread.sleep(100)
             }
             assertTrue("System Back should return the dashboard from Settings to Home", homeSelected)
