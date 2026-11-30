@@ -9,7 +9,7 @@
 
 | Item | Verified state |
 |---|---|
-| Open issues | 14 substantive issues: #17–#28, #31, #32 (plus PR #62, which GitHub also returns in the issues endpoint) |
+| Open issues | 14 substantive issues: #17–#28, #31 and #32; merged test-only PR #62 is not counted as an open issue |
 | Closed issues | No closed issues returned by the repository issue search |
 | Open pull requests | 1 Draft PR: [#63](https://github.com/esi2ei/meshnet/pull/63), documentation/issue-organization update |
 | Latest functional merges | #57 (queue migration rollback tests), #60 (Android startup/settings and lifecycle), #61 (v7 delivery evidence retention); #62 is a test-only merge with no runtime changes |
@@ -63,7 +63,7 @@ Priority follows the active roadmap, not the age or number of comments on an iss
 | `fix/android-crash-settings-ux-20261130` | 104 ahead / 12 behind; divergent | Contains a large Android/UI/test/doc diff overlapping later mainline integration. Do not merge wholesale or cherry-pick without rebase and per-file test review. |
 | `fix/android-startup-settings-20261130` | 6 ahead / 12 behind; divergent | Small overlapping Android/UI diff. Do not merge until compared against the merged PR #60 behavior and rebased against current main. |
 | `test/group-cancelled-evidence-retention-20261130` | PR #62 merged; branch auto-deleted by GitHub | One focused instrumentation regression; test-only change. The remote branch is no longer present. |
-| `docs/issue-triage-audit-20261130` | PR #63 Draft; synced with current main `9eaf4f9` | Documentation/issue organization only; no runtime behavior change. Final-head CI #593 had Node passed, offline validation and Android job running; native #270 was running. Earlier #589/#592 runs were superseded/cancelled by branch updates. |
+| `docs/issue-triage-audit-20261130` | PR #63 Draft; synced with current main `9eaf4f9` | Documentation/issue organization only; no runtime behavior change. After the final issue-count correction, CI #596 and native #273 were queued; earlier #589/#592/#593/#594/#595 runs were superseded/cancelled by branch updates. |
 
 Draft PR #63 is the only open PR at this snapshot. PR #62 is merged and GitHub auto-deleted its test branch. This audit branch contains only documentation/issue organization changes and is synced with main. The connected integration does not expose a branch-delete action for the remaining stale/divergent refs; owner-directed cleanup is still required. Main also reports `protected=false`; an administrator must verify and apply the release-required PR/check/ruleset policy.
 
