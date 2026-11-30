@@ -615,3 +615,9 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
   .mn-nav-item, .mn-shortcut, .mn-primary-action, .mn-secondary-action { transition: none !important; }
 }
+
+/* Legacy settings intro used a dark Tailwind gradient; align it with the new light surfaces
+   because legacy text tokens are normalized to the neutral foreground above. */
+.mn-workspace section[class*="bg-gradient-to-br"] {
+  background-image: linear-gradient(135deg, #edf8f5 0%, #f6f9fb 100%) !important;
+}
