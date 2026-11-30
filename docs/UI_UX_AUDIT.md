@@ -206,3 +206,8 @@ A focused source review of the redesigned dashboard found that the Home help dis
 The More navigation now exposes the current secondary destination through an accessible label and `aria-current` state on its entries. Pressing Escape dismisses the menu and restores focus to its toggle. The Android system-Back instrumentation was updated to open More, select Settings, verify the current-section announcement, press Back, and assert that Home is selected without finishing the launcher Activity.
 
 These are source changes and a revised instrumentation test on the unmerged UI redesign branch. Exact-head Android/API 36 execution is still required. TalkBack, font scaling, 320 px layouts, larger-screen visual review and human task testing remain open acceptance work; no device-level accessibility acceptance is claimed.
+
+
+### Text contrast follow-up — 2026-12-01
+
+The responsive light-surface theme initially retained several muted foreground colors from the dark dashboard palette. Contrast calculations showed some new 12 px helper labels between 3.2:1 and 4.1:1 on their actual light surfaces. The redesign now uses darker secondary-text tokens across the top bar, navigation, More descriptions, Home shortcuts, readiness summaries, help copy, legacy feature-panel text and input placeholders. The source verifier calculates WCAG relative luminance and requires at least 4.5:1 for the covered normal-text pairs. This is a targeted token audit; a complete rendered-state contrast review across every conditional panel and status color is still required.
