@@ -103,7 +103,7 @@ class MeshForegroundService : Service() {
     private val e2eeLastMaintenanceAt = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile private var e2eeStateLabel = "DISABLED"
     @Volatile private var e2eeStateDetail = "E2EE is off until explicitly enabled for this group"
-    private var e2eeCoordinator: MeshE2eeCoordinator? = null
+    @Volatile private var e2eeCoordinator: MeshE2eeCoordinator? = null
     private lateinit var walletEnvelopePreferences: SharedPreferences
     @Volatile private var storesInitialized = false
     private data class PendingOfflineWalletEnvelope(
@@ -1607,7 +1607,7 @@ class MeshForegroundService : Service() {
                 val e2eeStateCleared = runCatching {
                     // This durable generation fence blocks old coordinator instances from
                     // recreating private pickles/ratchets after the vault is deleted.
-                    MeshE2eeStateStore(applicationContext).clearAll()
+                    e2eeCoordinator?.clearAllState() ?: MeshE2eeStateStore(applicationContext).clearAll()
                 }.onFailure { emit("Could not clear encrypted Olm/Megolm account, session and inbox state: ${it.message}") }
                     .isSuccess
                 val e2eePreferencesCleared = runCatching {
