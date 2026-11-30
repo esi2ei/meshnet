@@ -12,10 +12,10 @@
 
 ## Online and platform references
 
-- Android core quality guidance emphasizes consistent Android interaction patterns, clear state feedback and adaptive quality: https://developer.android.com/docs/quality-guidelines/core/core-app-quality
-- Android accessibility guidance recommends at least 48 dp touch targets, 4.5:1 contrast for ordinary text, and meaningful descriptions for non-text controls: https://developer.android.com/design/ui/mobile/guides/foundations/accessibility
-- Android large-screen guidance favors adaptive layouts, navigation rails/drawers and multipane content: https://developer.android.com/guide/topics/large-screens/user-interface
-- Tailscale's device/admin interface groups device identity, connectivity and access management in a central operational console: https://tailscale.com/docs/features/client/device-web-interface and https://tailscale.com/docs/reference/user-roles
+- Android accessibility guidance calls for at least 48 dp interactive targets, 4.5:1 contrast for ordinary text, readable text sizing, and descriptions for UI elements: https://developer.android.com/design/ui/mobile/guides/foundations/accessibility
+- Android adaptive UI guidance recommends responsive layouts, multipane content and navigation rails for expanded layouts: https://developer.android.com/guide/topics/large-screens/user-interface
+- Android navigation guidance adapts primary navigation to window size rather than forcing one pattern across phone and expanded screens: https://developer.android.com/design/ui/mobile/guides/layout-and-content/layout-and-nav-patterns
+- Tailscale's device web interface separates read-only device information from authenticated changes, and exposes settings appropriate to the platform: https://tailscale.com/docs/features/client/device-web-interface
 
 The implementation borrows these interaction principles without copying another product's branding or implying MeshNet has hosted coordination or operational guarantees it does not provide.
 
@@ -24,9 +24,9 @@ The implementation borrows these interaction principles without copying another 
 - Introduced one MeshNet mesh-node mark for the web favicon/header and Android adaptive launcher icon; aligned core colors around navy and teal.
 - Prioritized device controls above telemetry on phone-sized viewports while retaining a side-by-side console on wide displays.
 - Reflowed navigation from six compressed columns to a 3-column phone layout and six-column wide layout; added an icon, accessible name and task summary for each section.
-- Increased secondary text sizing and established a 48 px minimum for dashboard controls; improved focus treatment and page contrast.
+- Increased dashboard copy to at least 12 px and established a 48 px minimum for interactive controls. Muted labels use slate-400, measuring 7.17:1 against the base navy (#0B1520) and 6.30:1 on the control-card surface (#122232); the prior slate-500 measured 3.86:1 on the base navy. Focus treatment was strengthened.
 - Added an explicit offline-wallet address refresh action so the read API is also accessible from the wallet screen.
-- Added tools/verify_ui_feature_coverage.py to fail when Kotlin bridge methods, TypeScript declarations, UI calls or navigation panels drift apart. The verifier is part of the offline validation entry point.
+- Added tools/verify_ui_feature_coverage.py to fail when Kotlin bridge methods, TypeScript declarations, UI calls or navigation panels drift apart, or when low-contrast muted tokens, sub-12 px dashboard copy or undersized controls return. The verifier is part of the offline validation entry point.
 
 ## Verification boundary
 
