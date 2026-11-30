@@ -1663,6 +1663,14 @@ class MeshForegroundService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        val supplied = intent?.getStringExtra(EXTRA_PASSPHRASE)?.takeIf { it.isNotBlank() }
+        if (supplied != null && supplied.length < MeshCrypto.MIN_PASSPHRASE_LENGTH) {
+            serviceSessionState = ServiceSessionState.STOPPED
+            emit("Group passphrase must contain at least ${MeshCrypto.MIN_PASSPHRASE_LENGTH} characters; existing group data was not changed")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         try {
             initializeLocalStores()
         } catch (error: Exception) {
@@ -1674,7 +1682,6 @@ class MeshForegroundService : Service() {
             return START_NOT_STICKY
         }
         serviceSessionState = ServiceSessionState.STARTING
-        val supplied = intent?.getStringExtra(EXTRA_PASSPHRASE)?.takeIf { it.isNotBlank() }
         val stored = try { secretStore.load() } catch (error: Exception) {
             if (supplied == null) {
                 serviceSessionState = ServiceSessionState.STOPPED
