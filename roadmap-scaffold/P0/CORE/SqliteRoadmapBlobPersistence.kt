@@ -36,8 +36,12 @@ class SqliteRoadmapBlobPersistence(
     override fun delete(key: String): Boolean =
         validKey(key) && runCatching { queue.deleteRoadmapBlob(namespace, key) }.getOrDefault(false)
 
-    override fun exists(key: String): Boolean =
-        validKey(key) && runCatching { queue.hasRoadmapBlob(namespace, key) }.getOrDefault(false)
+    override fun exists(key: String): Boolean {
+        if (!validKey(key)) return false
+        // A failed SQLite presence query is not proof that this blob is absent. Treat it as
+        // present so the following read returns Corrupt/unreadable and callers fail closed.
+        return runCatching { queue.hasRoadmapBlob(namespace, key) }.getOrElse { true }
+    }
 
     /** Deletes only this group's roadmap state; does not touch v6 messages or other groups. */
     fun clearNamespace(): Boolean = runCatching { queue.clearRoadmapNamespace(namespace) }.getOrDefault(false)

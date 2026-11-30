@@ -69,8 +69,11 @@ class GroupScopedEncryptedIpRetryStore(
     @Synchronized
     override fun load(nowWallMillis: Long): IpRetryQueueLoadResult {
         if (nowWallMillis <= 0L) return IpRetryQueueLoadResult.Corrupt("invalid_clock")
-        if (!persistence.exists(BLOB_KEY)) return IpRetryQueueLoadResult.Loaded(emptyList(), 0)
-        val encoded = persistence.read(BLOB_KEY) ?: return IpRetryQueueLoadResult.Corrupt("unreadable_blob")
+        val hasBlob = runCatching { persistence.exists(BLOB_KEY) }
+            .getOrElse { return IpRetryQueueLoadResult.Corrupt("presence_unavailable") }
+        if (!hasBlob) return IpRetryQueueLoadResult.Loaded(emptyList(), 0)
+        val encoded = runCatching { persistence.read(BLOB_KEY) }.getOrNull()
+            ?: return IpRetryQueueLoadResult.Corrupt("unreadable_blob")
         val decoded = decode(encoded, nowWallMillis) ?: return IpRetryQueueLoadResult.Corrupt("invalid_blob")
         val expired = decoded.count { nowWallMillis - it.createdAtWallMillis > MAX_PENDING_AGE_MS }
         val live = decoded.filter { nowWallMillis - it.createdAtWallMillis <= MAX_PENDING_AGE_MS }
@@ -83,8 +86,10 @@ class GroupScopedEncryptedIpRetryStore(
     @Synchronized
     override fun loadCompletedPackets(nowWallMillis: Long): IpCompletedPacketsLoadResult {
         if (nowWallMillis <= 0L) return IpCompletedPacketsLoadResult.Corrupt("invalid_clock")
-        if (!persistence.exists(COMPLETED_BLOB_KEY)) return IpCompletedPacketsLoadResult.Loaded(emptyList(), 0)
-        val encoded = persistence.read(COMPLETED_BLOB_KEY)
+        val hasBlob = runCatching { persistence.exists(COMPLETED_BLOB_KEY) }
+            .getOrElse { return IpCompletedPacketsLoadResult.Corrupt("completed_presence_unavailable") }
+        if (!hasBlob) return IpCompletedPacketsLoadResult.Loaded(emptyList(), 0)
+        val encoded = runCatching { persistence.read(COMPLETED_BLOB_KEY) }.getOrNull()
             ?: return IpCompletedPacketsLoadResult.Corrupt("completed_unreadable_blob")
         val decoded = decodeCompletedPackets(encoded, nowWallMillis)
             ?: return IpCompletedPacketsLoadResult.Corrupt("completed_invalid_blob")

@@ -9,6 +9,7 @@ class EncryptedIpRetryQueueTest {
         private val rows = linkedMapOf<String, ByteArray>()
         var failWrites = false
         var failReads = false
+        var failExists = false
 
         override fun read(key: String): ByteArray? = if (failReads) null else rows[key]?.copyOf()
         override fun writeAtomically(key: String, value: ByteArray): Boolean {
@@ -17,7 +18,10 @@ class EncryptedIpRetryQueueTest {
             return true
         }
         override fun delete(key: String): Boolean = rows.remove(key) != null
-        override fun exists(key: String): Boolean = rows.containsKey(key)
+        override fun exists(key: String): Boolean {
+            if (failExists) throw IllegalStateException("SQLite presence lookup unavailable")
+            return rows.containsKey(key)
+        }
         fun corrupt(key: String, bytes: ByteArray) { rows[key] = bytes.copyOf() }
     }
 
@@ -95,6 +99,28 @@ class EncryptedIpRetryQueueTest {
         persistence.corrupt("vpn-retry-queue-v1", byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))
         val result = store.load(now)
         assertTrue(result is IpRetryQueueLoadResult.Corrupt)
+    }
+
+    @Test fun persistencePresenceFailureIsCorruptionNotAnEmptyFirstRun() {
+        persistence.failExists = true
+        assertEquals(
+            IpRetryQueueLoadResult.Corrupt("presence_unavailable"),
+            store.load(now)
+        )
+        assertEquals(
+            IpCompletedPacketsLoadResult.Corrupt("completed_presence_unavailable"),
+            store.loadCompletedPackets(now)
+        )
+    }
+
+    @Test fun unreadableCompletedLedgerIsNotTreatedAsAnEmptyFirstRun() {
+        val row = PersistedIpCompletedPacket("packet_identifier_01", "remote_node_12345678", now)
+        assertTrue(store.saveCompletedPackets(listOf(row), now))
+        persistence.failReads = true
+        assertEquals(
+            IpCompletedPacketsLoadResult.Corrupt("completed_unreadable_blob"),
+            store.loadCompletedPackets(now)
+        )
     }
 
     @Test fun retryFragmentMustBindPacketIdIndexAndCanonicalBase64() {
