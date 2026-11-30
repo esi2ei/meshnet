@@ -161,6 +161,8 @@ if "onRenderProcessGone" not in activity or "runtimeStatusUnavailableJson" not i
     fail("Android WebView renderer recovery and safe runtime status fallback are required")
 if "if (view === webView && url == DASHBOARD_URL) dashboardRecoveryAttempts = 0" not in activity:
     fail("A successfully loaded bundled dashboard must reset the consecutive WebView recovery budget")
+if 'text = "MeshNet dashboard is unavailable"' not in activity or "MeshNet is still running" in activity:
+    fail("Dashboard recovery fallback must not claim that the foreground mesh service is still running")
 launcher_start = activity.find("override fun onStart()")
 launcher_end = activity.find("private fun render()", launcher_start)
 if min(launcher_start, launcher_end) < 0:
