@@ -48,3 +48,8 @@ Static bridge/navigation verification checks the source-level contract, not the 
 ## Validation still required
 
 The source verifier checks the UI contract and discoverability markers, not whether a first-time user can complete each task without help. Exact-head CI must pass, and the changed APK still needs visual inspection on a narrow phone and a larger screen plus a brief human usability walkthrough. Hardware permissions, radio behavior, E2EE readiness and external service availability remain dependent on the actual device and deployment configuration.
+
+- Moved the decrypted E2EE inbox into the Messages section, adjacent to the composer, and added an explicit empty state plus a note that acknowledgement is device-local rather than proof of group-wide delivery.
+- Kept message author controls beside the message workflow and left delivery receipts under a separate technical disclosure.
+- Added a plain-language wallet boundary at the point of use: local vouchers are provisional device-to-device test records, not cash, cryptocurrency or a guaranteed global balance. Escrow lookup, bilateral settlement and receiver attestation are grouped into an advanced disclosure so they do not interrupt the common local-wallet path.
+- The dashboard pauses its 1.5-second native-status polling while the Android app is backgrounded, then refreshes and resumes polling when the app returns to the foreground.
