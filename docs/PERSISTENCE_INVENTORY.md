@@ -28,6 +28,13 @@
 3. A protocol-encrypted message body is not evidence that every SQLite column or every app file is encrypted at rest.
 4. `allowBackup=false` is a backup setting, not an encryption control or a recovery plan.
 
+## Retention and capacity boundaries
+
+- The active outbound queue has a 6,000-row cap. Its 30-day protocol-validity check moves expired frame bytes into quarantine in a transaction and removes them from the active dispatch table; it does not delete the original bytes.
+- The quarantine query limit (50,000 rows per read) is not a storage cap. No age-based or count-based prune exists for outbox/replay-marker quarantine. These rows remain until a whole-store clear such as credential forgetting or a group transition.
+- V7 group-delivery snapshots/recipient/receipt evidence is kept in the same outbox database after the active message is retired. The ledger caps snapshots at 6,000, recipients at 250,000 and receipt events at 250,000; new writes fail closed when a cap is reached. No per-message export/prune flow is wired.
+- Do not introduce automatic deletion to solve growth. Define explicit owner-visible export/restore, terminal outcomes for departed/revoked/expired members, warnings, and deletion consent first; add capacity/recovery tests before implementation.
+
 ## Current identity-loss guard
 
 - Mainline `MeshDeviceIdentity.loadOrCreate()` checks durable identity metadata, the Android Keystore alias and retained identity-bound records before deciding that an installation is genuinely new.
@@ -44,10 +51,17 @@
 - Define supported recovery/re-enrollment behavior. Do not silently regenerate a device root key when data still exists, and do not promise recovery of non-exportable Keystore keys.
 - Retain the downloaded-copy limitation: access revocation cannot erase a plaintext copy that a recipient has already exported or copied outside MeshNet.
 
-## Validation status and unmerged work
+## Retention and capacity boundaries
 
-- The mainline baseline above includes successful CI for its exact commit. The active database migration path transactionally quarantines incompatible legacy outbox frames and replay IDs; existing Android instrumentation covers legacy schema versions 1–7 and compatible protocol-v6 outbox preservation.
-- Draft PR [#57](https://github.com/esi2ei/meshnet/pull/57) adds fault-injection coverage for a failure between the outbox and replay-marker quarantine copies. Its exact-head CI completed successfully, including the full API 36 emulator instrumentation suite (434 tests, 0 skipped, 0 failed). It remains unmerged and is not part of the mainline baseline or acceptance evidence.
-- The PR #57 emulator run does not replace physical-device migration/recovery testing.
+- The active outbound queue is capped at 6,000 rows. Frames older than the 30-day protocol-validity window are moved transactionally to `outbox_quarantine` and removed from active dispatch; the original bytes are retained and are not replayed.
+- The quarantine read APIs cap each returned page at 50,000 rows, but this is a query limit, not a storage quota. No age-based or row-count pruning of `outbox_quarantine` or `received_ids_quarantine` is present; these rows remain until a whole-store clear (for example, explicit credential forgetting or a group transition).
+- V7 delivery evidence remains in the same SQLite database after the active message row is retired. The ledger caps snapshots at 6,000, recipients at 250,000 and receipt events at 250,000; when full, writes fail closed rather than evicting records. There is no per-message evidence export/prune workflow today.
+- The 30-day outbound validity window is not a user-data retention policy. Product/UX must define warning, export/import, terminal-recipient handling and explicit deletion before any automatic evidence pruning is introduced.
 
-**Acceptance boundary:** this file records current implementation facts and gaps. It does not certify encryption at rest, SQLCipher migration, backup/restore recovery, hardware behavior, or independent security review.
+## Validation status and merged work
+
+- Test-only PR [#57](https://github.com/esi2ei/meshnet/pull/57) is merged into `main` as `db5c472decd73fe0dfe6e842010a58a296ae3972`. It adds two fault-injection instrumentation regressions: one for failure between legacy outbox/replay-marker quarantine copies and one for rollback of pre-v3 quarantine DDL/ALTER TABLE changes.
+- Exact-head CI run [#559](https://github.com/esi2ei/meshnet/actions/runs/46453337555) completed the full API 36 emulator instrumentation suite (**435 passed, 0 failed, 0 skipped**); Node 22 typecheck/Vite build, offline infrastructure validation, APK signature/checksum and native ABI checks also passed. Native E2EE run [#242](https://github.com/esi2ei/meshnet/actions/runs/46453337607) passed **6 Rust tests** and built both Android ABIs.
+- These results are emulator/CI evidence. They do not replace physical-device migration, power-loss, backup/restore or independent security review.
+
+**Acceptance boundary:** this file records current implementation facts and gaps. It does not certify SQLCipher migration, at-rest protection of SQLite metadata, backup/restore recovery, hardware behavior, or independent cryptographic review.

@@ -18,6 +18,7 @@
 - Validate v7 sender/receiver behavior on physical devices across disconnect, process death, membership change, replay, queue pressure and reconnect.
 - Complete adversarial cross-layer protocol review and independent security review. Preserve the existing single SQLite transaction owner for message, snapshot, recipient and replay/receipt state; do not reintroduce parallel stores.
 - Keep v7 explicitly opt-in and experimental until acceptance is complete; v6 compatibility is not equivalent to reliable v7 delivery.
+- Define retention, export and recovery for pending outbox rows, quarantine, and v7 delivery evidence before enabling long-lived production use. Current code moves outbound frames past the 30-day protocol-validity window into quarantine rather than replaying them; quarantine has no age-based or row-count pruning. The v7 ledger retains signed snapshots/recipient/receipt evidence after message retirement, caps snapshots at 6,000 and recipients/receipt events at 250,000, and rejects new writes when full. Define terminal handling for departed/revoked/expired members, authenticated export/import, capacity warnings and explicit owner-authorized deletion; never silently prune pending or partial-delivery evidence.
 
 **Exit evidence:** physical multi-device test matrix, Android instrumentation results, protocol review and documented release decision.
 
@@ -74,6 +75,7 @@
 ### REL-01 — production release gates
 - Finalize license and privacy/support disclosures, production signing custody, signed AAB provenance, branch/release governance, store review and rollback/incident procedures.
 - Do not infer production readiness from PR CI, debug APK assembly or source-wiring counts.
+- Configure a GitHub ruleset for `main`: require pull requests, block force-push/deletion, and require the Node 22 build/typecheck, offline infrastructure/roadmap validation, Android API 36 instrumentation and native E2EE checks. As checked on 2026-11-30, the branch API reported `protected=false` and the repository/inherited ruleset queries returned no rulesets; the branch-protection details endpoint was inaccessible to the connected integration, so an administrator must verify and apply the required settings.
 
 ---
 
