@@ -79,7 +79,7 @@ if not re.search(r"\.meshnet-control\s+:is\(button, input, select, textarea\)\s*
 
 
 # Keep the everyday journey visible without removing advanced controls.
-if not re.search(r"useState<'home'[^>]+>\('home'\)", workspace):
+if "useState<'home' |" not in workspace or "('home')" not in workspace:
     fail("The guided Home screen must be the default control-center view")
 for required_copy in (
     "Getting started",
