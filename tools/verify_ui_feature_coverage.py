@@ -287,6 +287,8 @@ if "activeTabRef.current !== 'home'" not in workspace:
     fail("System Back must return secondary destinations to the Home tab")
 if "override fun onBackPressed()" not in activity or "window.MeshNetUI.onSystemBackPressed()" not in activity:
     fail("The Android Activity must delegate system Back to the bundled dashboard before finishing")
+if "SYSTEM_BACK_FALLBACK_DELAY_MS = 750L" not in activity or "handler.removeCallbacks(timeout)" not in activity:
+    fail("A stalled WebView must not trap Android system Back indefinitely")
 for section in ("Home", "Settings", "Network", "Messages", "Group & safety", "Library", "Wallet", "Activity"):
     if f'<div><div className="text-sm font-medium text-teal-100">{section}</div>' not in workspace:
         fail(f"The Home overview must explain the {section} destination")
