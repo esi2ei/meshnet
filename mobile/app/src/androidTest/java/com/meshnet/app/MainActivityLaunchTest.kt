@@ -13,6 +13,44 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class MainActivityLaunchTest {
     @Test
+    fun nativeRuntimeStatusAndOnlineSettingStayInSync() {
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            scenario.onActivity { activity ->
+                val bridge = activity.MeshNetBridge()
+                val before = org.json.JSONObject(bridge.getRuntimeStatus())
+                val group = before.getJSONObject("groupCapabilityStatus")
+
+                listOf(
+                    "optedIn",
+                    "activeMemberCount",
+                    "v7ReadyCount",
+                    "v6OnlyCount",
+                    "expiredCount",
+                    "unknownCount"
+                ).forEach { field ->
+                    assertTrue("Disconnected/connected group status must expose $field", group.has(field))
+                }
+
+                val originalValue = before.getBoolean("onlineIntegrationsEnabled")
+                try {
+                    bridge.setOnlineIntegrationsEnabled(!originalValue)
+                    val updated = org.json.JSONObject(bridge.getRuntimeStatus())
+                    assertEquals(
+                        "The native preference write must be reflected in the next runtime snapshot",
+                        !originalValue,
+                        updated.getBoolean("onlineIntegrationsEnabled")
+                    )
+                } finally {
+                    bridge.setOnlineIntegrationsEnabled(originalValue)
+                }
+            }
+        } finally {
+            scenario.close()
+        }
+    }
+
+    @Test
     fun launchesActivityWithBundledDashboardAndKeepsNativeHostAlive() {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
