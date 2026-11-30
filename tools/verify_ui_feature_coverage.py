@@ -178,6 +178,13 @@ if "localWebView.loadUrl(DASHBOARD_URL)" not in activity:
     fail("The WebView recovery target must use the single bundled-dashboard URL constant")
 if "Runtime status event snapshot failed" not in activity or "getOrElse { JSONObject(runtimeStatusUnavailableJson()) }" not in activity:
     fail("Native status publication must contain runtime-provider failures instead of crashing the host Activity")
+if "runCatching { restorePendingOfflinePayments() }.onFailure { error ->" not in service:
+    fail("A failed pending-wallet startup rewrite must not abort MeshForegroundService initialization")
+if "Pending offline payment state could not be rewritten during startup" not in service:
+    fail("Wallet startup persistence failures must remain diagnosable in native logs")
+library = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshOfflineLibrary.kt").read_text(encoding="utf-8")
+if 'Recovered library index could not be persisted; keeping verified in-memory entries' not in library:
+    fail("An offline-library index repair write failure must not discard verified loaded entries or abort startup")
 for settings_copy in ("App settings", "Device access and permissions", "Allow optional online integrations", "Security and experimental features", "Device data and recovery"):
     if settings_copy not in workspace:
         fail(f"Settings screen is missing: {settings_copy}")
