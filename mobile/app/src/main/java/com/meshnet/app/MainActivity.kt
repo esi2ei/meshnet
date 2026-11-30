@@ -2082,6 +2082,7 @@ class MainActivity : Activity() {
     companion object {
         private const val MAX_DASHBOARD_RECOVERIES = 2
         private const val DASHBOARD_URL = "https://appassets.androidplatform.net/assets/web/index.html"
+        private const val SYSTEM_BACK_FALLBACK_DELAY_MS = 750L
         private const val KEY_ONLINE_INTEGRATIONS = "online_integrations_enabled"
         private const val REQUEST_PERMISSIONS = 4102
         private const val REQUEST_FILE = 4103
