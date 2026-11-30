@@ -5,6 +5,10 @@ import com.meshnet.app.roadmap.EncryptedRoadmapBlobPersistence
 import com.meshnet.app.roadmap.GroupScopedEncryptedIpRetryStore
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class MeshIpPacketRouterTest {
     @Test fun reportsVpnPacketDropsImmediatelyAndRateLimitsRepeatedEvents() {
@@ -548,6 +552,175 @@ class MeshIpPacketRouterTest {
         assertEquals(1, acknowledgements.size)
         sender.accept(receiverId, acknowledgements.single())
         assertEquals(0, sender.pendingPacketCount())
+    }
+
+    @Test fun sendAdmissionDistinguishesQueueFullFromPermanentRejection() {
+        val senderId = "source_node_12345678"
+        val receiverId = "target_node_12345678"
+        val senderIp = MeshIpAddress.forNodeId(senderId)
+        val receiverIp = MeshIpAddress.forNodeId(receiverId)
+        val router = MeshIpPacketRouter(senderId, senderIp, { _, _ -> true }) { true }
+        router.accept(receiverId, "~IP1A|$receiverIp")
+        val packet = ipv4Packet(senderIp, receiverIp, 8)
+        val capacity = com.meshnet.app.roadmap.IpRetryQueuePolicy.MAX_PENDING_PACKETS
+
+        repeat(capacity) {
+            assertEquals(MeshIpPacketSendResult.ACCEPTED, router.sendWithResult(packet))
+        }
+        assertEquals(MeshIpPacketSendResult.QUEUE_FULL, router.sendWithResult(packet))
+        assertEquals(MeshIpPacketSendResult.REJECTED, router.sendWithResult(ByteArray(0)))
+
+        val missingRoute = MeshIpPacketRouter(senderId, senderIp, { _, _ -> true }) { true }
+        assertEquals(MeshIpPacketSendResult.REJECTED, missingRoute.sendWithResult(packet))
+    }
+
+    @Test fun queueCapacityWaitWakesAfterDurableAckRemoval() {
+        val senderId = "source_node_12345678"
+        val receiverId = "target_node_12345678"
+        val senderIp = MeshIpAddress.forNodeId(senderId)
+        val receiverIp = MeshIpAddress.forNodeId(receiverId)
+        val outbound = mutableListOf<String>()
+        val router = MeshIpPacketRouter(senderId, senderIp, { _, frame -> outbound.add(frame); true }) { true }
+        router.accept(receiverId, "~IP1A|$receiverIp")
+        val packet = ipv4Packet(senderIp, receiverIp, 8)
+        val capacity = com.meshnet.app.roadmap.IpRetryQueuePolicy.MAX_PENDING_PACKETS
+        repeat(capacity) {
+            assertEquals(MeshIpPacketSendResult.ACCEPTED, router.sendWithResult(packet))
+        }
+        val firstPacketId = outbound.first().split('|')[1]
+        assertEquals(MeshIpPacketSendResult.QUEUE_FULL, router.sendWithResult(packet))
+
+        val started = CountDownLatch(1)
+        val result = AtomicReference<Boolean?>(null)
+        val waiter = Thread {
+            started.countDown()
+            result.set(router.awaitPendingQueueCapacity(2_000L) { true })
+        }
+        waiter.start()
+        assertTrue(started.await(1, TimeUnit.SECONDS))
+        val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+        while (waiter.state == Thread.State.RUNNABLE && System.nanoTime() < waitDeadline) {
+            Thread.yield()
+        }
+        assertTrue("The TUN producer should wait while the retry queue is full",
+            waiter.state == Thread.State.TIMED_WAITING || waiter.state == Thread.State.WAITING)
+
+        assertTrue(router.accept(receiverId, "~IP1K|$firstPacketId"))
+        waiter.join(2_000L)
+        assertFalse("ACK removal must wake the capacity waiter", waiter.isAlive)
+        assertEquals(true, result.get())
+        assertEquals(capacity - 1, router.pendingPacketCount())
+        assertEquals(MeshIpPacketSendResult.ACCEPTED, router.sendWithResult(packet))
+        assertEquals(capacity, router.pendingPacketCount())
+    }
+
+    @Test fun queueCapacityWaitTimesOutAndCanBeCancelledWithoutStayingBlocked() {
+        val senderId = "source_node_12345678"
+        val receiverId = "target_node_12345678"
+        val senderIp = MeshIpAddress.forNodeId(senderId)
+        val receiverIp = MeshIpAddress.forNodeId(receiverId)
+        val router = MeshIpPacketRouter(senderId, senderIp, { _, _ -> true }) { true }
+        router.accept(receiverId, "~IP1A|$receiverIp")
+        val packet = ipv4Packet(senderIp, receiverIp, 8)
+        repeat(com.meshnet.app.roadmap.IpRetryQueuePolicy.MAX_PENDING_PACKETS) {
+            assertEquals(MeshIpPacketSendResult.ACCEPTED, router.sendWithResult(packet))
+        }
+        assertFalse(router.awaitPendingQueueCapacity(20L) { true })
+
+        val keepWaiting = AtomicBoolean(true)
+        val started = CountDownLatch(1)
+        val result = AtomicReference<Boolean?>(null)
+        val waiter = Thread {
+            started.countDown()
+            result.set(router.awaitPendingQueueCapacity(5_000L) { keepWaiting.get() })
+        }
+        waiter.start()
+        assertTrue(started.await(1, TimeUnit.SECONDS))
+        val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1)
+        while (waiter.state == Thread.State.RUNNABLE && System.nanoTime() < waitDeadline) {
+            Thread.yield()
+        }
+        assertTrue(waiter.state == Thread.State.TIMED_WAITING || waiter.state == Thread.State.WAITING)
+        keepWaiting.set(false)
+        router.wakePendingQueueWaiters()
+        waiter.join(1_000L)
+        assertFalse("Stopping the VPN must wake the capacity waiter", waiter.isAlive)
+        assertEquals(false, result.get())
+    }
+
+    @Test fun tunAdmissionWaitsOnlyForQueueFullAndRetriesTheHeldPacket() {
+        var attempts = 0
+        var waits = 0
+        var now = 1_000L
+        var drops = 0
+        val accepted = MeshVpnPacketAdmission.submit(
+            trySend = {
+                attempts++
+                if (attempts == 1) MeshIpPacketSendResult.QUEUE_FULL else MeshIpPacketSendResult.ACCEPTED
+            },
+            awaitCapacity = { remaining, keepWaiting ->
+                waits++
+                assertEquals(16_000L, remaining)
+                now += 25L
+                keepWaiting()
+            },
+            isActive = { true },
+            nowMillis = { now },
+            timeoutMillis = 16_000L,
+            onDrop = { drops++ }
+        )
+        assertTrue(accepted)
+        assertEquals(2, attempts)
+        assertEquals(1, waits)
+        assertEquals(0, drops)
+    }
+
+    @Test fun tunAdmissionRejectsPermanentFailureImmediatelyAndReportsOneDrop() {
+        var waits = 0
+        var drops = 0
+        val accepted = MeshVpnPacketAdmission.submit(
+            trySend = { MeshIpPacketSendResult.REJECTED },
+            awaitCapacity = { _, _ -> waits++; true },
+            isActive = { true },
+            nowMillis = { 1_000L },
+            timeoutMillis = 16_000L,
+            onDrop = { drops++ }
+        )
+        assertFalse(accepted)
+        assertEquals(0, waits)
+        assertEquals(1, drops)
+    }
+
+    @Test fun tunAdmissionDropsOnceWhenBoundedQueueWaitExpires() {
+        var drops = 0
+        val accepted = MeshVpnPacketAdmission.submit(
+            trySend = { MeshIpPacketSendResult.QUEUE_FULL },
+            awaitCapacity = { _, _ -> false },
+            isActive = { true },
+            nowMillis = { 1_000L },
+            timeoutMillis = 16_000L,
+            onDrop = { drops++ }
+        )
+        assertFalse(accepted)
+        assertEquals(1, drops)
+    }
+
+    @Test fun tunAdmissionDoesNotReportDropWhenVpnStopsDuringBackpressureWait() {
+        var active = true
+        var drops = 0
+        val accepted = MeshVpnPacketAdmission.submit(
+            trySend = { MeshIpPacketSendResult.QUEUE_FULL },
+            awaitCapacity = { _, keepWaiting ->
+                active = false
+                keepWaiting()
+            },
+            isActive = { active },
+            nowMillis = { 1_000L },
+            timeoutMillis = 16_000L,
+            onDrop = { drops++ }
+        )
+        assertFalse(accepted)
+        assertEquals(0, drops)
     }
 
     @Test fun outboundIpPacketRetriesExpireAfterTheConfiguredAttemptLimit() {
