@@ -104,6 +104,7 @@ Out of scope for this prototype but relevant before production: nation-state rad
 - Receipt chronology bound to snapshot creation time and five-minute future-skew rejection.
 - Group-hashed offline-library namespaces, content hash verification, owner/revision-bound revocation tombstones and rollback on AtomicFile commit failures.
 - Bounded packet retry/ACK and IP fragment assembly with source-level edge-case regression coverage.
+- Private group-message delivery uses a dedicated in-app callback; the Android foreground notification receives only a generic message alert. Private-file grant/request/revocation metadata, recipient IDs, private filenames and private-transfer errors use a generic activity notification. Explicitly public file names and ordinary connectivity status remain readable. Regression tests cover message-path separation, notification redaction and ordinary-event readability.
 
 These controls are limited to the exact source paths described. They do not prove all runtime paths invoke the primitives, and they do not replace Android instrumentation or physical-device tests.
 
@@ -142,6 +143,14 @@ These controls are limited to the exact source paths described. They do not prov
 **Threat:** content-addressed IDs, obscured catalogues or group namespaces do not provide private recipient authorization. A member can request or copy group-visible files; remote revocation cannot erase downloaded copies.
 
 **Required treatment:** private ACL evaluated at discovery/request/manifest/chunk/export boundaries; per-recipient encrypted file keys; consent and retention; durable per-peer revocation ACKs; explicit UI text that downloaded copies cannot be remotely erased. Test malicious requester and offline peer recovery.
+
+### NOTIF-01 — private content and metadata exposed by system notifications
+
+**Threat:** Android may display foreground-service notification text outside the app UI, including on the lock screen, notification shade, connected devices or in notification history. Sending decrypted chat text, sender IDs, private filenames, recipient IDs or private-transfer errors through a general status-event path can disclose private group activity even when the in-app message store is encrypted.
+
+**Current mitigation:** v6 and v7 inbound group messages use a distinct private-message callback and render only a generic encrypted-message notification. Private-file grant/request/revocation and transfer events are marked private and render a separate generic activity notification. Private directed sends can suppress destination-bearing router diagnostics while the service retains a generic in-app status. The versioned catalogue-revocation path captures prior visibility before removal so private content IDs are not surfaced. The full relevant event remains in the active app UI where required. Tests assert message text, sender ID, filename and recipient ID are absent from notification text, while ordinary connectivity events remain readable; a private re-publication regression preserves the existing owner/revision/visibility.
+
+**Required treatment:** validate actual lock-screen, notification-history, wearable/companion-device and OEM behavior on physical Android devices; review whether users need a notification privacy preference; ensure future event producers classify sensitive data before using the general notification channel. Source-level redaction does not prove that stale notifications from earlier application versions have been removed from OS history.
 
 ### DATA-02 — sensitive metadata stored in plaintext
 

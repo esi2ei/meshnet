@@ -44,6 +44,68 @@ class MeshRouterReceiptTest {
     }
 
     @Test
+    fun receivedChatMessageUsesPrivateCallbackNotOperationalEventCallback() {
+        val passphrase = "a sufficiently long group passphrase"
+        val senderFrames = mutableListOf<ByteArray>()
+        val senderSeen = mutableSetOf<String>()
+        val receiverSeen = mutableSetOf<String>()
+        val operationalEvents = mutableListOf<String>()
+        val privateMessages = mutableListOf<String>()
+        val sender = MeshRouter(
+            nodeId = "sender_01",
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { senderFrames.add(it); true },
+            onMessage = {},
+            hasReceived = { it in senderSeen },
+            markReceived = { id, _ -> !senderSeen.add(id) },
+            acknowledge = { _, _ -> 0 }
+        )
+        val receiver = MeshRouter(
+            nodeId = "receiver1",
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { true },
+            onMessage = { operationalEvents.add(it) },
+            hasReceived = { it in receiverSeen },
+            markReceived = { id, _ -> !receiverSeen.add(id) },
+            acknowledge = { _, _ -> 0 },
+            onPrivateMessage = { privateMessages.add(it) }
+        )
+
+        assertTrue(sender.sendMessage("private-v6-group-message"))
+        val frame = senderFrames.map { MeshFrame.decode(it) }
+            .single { it.kind == MeshFrame.KIND_MESSAGE }
+
+        assertTrue(receiver.receive(frame.encode()))
+        assertTrue(operationalEvents.none { it.contains("private-v6-group-message") })
+        assertEquals(1, privateMessages.size)
+        assertTrue(privateMessages.single().contains("private-v6-group-message"))
+        assertTrue(privateMessages.single().contains("sender_01"))
+    }
+
+    @Test
+    fun privateDirectedSendCanSuppressDestinationStatusEvents() {
+        val events = mutableListOf<String>()
+        val frames = mutableListOf<ByteArray>()
+        val seen = mutableSetOf<String>()
+        val router = MeshRouter(
+            nodeId = "sender_01",
+            crypto = MeshCrypto("a sufficiently long group passphrase".toCharArray()),
+            send = { frames.add(it); true },
+            onMessage = { events.add(it) },
+            hasReceived = { it in seen },
+            markReceived = { id, _ -> !seen.add(id) },
+            acknowledge = { _, _ -> 0 }
+        )
+
+        assertTrue(router.sendMessageTo("private_peer", "~L1G|private-token", notify = false))
+        assertTrue(events.isEmpty())
+        assertTrue(frames.any { MeshFrame.decode(it).destination == "private_peer" })
+
+        assertTrue(router.sendMessageTo("public_peer", "ordinary directed status"))
+        assertTrue(events.any { it.contains("public_peer") })
+    }
+
+    @Test
     fun receiptIsQueuedOnlyAfterPersistentReplayMarkerCommits() {
         val passphrase = "a sufficiently long group passphrase"
         val senderFrames = mutableListOf<ByteArray>()

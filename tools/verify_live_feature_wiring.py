@@ -9,7 +9,7 @@ checks = {
         "GroupAclAndDirectAcl.allowed(",
         "MessageAction.SEND",
         "activeRouter.sendMessage(message)",
-        "activeRouter.sendMessageTo(destinationNodeId, message)",
+        "activeRouter.sendMessageTo(destinationNodeId, message, notify = false)",
         "offlineWallet.recordOutgoing(voucher)",
         "fun exportPublicDeviceIdentity(passphrase: CharArray)",
         "DeviceExportAndRecovery(",
@@ -190,7 +190,7 @@ for heading in (
 service = contents["mobile/app/src/main/java/com/meshnet/app/MeshForegroundService.kt"]
 for function_name, dispatch in (
     ("fun sendMessage(message: String): Boolean", "return activeRouter.sendMessage(message)"),
-    ("fun sendDirectMessage(destinationNodeId: String, message: String): Boolean", "return activeRouter.sendMessageTo(destinationNodeId, message)"),
+    ("fun sendDirectMessage(destinationNodeId: String, message: String): Boolean", "activeRouter.sendMessageTo(destinationNodeId, message, notify = false)"),
 ):
     body_start = service.index(function_name)
     body_end = service.find("\n    fun ", body_start + len(function_name))
@@ -259,4 +259,3 @@ for relative, content, token in (
     assertions += 1
 
 print(f"PASS: {assertions} live-feature source wiring assertions across {len(checks)} files")
-
