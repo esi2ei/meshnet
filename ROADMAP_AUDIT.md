@@ -90,6 +90,8 @@ PR [#78](https://github.com/esi2ei/meshnet/pull/78) remains a Draft against `mai
 
 The post-review accessibility follow-up enforces the 12 px CSS text floor and 48 px Home disclosure target, adds Escape dismissal/focus restoration and announces the current More destination with `aria-current`. The Android Back instrumentation now follows the new More → Settings → Home interaction instead of querying the removed eight-tab navigation.
 
+The follow-up also darkens secondary text where the initial light theme measured below 4.5:1 and adds WCAG contrast calculations for representative normal-text pairs in the source verifier. A complete rendered-state audit remains open.
+
 These changes are not merged or UX-accepted. Exact-head Node, offline-verifier, Android API 36 instrumentation and native E2EE checks must pass. Phone/tablet visual review, TalkBack, text scaling, physical-device behavior and moderated task testing remain separate acceptance gates.
 
 ## Remaining acceptance work
