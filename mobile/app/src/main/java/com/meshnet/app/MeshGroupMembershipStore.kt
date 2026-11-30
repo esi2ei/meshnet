@@ -403,6 +403,22 @@ internal class MeshGroupMembershipStore(
         }
     }
 
+    /** Snapshot every verified membership event before a multi-store group transition. */
+    @Synchronized
+    fun allEvents(): List<MeshMembershipEvent> =
+        readableDatabase.rawQuery(
+            "SELECT encoded FROM membership_events ORDER BY group_id, member_id, counter, event_id",
+            null
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val event = MeshMembershipEvent.decode(cursor.getString(0))
+                    require(event.verify()) { "Stored membership event failed signature verification" }
+                    add(event)
+                }
+            }
+        }
+
     /** Stable keyset page over the append-only SQLite rowid sequence. */
     @Synchronized
     fun eventsForSync(groupId: String, afterCursor: Long = 0L, limit: Int = MAX_SYNC_PAGE): MeshMembershipSyncPage {
