@@ -103,6 +103,7 @@ The queue remains globally bounded, not fairly partitioned per destination. Mult
 - Exercise the More menu, Escape/focus restoration, Android system Back, all eight retained destinations and common Home → Message/File/Network tasks with TalkBack.
 - Run short moderated first-use sessions; record task completion, time, errors and observed confusion. AI-generated personas or simulated sessions are not user evidence.
 - Re-run the exact-head source verifier, Node typecheck/production build and API 36 launcher/navigation instrumentation after UI/test changes.
+- Inspect every rendered text/status state against its actual light/dark surface; the verifier's representative 4.5:1 checks are a regression guard, not a substitute for complete screen-level contrast review.
 
 **Exit evidence:** exact-head CI passes; screenshots or recordings and a device/OS matrix are attached; TalkBack and font-scale findings are recorded; moderated task evidence shows no critical navigation/accessibility blocker. Emulator CI alone does not close this item.
 
