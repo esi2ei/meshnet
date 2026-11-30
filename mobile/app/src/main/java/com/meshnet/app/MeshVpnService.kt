@@ -46,7 +46,7 @@ import com.meshnet.app.roadmap.VpnSessionState
 internal object MeshVpnPacketAdmission {
     fun submit(
         trySend: () -> MeshIpPacketSendResult,
-        awaitCapacity: (Long, () -> Boolean) -> Boolean,
+        awaitCapacity: (Long, () -> Boolean) -> MeshIpPacketQueueWaitResult,
         isActive: () -> Boolean,
         nowMillis: () -> Long,
         timeoutMillis: Long,
@@ -65,9 +65,18 @@ internal object MeshVpnPacketAdmission {
                 MeshIpPacketSendResult.QUEUE_FULL -> {
                     val elapsed = (nowMillis() - startedAt).coerceAtLeast(0L)
                     val remaining = timeoutMillis - elapsed
-                    if (remaining <= 0L || !runCatching { awaitCapacity(remaining, isActive) }.getOrDefault(false)) {
+                    if (remaining <= 0L) {
                         if (isActive()) onDrop()
                         return false
+                    }
+                    when (runCatching { awaitCapacity(remaining, isActive) }
+                        .getOrDefault(MeshIpPacketQueueWaitResult.TIMED_OUT)) {
+                        MeshIpPacketQueueWaitResult.AVAILABLE -> Unit
+                        MeshIpPacketQueueWaitResult.CANCELLED -> return false
+                        MeshIpPacketQueueWaitResult.TIMED_OUT -> {
+                            if (isActive()) onDrop()
+                            return false
+                        }
                     }
                 }
             }
