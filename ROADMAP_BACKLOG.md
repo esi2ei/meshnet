@@ -62,7 +62,7 @@
 
 ### QA-01 — reproducible offline build
 - Provision authentic Gradle wrapper JAR/distribution, Android SDK/build-tools and exact Gradle dependency cache on a trusted host.
-- Generate and review the npm lockfile from the exact manifest, then provision matching npm cache/dependencies.
+- A lockfile-v3 candidate was generated from the exact manifest on Node 22.23.5/npm 10.9.9; CI `npm ci`, TypeScript and production build passed. Review and commit the candidate, then provision a matching npm cache and prove installation in a clean network-isolated build. Until those steps are complete, do not claim deterministic or offline npm installation.
 - Provision Rust/Anchor toolchain, reviewed Cargo lockfile and matching registry/git cache.
 - Prove the documented offline build from a clean, network-isolated environment; do not fabricate binaries or lockfiles.
 
