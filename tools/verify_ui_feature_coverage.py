@@ -101,6 +101,15 @@ if "Live mesh topology and technical diagnostics" not in app:
     fail("Technical telemetry must remain available in a clearly labeled diagnostics disclosure")
 if "if (interval === null && !document.hidden)" not in app or "if (document.hidden) stopPolling()" not in app:
     fail("Android runtime polling must pause while the app is backgrounded")
+if "window.setInterval(readNativeStatus, 3000)" not in app:
+    fail("Runtime status polling must use the reduced foreground interval")
+if "onRenderProcessGone" not in activity or "runtimeStatusUnavailableJson" not in activity:
+    fail("Android WebView renderer recovery and safe runtime status fallback are required")
+for settings_copy in ("App settings", "Device access and permissions", "Allow optional online integrations", "Security and experimental features", "Device data and recovery"):
+    if settings_copy not in workspace:
+        fail(f"Settings screen is missing: {settings_copy}")
+if "openAndroidAppSettings" not in workspace:
+    fail("The Android app-permissions action must be callable from Settings")
 for disclosure in (
     "Advanced: group proposals and voting",
     "Advanced: disputes and arbitration",
@@ -111,8 +120,10 @@ for disclosure in (
 ):
     if disclosure not in workspace:
         fail(f"Advanced feature grouping is missing: {disclosure}")
-if "grid-cols-2 gap-1 rounded-2xl" not in workspace or "xl:grid-cols-7" not in workspace:
-    fail("Seven navigation destinations must remain readable on phones and expanded screens")
+if "flex gap-1 overflow-x-auto" not in workspace or "min-w-[82px]" not in workspace:
+    fail("Primary navigation must remain touch-scrollable with readable tab targets")
+if len(declared_tabs) != 8 or "settings" not in declared_tabs:
+    fail("The eight primary destinations, including Settings, must be present")
 if workspace.count("runtime.e2eeInbox.map") != 1 or workspace.find("Received encrypted messages") < workspace.find("Queue encrypted message") or workspace.find("Received encrypted messages") > workspace.find("Destination-aware routing"):
     fail("The decrypted inbox must be displayed in the Messages section, next to the composer")
 for optional_panel in (

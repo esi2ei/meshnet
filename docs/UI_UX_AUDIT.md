@@ -55,3 +55,21 @@ The source verifier checks the UI contract and discoverability markers, not whet
 - The dashboard pauses its 1.5-second native-status polling while the Android app is backgrounded, then refreshes and resumes polling when the app returns to the foreground.
 
 - Set the advanced disclosure headers to a 48 px minimum touch target on mobile, matching the dashboard's existing control target floor; the offline verifier now guards this too.
+
+
+## Follow-up: Android resilience and dedicated settings
+
+**Implementation branch:** `fix/android-crash-settings-ux-20261130`
+
+- Added a dedicated Settings destination for device permissions, privacy/online integration consent, group E2EE, the optional global bridge, experimental v7 delivery, identity export and explicit credential/data removal. Destructive actions still require Android-side confirmation.
+- Added a direct Android app-settings deep link so users can review nearby-device, Bluetooth, Wi-Fi, microphone, camera, notification and VPN permissions in the operating system.
+- Preserved safe defaults: online integrations, global relaying and experimental delivery remain opt-in. Controls stay unavailable only when actual platform or protocol prerequisites are not met; Settings explains those prerequisites.
+- Changed primary navigation to touch-scrollable tabs so all eight destinations remain discoverable on narrow phones without squeezing labels into a dense grid.
+- Added WebView main-frame failure and renderer-process recovery. A failed renderer is detached and destroyed, the local dashboard is rebuilt up to a bounded retry count, and a native fallback screen offers retry and Android settings instead of leaving a blank screen.
+- Wrapped native runtime-status reads with a complete fallback snapshot and added explicit service-bind/unbind error handling so an optional status provider or service transition cannot take down the dashboard UI.
+- Removed the redundant duplicate startup status read and changed foreground polling from 1.5 to 3 seconds. Native callbacks still publish immediate updates after user actions.
+- Added instrumentation coverage for launching the Android Activity and source-level assertions for the Settings route and actions. CI is the final execution point for the requested end-of-work test pass.
+
+## Verification boundary
+
+A device logcat is needed to identify the original force-close stack trace with certainty. These changes cover the missing WebView lifecycle recovery path and contain status-provider failures; they do not prove every possible native exception is eliminated. Android permission grants, radio behavior, wallet-provider handoff and a human visual walkthrough still depend on the target phone.

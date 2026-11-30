@@ -204,6 +204,7 @@ type NativeBridge = {
   openOfflinePortal: () => void;
   forgetGroupCredentials: () => void;
   setOnlineIntegrationsEnabled: (enabled: boolean) => void;
+  openAndroidAppSettings: () => void;
   sybilReadiness: () => string;
   createDeviceRecoveryCode: () => string;
   redeemDeviceRecoveryCode: (controlPlaneBaseUrl: string, recoveryId: string, code: string) => string;
@@ -276,7 +277,7 @@ const primaryClass = 'inline-flex min-h-11 items-center justify-center gap-2 rou
 
 export default function PhoneWorkspace() {
   const [runtime, setRuntime] = useState(initialStatus);
-  const [activeTab, setActiveTab] = useState<'home' | 'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'settings' | 'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity'>('home');
   const [passphrase, setPassphrase] = useState('');
   const [e2eeControlPlaneUrl, setE2eeControlPlaneUrl] = useState('');
   const e2eeUrlInitialized = useRef(false);
@@ -420,9 +421,10 @@ export default function PhoneWorkspace() {
         </div>
       )}
 
-      <nav aria-label="MeshNet control sections" className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1 sm:grid-cols-4 xl:grid-cols-7">
+      <nav aria-label="MeshNet control sections" className="flex gap-1 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-950 p-1">
         {[
           { id: 'home', label: 'Home', icon: Home, summary: 'Start here: check readiness, follow the setup steps and jump to common tasks.' },
+          { id: 'settings', label: 'Settings', icon: Settings2, summary: 'Privacy, device permissions, security options and recovery.' },
           { id: 'network', label: 'Network', icon: Radio, summary: 'Mesh session, radio transports, IP network and protocol readiness.' },
           { id: 'messages', label: 'Messages', icon: MessageCircle, summary: 'Group and direct chat, voice, video, file transfer and delivery receipts.' },
           { id: 'group', label: 'Group & safety', icon: Users, summary: 'Membership, device trust, managers, moderation, governance and disputes.' },
@@ -439,7 +441,7 @@ export default function PhoneWorkspace() {
               aria-label={`${tab.label}. ${tab.summary}`}
               title={tab.summary}
               onClick={() => setActiveTab(tab.id as typeof activeTab)}
-              className={`flex min-h-14 flex-col items-center justify-center gap-1.5 rounded-xl px-1.5 py-2 text-xs font-semibold leading-tight transition ${activeTab === tab.id
+              className={`min-w-[82px] flex-none flex min-h-14 flex-col items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold leading-tight transition ${activeTab === tab.id
                 ? 'bg-teal-500/15 text-teal-100 ring-1 ring-inset ring-teal-400/35'
                 : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'}`}
             >
@@ -452,6 +454,7 @@ export default function PhoneWorkspace() {
       <p className="min-h-10 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs leading-relaxed text-slate-400" aria-live="polite">
         {({
           home: 'Your starting point: check device readiness, follow the setup steps and choose a task.',
+          settings: 'Privacy, app permissions, encryption and advanced features. Sensitive connections stay off until you enable them.',
           network: 'Local connectivity, radio links, IP routing and protocol status.',
           messages: 'Chat and media tools. Experimental delivery and encryption states are labelled separately.',
           group: 'Identity, access, governance and dispute controls. Authority boundaries remain visible.',
@@ -461,6 +464,116 @@ export default function PhoneWorkspace() {
         } as Record<typeof activeTab, string>)[activeTab]}
         <span className="mt-1 block border-t border-slate-800 pt-1 text-slate-300">Latest action: {lastEvent}</span>
       </p>
+
+
+      <div hidden={activeTab !== 'settings'} className="space-y-3">
+        <section className="space-y-2 rounded-2xl border border-teal-500/25 bg-gradient-to-br from-teal-500/10 via-slate-950/70 to-slate-950 p-4">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white"><Settings2 className="h-4 w-4 text-cyan-400" /> App settings</div>
+          <p className="text-sm leading-relaxed text-slate-300">Choose how this phone connects and what permissions MeshNet can use. Local messaging and file sharing do not require optional Internet integrations.</p>
+          <p className="text-xs leading-relaxed text-slate-400">Options are available when their requirements are met. MeshNet will not silently grant Android permissions, connect a wallet, or enable public relaying.</p>
+        </section>
+
+        <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+          <h3 className="text-sm font-semibold text-white">Device access and permissions</h3>
+          <p className="text-xs leading-relaxed text-slate-400">Android manages nearby-device, Bluetooth, Wi-Fi, microphone, camera, notification and VPN permissions. Open the system page to review or change them.</p>
+          <button type="button" className={actionClass} disabled={!runtime.native} onClick={() => native?.openAndroidAppSettings()}>Open Android app permissions</button>
+          {!runtime.native && <p className="text-xs text-amber-200">Install and open the Android APK to manage phone permissions.</p>}
+        </section>
+
+        <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+          <h3 className="text-sm font-semibold text-white">Privacy and connections</h3>
+          <label className="flex items-start gap-3 text-sm text-slate-200">
+            <input type="checkbox" className="mt-1 h-4 w-4 accent-cyan-400" checked={runtime.onlineIntegrationsEnabled}
+              disabled={!runtime.native} onChange={(event) => native?.setOnlineIntegrationsEnabled(event.target.checked)} />
+            <span>Allow optional online integrations
+              <span className="mt-1 block text-xs leading-relaxed text-slate-400">{onlineDescription}</span>
+            </span>
+          </label>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-medium text-slate-200">Global mesh bridge</div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">{runtime.globalBridgeStatus.detail}</p>
+              </div>
+              <button type="button" className={runtime.globalBridgeStatus.optedIn ? actionClass : primaryClass}
+                disabled={!runtime.native || !runtime.running || (!runtime.globalBridgeStatus.optedIn && (!runtime.e2eeStatus.enabled || !runtime.e2eeStatus.configured))}
+                onClick={() => {
+                  const enabled = !runtime.globalBridgeStatus.optedIn;
+                  const ok = native?.setGlobalBridgeEnabled(enabled) === true;
+                  setLastEvent(ok ? (enabled ? 'Global mesh bridge enabled on this device' : 'Global mesh bridge disabled on this device') : 'Global bridge prerequisites are not ready');
+                  refresh();
+                }}>
+                {runtime.globalBridgeStatus.optedIn ? 'Disable bridge' : 'Enable bridge'}
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-slate-400">{runtime.globalBridgeStatus.pendingCount} pending item(s). Enabling this option requires a running mesh, configured HTTPS control plane and active group E2EE.</p>
+          </div>
+        </section>
+
+        <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+          <h3 className="text-sm font-semibold text-white">Security and experimental features</h3>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-medium text-slate-200">End-to-end encryption</div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">{runtime.e2eeStatus.detail}</p>
+              </div>
+              <button type="button" className={runtime.e2eeStatus.enabled ? actionClass : primaryClass}
+                disabled={!runtime.native || (!runtime.e2eeStatus.enabled && (!runtime.running || !runtime.e2eeStatus.configured))}
+                onClick={() => {
+                  const enabled = !runtime.e2eeStatus.enabled;
+                  const ok = native?.setGroupE2eeEnabled(enabled) === true;
+                  setLastEvent(ok ? (enabled ? 'Group E2EE setup requested' : 'Group E2EE disabled on this device') : 'E2EE requirements are not ready');
+                  refresh();
+                }}>
+                {runtime.e2eeStatus.enabled ? 'Disable E2EE here' : 'Prepare E2EE'}
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-slate-400">Enabling group encryption requires a running group and configured security service. It remains off until the group devices are ready.</p>
+          </div>
+
+          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-medium text-slate-200">Experimental group delivery (v7)</div>
+                <p className="mt-1 text-xs leading-relaxed text-slate-400">{runtime.groupCapabilityStatus.reason || 'Optional protocol path; readiness is checked per group member.'}</p>
+              </div>
+              <button type="button" className={runtime.groupCapabilityStatus.optedIn ? actionClass : primaryClass}
+                disabled={!runtime.native || !runtime.running}
+                onClick={() => {
+                  const enabled = !runtime.groupCapabilityStatus.optedIn;
+                  const ok = native?.setExperimentalGroupDeliveryEnabled(enabled) === true;
+                  setLastEvent(ok ? (enabled ? 'Experimental v7 delivery opted in' : 'Experimental v7 delivery disabled') : 'Could not change experimental delivery');
+                  refresh();
+                }}>
+                {runtime.groupCapabilityStatus.optedIn ? 'Disable v7' : 'Enable v7'}
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-amber-200/80">This is an opt-in experimental path. It does not silently replace the established message protocol.</p>
+          </div>
+        </section>
+
+        <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+          <h3 className="text-sm font-semibold text-white">Device data and recovery</h3>
+          <p className="text-xs leading-relaxed text-slate-400">Export your public device identity for linking or recovery. Never share private keys or group passphrases.</p>
+          <button type="button" className={actionClass} disabled={!runtime.native} onClick={() => native?.exportPublicDeviceIdentity()}>Export public device identity</button>
+          <div className="border-t border-slate-800 pt-3">
+            <button type="button" className="min-h-12 w-full rounded-lg border border-rose-500/40 px-3 text-sm font-semibold text-rose-200"
+              disabled={!runtime.native} onClick={() => native?.forgetGroupCredentials()}>Forget this device's group credentials and queued data</button>
+            <p className="mt-2 text-xs leading-relaxed text-amber-200/80">This destructive action removes saved group credentials and local group queue/history data on this phone. Android asks for confirmation before deletion.</p>
+          </div>
+        </section>
+
+        <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+          <h3 className="text-sm font-semibold text-white">Quick access</h3>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className={actionClass} onClick={() => setActiveTab('network')}>Network setup</button>
+            <button type="button" className={actionClass} onClick={() => setActiveTab('group')}>Group and safety</button>
+            <button type="button" className={actionClass} onClick={() => setActiveTab('wallet')}>Wallet tools</button>
+            <button type="button" className={actionClass} onClick={() => setActiveTab('activity')}>Activity and diagnostics</button>
+          </div>
+        </section>
+      </div>
 
       <div hidden={activeTab !== 'home'} className="space-y-3">
         <section className="space-y-4 rounded-2xl border border-teal-500/25 bg-gradient-to-br from-teal-500/10 via-slate-950/70 to-slate-950 p-4">
@@ -1644,14 +1757,9 @@ export default function PhoneWorkspace() {
 
 <div hidden={activeTab !== 'wallet'}>
       <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
-        <div className="flex items-center gap-2 text-sm font-semibold text-white"><Settings2 className="h-4 w-4 text-cyan-400" /> Online integrations</div>
-        <label className="flex items-start gap-3 text-sm text-slate-200">
-          <input type="checkbox" className="mt-1 h-4 w-4 accent-cyan-400" checked={runtime.onlineIntegrationsEnabled}
-            disabled={!runtime.native} onChange={(event) => native?.setOnlineIntegrationsEnabled(event.target.checked)} />
-          <span>Allow optional online integrations
-            <span className="mt-1 block text-xs leading-relaxed text-slate-400">{onlineDescription}</span>
-          </span>
-        </label>
+        <div className="flex items-center gap-2 text-sm font-semibold text-white"><Wallet className="h-4 w-4 text-cyan-400" /> Devnet wallet</div>
+        <p className="text-xs leading-relaxed text-slate-400">Online integrations are controlled in Settings. {onlineDescription}</p>
+        <button type="button" className={actionClass} onClick={() => setActiveTab('settings')}>Open settings</button>
         <div className="flex flex-wrap gap-2">
           <button className={actionClass} disabled={!runtime.native || !runtime.onlineIntegrationsEnabled || runtime.walletBusy}
             onClick={() => native?.connectWallet()}><Wallet className="h-4 w-4" /> Connect Solana Devnet wallet</button>

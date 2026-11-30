@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private lateinit var wifiAddress: EditText
     @Volatile private var meshService: MeshForegroundService? = null
     private var webView: WebView? = null
+    private var dashboardRecoveryAttempts = 0
     private val recentEvents = ArrayList<String>()
     private val appPreferences by lazy {
         getSharedPreferences("meshnet_app_settings", MODE_PRIVATE)
@@ -103,7 +104,12 @@ class MainActivity : Activity() {
             sendMessage = { false },
             onEvent = ::append
         )
-        render()
+        try {
+            render()
+        } catch (error: Exception) {
+            android.util.Log.e("MainActivity", "Unable to create the local dashboard", error)
+            showDashboardRecoveryFallback("The dashboard could not start. Check Android System WebView and try again.")
+        }
         runCatching { walletAuthStore.load() }
             .onSuccess { saved ->
                 if (saved != null) {
@@ -120,7 +126,13 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        bound = bindService(Intent(this, MeshForegroundService::class.java), connection, BIND_AUTO_CREATE)
+        bound = runCatching {
+            bindService(Intent(this, MeshForegroundService::class.java), connection, BIND_AUTO_CREATE)
+        }.onFailure { error ->
+            android.util.Log.e("MainActivity", "Unable to bind MeshNet service", error)
+            append("Native service unavailable: ${error.message ?: "binding failed"}")
+        }.getOrDefault(false)
+        if (!bound) append("Native device controls are unavailable until the service reconnects")
     }
 
     private fun render() {
@@ -195,8 +207,19 @@ class MainActivity : Activity() {
                 ) {
                     super.onReceivedError(view, request, error)
                     if (request?.isForMainFrame == true) {
-                        append("Local dashboard load failed: ${error?.description ?: "unknown WebView error"}")
+                        recoverDashboard(view, "The local dashboard could not load (${error?.description ?: "unknown WebView error"}). Tap Retry to reopen it.")
                     }
+                }
+
+                override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                    val reason = if (detail.didCrash()) {
+                        "The dashboard renderer stopped unexpectedly. MeshNet is restoring the screen."
+                    } else {
+                        "Android reclaimed the dashboard renderer. MeshNet is restoring the screen."
+                    }
+                    android.util.Log.e("MainActivity", reason)
+                    recoverDashboard(view, reason)
+                    return true
                 }
             }
         }
@@ -216,6 +239,81 @@ class MainActivity : Activity() {
         }
         setContentView(localWebView)
         localWebView.loadUrl("https://appassets.androidplatform.net/assets/web/index.html")
+    }
+
+    /** Rebuilds the bundled dashboard without terminating the native Android activity. */
+    private fun recoverDashboard(failedView: WebView?, reason: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            runOnUiThread { recoverDashboard(failedView, reason) }
+            return
+        }
+        if (failedView != null) {
+            runCatching { failedView.stopLoading() }
+            runCatching { failedView.removeJavascriptInterface("MeshNetNative") }
+            (failedView.parent as? ViewGroup)?.removeView(failedView)
+            runCatching { failedView.destroy() }
+            if (webView === failedView) webView = null
+        }
+        if (isFinishing || isDestroyed) return
+        if (dashboardRecoveryAttempts < MAX_DASHBOARD_RECOVERIES) {
+            dashboardRecoveryAttempts += 1
+            try {
+                render()
+                append(reason)
+            } catch (error: Exception) {
+                android.util.Log.e("MainActivity", "Dashboard recovery failed", error)
+                showDashboardRecoveryFallback("The dashboard could not be restored. Check Android System WebView and try again.")
+            }
+        } else {
+            showDashboardRecoveryFallback(reason)
+        }
+    }
+
+    private fun showDashboardRecoveryFallback(message: String) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 48, 32, 32)
+            setBackgroundColor(android.graphics.Color.rgb(10, 21, 32))
+        }
+        val heading = TextView(this).apply {
+            text = "MeshNet is still running"
+            textSize = 20f
+            setTextColor(android.graphics.Color.WHITE)
+        }
+        val detail = TextView(this).apply {
+            text = "$message\nYour locally stored data has not been intentionally cleared."
+            textSize = 14f
+            setTextColor(android.graphics.Color.LTGRAY)
+            setPadding(0, 16, 0, 24)
+        }
+        val retry = Button(this).apply {
+            text = "Retry dashboard"
+            setOnClickListener {
+                dashboardRecoveryAttempts = 0
+                try {
+                    render()
+                    append("Dashboard restart requested")
+                } catch (error: Exception) {
+                    android.util.Log.e("MainActivity", "Manual dashboard retry failed", error)
+                    showDashboardRecoveryFallback("The dashboard is still unavailable. Check Android System WebView.")
+                }
+            }
+        }
+        val settings = Button(this).apply {
+            text = "Open Android app settings"
+            setOnClickListener {
+                runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:$packageName")
+                    })
+                }.onFailure { toast(it.message ?: "Could not open Android app settings") }
+            }
+        }
+        container.addView(heading)
+        container.addView(detail)
+        container.addView(retry)
+        container.addView(settings)
+        setContentView(container)
     }
 
     private fun startOfflineVpnService() {
@@ -332,6 +430,32 @@ class MainActivity : Activity() {
             .toString()
     }
 
+    /** Returns a complete safe snapshot if an optional status provider fails. */
+    private fun runtimeStatusUnavailableJson(): String = JSONObject()
+        .put("native", true).put("platform", "android").put("running", false)
+        .put("onlineIntegrationsEnabled", runCatching { appPreferences.getBoolean(KEY_ONLINE_INTEGRATIONS, false) }.getOrDefault(false))
+        .put("walletBusy", false).put("walletAddress", walletAddress ?: JSONObject.NULL)
+        .put("offlineWalletAddress", JSONObject.NULL).put("offlineWalletTransfers", JSONArray()).put("offlineWalletReceipts", JSONArray())
+        .put("offlineWalletBudget", JSONObject().put("enabled", false).put("dailyCap", 0).put("spentToday", 0).put("remaining", 0)
+            .put("alertPercent", 80).put("alertDue", false).put("day", "").put("clockRollbackDetected", false))
+        .put("offlineLibrary", JSONArray()).put("privateFileRecipients", JSONArray())
+        .put("offlineNetworkRunning", false).put("offlineNodeIp", JSONObject.NULL).put("offlinePortalUrl", JSONObject.NULL)
+        .put("groupCapabilityStatus", JSONObject().put("active", false).put("optedIn", false).put("dataTransfersEnabled", false).put("members", JSONArray()))
+        .put("groupDeliveryProgressStatus", JSONObject().put("available", false).put("reason", "status_unavailable").put("rows", JSONArray()))
+        .put("groupPolicyJournalStatus", JSONObject().put("available", false).put("reason", "status_unavailable").put("rows", JSONArray()))
+        .put("groupPolicyTally", JSONObject().put("available", false).put("reason", "status_unavailable").put("proposals", JSONArray()))
+        .put("groupPolicyFeatures", JSONObject().put("available", false).put("reason", "status_unavailable"))
+        .put("authoritativeGovernance", JSONObject().put("available", false).put("reason", "status_unavailable").put("proposals", JSONArray()))
+        .put("internetGatewayStatus", JSONObject().put("available", false).put("reason", "status_unavailable").put("credentialsExpired", true))
+        .put("settlementLookup", JSONObject().put("available", false).put("reason", "status_unavailable").put("busy", false))
+        .put("overlayTrafficStatus", JSONObject().put("available", false).put("reason", "status_unavailable").put("billable", false).put("rows", JSONArray()))
+        .put("e2eeStatus", JSONObject().put("configured", false).put("enabled", false).put("state", "DISABLED").put("detail", "Runtime status is temporarily unavailable"))
+        .put("e2eeInbox", JSONArray()).put("e2eeOwnedMessages", JSONArray())
+        .put("globalBridgeStatus", JSONObject().put("optedIn", false).put("enabled", false).put("ready", false).put("pendingCount", 0).put("detail", "Runtime status is temporarily unavailable"))
+        .put("localNodeId", JSONObject.NULL).put("connectedPeers", JSONArray()).put("observedRoutes", JSONArray())
+        .put("recentEvents", JSONArray().put("Runtime status is temporarily unavailable; check Activity after reconnecting"))
+        .toString()
+
     private fun publishRuntimeStatus(message: String? = null) {
         val view = webView ?: return
         val event = JSONObject()
@@ -362,7 +486,12 @@ class MainActivity : Activity() {
 
     inner class MeshNetBridge {
         @JavascriptInterface
-        fun getRuntimeStatus(): String = runtimeStatusJson()
+        fun getRuntimeStatus(): String = try {
+            runtimeStatusJson()
+        } catch (error: Exception) {
+            android.util.Log.e("MeshNetBridge", "Runtime status snapshot failed", error)
+            runtimeStatusUnavailableJson()
+        }
 
         /** A WebView call can request, but cannot silently authorize, a privileged native operation. */
         private fun requireNativeConfirmation(
@@ -981,6 +1110,17 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun resumeWifiAware() {
             runOnUiThread { runWifiAction { meshService?.resumeWifiAware() } }
+        }
+
+        @JavascriptInterface
+        fun openAndroidAppSettings() {
+            runOnUiThread {
+                runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.parse("package:$packageName")
+                    })
+                }.onFailure { toast(it.message ?: "Could not open Android app settings") }
+            }
         }
 
         @JavascriptInterface
@@ -1852,6 +1992,10 @@ class MainActivity : Activity() {
             destroy()
         }
         webView = null
+        if (bound) {
+            runCatching { unbindService(connection) }
+            bound = false
+        }
         super.onDestroy()
     }
 
@@ -1868,7 +2012,8 @@ class MainActivity : Activity() {
         }
         meshService?.setListener(null)
         if (bound) {
-            unbindService(connection)
+            runCatching { unbindService(connection) }
+                .onFailure { android.util.Log.w("MainActivity", "Service unbind failed", it) }
             bound = false
         }
         meshService = null
@@ -1876,6 +2021,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        private const val MAX_DASHBOARD_RECOVERIES = 2
         private const val KEY_ONLINE_INTEGRATIONS = "online_integrations_enabled"
         private const val REQUEST_PERMISSIONS = 4102
         private const val REQUEST_FILE = 4103
