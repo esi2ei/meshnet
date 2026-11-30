@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Verify that every Android JavaScript bridge method is surfaced by the UI."""
+
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+ACTIVITY = ROOT / "mobile/app/src/main/java/com/meshnet/app/MainActivity.kt"
+WORKSPACE = ROOT / "src/components/PhoneWorkspace.tsx"
+APP = ROOT / "src/App.tsx"
+
+
+def fail(message: str) -> None:
+    print(f"FAIL: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+activity = ACTIVITY.read_text(encoding="utf-8")
+workspace = WORKSPACE.read_text(encoding="utf-8")
+app = APP.read_text(encoding="utf-8")
+
+bridge_block = re.search(r"type NativeBridge = \{(.*?)\n\};", workspace, re.S)
+if not bridge_block:
+    fail("NativeBridge type declaration was not found")
+
+typed_methods = set(re.findall(r"^\s{2}([A-Za-z_]\w*):\s*\(", bridge_block.group(1), re.M))
+android_methods = set(re.findall(r"@JavascriptInterface\s+fun\s+([A-Za-z_]\w*)\s*\(", activity))
+ui_calls = set(re.findall(r"(?:native|bridge)\??\.([A-Za-z_]\w*)\s*\(", workspace + "\n" + app))
+
+if typed_methods != android_methods:
+    fail(
+        "TypeScript/Kotlin bridge mismatch: "
+        f"missing from Kotlin={sorted(typed_methods - android_methods)}, "
+        f"missing from TypeScript={sorted(android_methods - typed_methods)}"
+    )
+
+unwired = typed_methods - ui_calls
+unknown = ui_calls - android_methods
+if unwired or unknown:
+    fail(f"Unwired bridge methods={sorted(unwired)}; UI calls without Android implementation={sorted(unknown)}")
+
+tab_state = re.search(r"const \[activeTab, setActiveTab\] = useState<([^>]+)>", workspace)
+if not tab_state:
+    fail("Active navigation state declaration was not found")
+
+declared_tabs = set(re.findall(r"'([a-z]+)'", tab_state.group(1)))
+nav_ids = set(re.findall(r"\{ id: '([a-z]+)', label:", workspace))
+rendered_panels = set(re.findall(r"hidden=\{activeTab !== '([a-z]+)'\}", workspace))
+if declared_tabs != nav_ids or declared_tabs - rendered_panels:
+    fail(
+        "Navigation/panel mismatch: "
+        f"state={sorted(declared_tabs)}, nav={sorted(nav_ids)}, panels={sorted(rendered_panels)}"
+    )
+
+# Keep dashboard body copy readable against its dark surfaces and preserve tap-target sizing.
+for relative in ("src/App.tsx", "src/components/PhoneWorkspace.tsx", "src/components/MeshSimulator.tsx", "src/components/SystemInfo.tsx"):
+    source = (ROOT / relative).read_text(encoding="utf-8")
+    if "text-slate-500" in source or "text-slate-600" in source:
+        fail(f"Low-contrast muted text class remains in {relative}")
+    if re.search(r"text-\[(?:9|10|11)px\]", source):
+        fail(f"Dashboard text below 12 px remains in {relative}")
+
+# The launcher manifest uses one mipmap name for both adaptive (API 26+) and
+# pre-adaptive Android. Keep the generic fallback beside the API 26 override.
+manifest = (ROOT / "mobile/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+legacy_icon = ROOT / "mobile/app/src/main/res/mipmap-anydpi/ic_meshnet.xml"
+adaptive_icon = ROOT / "mobile/app/src/main/res/mipmap-anydpi-v26/ic_meshnet.xml"
+if 'android:icon="@mipmap/ic_meshnet"' not in manifest:
+    fail("Android launcher manifest must reference the shared MeshNet mipmap")
+if not legacy_icon.is_file() or "<vector" not in legacy_icon.read_text(encoding="utf-8"):
+    fail("Legacy Android launcher mipmap fallback is missing or invalid")
+if not adaptive_icon.is_file() or "<adaptive-icon" not in adaptive_icon.read_text(encoding="utf-8"):
+    fail("Android API 26+ adaptive launcher icon is missing or invalid")
+
+styles = (ROOT / "src/index.css").read_text(encoding="utf-8")
+if not re.search(r"\.meshnet-control\s+:is\(button, input, select, textarea\)\s*\{[^}]*min-height:\s*48px", styles, re.S):
+    fail("Dashboard interactive controls must retain 48 px minimum targets")
+
+print(
+    f"PASS: {len(typed_methods)}/{len(android_methods)} Android bridge methods are exposed "
+    f"and called by the UI; {len(declared_tabs)} navigation sections have rendered panels."
+)
+print("PASS: dashboard text floor (12 px), muted-text contrast tokens and 48 px control targets")

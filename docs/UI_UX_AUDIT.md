@@ -1,0 +1,33 @@
+# MeshNet UI/UX audit and design decisions
+
+**Date:** 2026-11-30  
+**Scope:** Android APK launcher identity, bundled React/WebView dashboard, navigation and Android JavaScript bridge coverage.
+
+## Baseline findings
+
+- The WebView header used a generic activity glyph while Android used a separate circular hexagon/medical-cross mark. Web colors were near-black/cyan while Android resources declared navy/teal.
+- The 1,673-line device workspace exposed six task sections. On narrow screens its six-column navigation compressed labels; several secondary labels and metadata were rendered at 9–11 px. Inputs and buttons frequently used 40–44 px minimum heights.
+- The Kotlin bridge and TypeScript NativeBridge declaration both contained 82 methods. The component called 80 methods directly; the application shell called getRuntimeStatus, while getOfflineWalletAddress was a redundant read path without a user-visible action.
+- Advanced group, trust, arbitration, relay and settlement controls were already surfaced in the Group / Wallet / Network areas. The main issue was discoverability and density, not a need to duplicate service implementations.
+
+## Online and platform references
+
+- Android accessibility guidance calls for at least 48 dp interactive targets, 4.5:1 contrast for ordinary text, readable text sizing, and descriptions for UI elements: https://developer.android.com/design/ui/mobile/guides/foundations/accessibility
+- Android adaptive UI guidance recommends responsive layouts, multipane content and navigation rails for expanded layouts: https://developer.android.com/guide/topics/large-screens/user-interface
+- Android navigation guidance adapts primary navigation to window size rather than forcing one pattern across phone and expanded screens: https://developer.android.com/design/ui/mobile/guides/layout-and-content/layout-and-nav-patterns
+- Tailscale's device web interface separates read-only device information from authenticated changes, and exposes settings appropriate to the platform: https://tailscale.com/docs/features/client/device-web-interface
+
+The implementation borrows these interaction principles without copying another product's branding or implying MeshNet has hosted coordination or operational guarantees it does not provide.
+
+## Changes in this pass
+
+- Introduced one MeshNet mesh-node mark for the web favicon/header and Android adaptive launcher icon; aligned core colors around navy and teal.
+- Prioritized device controls above telemetry on phone-sized viewports while retaining a side-by-side console on wide displays.
+- Reflowed navigation from six compressed columns to a 3-column phone layout and six-column wide layout; added an icon, accessible name and task summary for each section.
+- Increased dashboard copy to at least 12 px and established a 48 px minimum for interactive controls. Muted labels use slate-400, measuring 7.17:1 against the base navy (#0B1520) and 6.30:1 on the control-card surface (#122232); the prior slate-500 measured 3.86:1 on the base navy. Focus treatment was strengthened.
+- Added an explicit offline-wallet address refresh action so the read API is also accessible from the wallet screen.
+- Added tools/verify_ui_feature_coverage.py to fail when Kotlin bridge methods, TypeScript declarations, UI calls or navigation panels drift apart, or when low-contrast muted tokens, sub-12 px dashboard copy or undersized controls return. The verifier is part of the offline validation entry point.
+
+## Verification boundary
+
+Static bridge/navigation verification checks the source-level contract, not the usability of actual Android interactions. The React production build, APK packaging, Android TalkBack review, measured color contrast, small/large-screen device review and physical-device usability checks require exact-head CI and device evidence. No source-only check is described as physical-device or release acceptance.

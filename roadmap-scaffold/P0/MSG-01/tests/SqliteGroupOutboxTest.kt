@@ -131,11 +131,20 @@ class SqliteGroupOutboxTest {
 
         assertTrue(outbox.cancel(groupId, record.frame.messageId, now + 2))
         assertEquals(SqliteAtomicGroupOutbox.STATUS_CANCELLED, outbox.status(record.frame.messageId))
+        assertEquals(
+            GroupDeliveryState.CANCELLED,
+            outbox.deliveryProgress(groupId).single().state
+        )
         assertTrue(outbox.pending().isEmpty())
+        assertEquals(
+            "A pending-queue read must not prune a fresh cancelled history row",
+            1,
+            scalar("SELECT COUNT(*) FROM v7_group_outbox WHERE message_id = 'group_message_001' AND status = 'CANCELLED'")
+        )
         val cancelled = outbox.deliveryProgress(groupId).single()
         assertEquals(GroupDeliveryState.CANCELLED, cancelled.state)
         assertEquals(0, cancelled.deliveredRecipients)
-        assertTrue(cancelled.truthfulLabel().contains("not reported as delivered"))
+        assertTrue(cancelled.truthfulLabel().contains("no delivery receipt confirmed"))
         assertFalse(outbox.cancel(groupId, record.frame.messageId, now + 3))
     }
 
