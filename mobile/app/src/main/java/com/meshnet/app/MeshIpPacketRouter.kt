@@ -112,7 +112,35 @@ internal object MeshIpAddress {
 internal enum class MeshIpPacketSendResult {
     ACCEPTED,
     QUEUE_FULL,
-    REJECTED
+    REJECTED,
+    CANCELLED
+}
+
+internal enum class MeshIpPacketQueueWaitResult {
+    AVAILABLE,
+    TIMED_OUT,
+    CANCELLED
+}
+
+/**
+ * Pins one TUN packet's admission/retry lifecycle to the router active when that packet
+ * was read. A group switch cancels the session; a queued packet can never fall through
+ * to a newly attached group's router on retry.
+ */
+internal class MeshIpPacketAdmissionSession(
+    private val router: MeshIpPacketRouter,
+    private val isCurrent: () -> Boolean
+) {
+    fun send(packet: ByteArray): MeshIpPacketSendResult =
+        if (isCurrent()) router.sendWithResult(packet) else MeshIpPacketSendResult.CANCELLED
+
+    fun awaitCapacity(
+        timeoutMillis: Long,
+        shouldContinue: () -> Boolean
+    ): MeshIpPacketQueueWaitResult =
+        router.awaitPendingQueueCapacity(timeoutMillis) {
+            shouldContinue() && isCurrent()
+        }
 }
 
 internal enum class MeshIpPacketQueueWaitResult {
