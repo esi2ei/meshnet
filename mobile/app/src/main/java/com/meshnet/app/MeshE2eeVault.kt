@@ -75,6 +75,23 @@ internal class MeshE2eeVault(context: Context) {
         AtomicFile(fileFor(recordId)).delete()
     }
 
+    /**
+     * Destructively forgets the single encrypted state record and its device Keystore key.
+     * Callers must stop and join every coordinator task before invoking this operation.
+     */
+    @Synchronized
+    fun clearAll() {
+        val stateFile = fileFor(STATE_RECORD_ID)
+        AtomicFile(stateFile).delete()
+        check(!stateFile.exists()) { "Could not delete the encrypted E2EE state record" }
+
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (store.containsAlias(KEY_ALIAS)) {
+            store.deleteEntry(KEY_ALIAS)
+            check(!store.containsAlias(KEY_ALIAS)) { "Could not delete the E2EE Keystore key" }
+        }
+    }
+
     private fun fileFor(recordId: String): File {
         require(recordId.matches(Regex("[A-Za-z0-9_.:-]{1,180}"))) { "Invalid E2EE vault record identifier" }
         val safe = java.security.MessageDigest.getInstance("SHA-256")
@@ -119,6 +136,7 @@ internal class MeshE2eeVault(context: Context) {
     private fun aad(recordId: String): ByteArray = "$FORMAT|$recordId".toByteArray(Charsets.UTF_8)
 
     private companion object {
+        const val STATE_RECORD_ID = "meshnet-cryptographic-state-v1"
         const val KEY_ALIAS = "meshnet-e2ee-vault-aes256gcm-v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val FORMAT = "meshnet-e2ee-vault-v1"
