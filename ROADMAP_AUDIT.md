@@ -83,6 +83,15 @@ Exact-head MeshNet CI #581 passed Node 22 dependency installation/typecheck/prod
 
 The fix does not implement export/import or restore. Retained EXPIRED/QUARANTINED evidence can still consume capacity; enqueue remains fail-closed when limits are reached. Physical multi-device acceptance, independent review, capacity-warning UX and authenticated export/recovery remain open.
 
+
+## PR #78 — task-oriented React/WebView UI redesign (2026-12-01)
+
+PR [#78](https://github.com/esi2ei/meshnet/pull/78) remains a Draft against `main`. Its working branch preserves the eight feature panels and existing Android bridge contract while moving four everyday destinations into primary navigation and the other four into More. Home is organized around the local mesh's actual state and common tasks; no Kotlin, Rust, JNI, persistence, wire protocol or offline-first behavior is changed.
+
+The post-review accessibility follow-up enforces the 12 px CSS text floor and 48 px Home disclosure target, adds Escape dismissal/focus restoration and announces the current More destination with `aria-current`. The Android Back instrumentation now follows the new More → Settings → Home interaction instead of querying the removed eight-tab navigation.
+
+These changes are not merged or UX-accepted. Exact-head Node, offline-verifier, Android API 36 instrumentation and native E2EE checks must pass. Phone/tablet visual review, TalkBack, text scaling, physical-device behavior and moderated task testing remain separate acceptance gates.
+
 ## Remaining acceptance work
 
 The product is not roadmap-complete or release-ready. The active queue records only unfinished work, including:
