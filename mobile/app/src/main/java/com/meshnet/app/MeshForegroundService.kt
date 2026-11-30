@@ -2153,11 +2153,15 @@ class MeshForegroundService : Service() {
     }
 
     fun stopIpOverlay() {
-        ipPacketRouter?.wakePendingQueueWaiters()
+        // Detach the active router before waking the TUN reader so its identity check
+        // cannot pass and re-enter a wait on a router that is being stopped.
+        val stoppingRouter = ipPacketRouter
+        ipPacketRouter = null
+        stoppingRouter?.wakePendingQueueWaiters()
         ipAnnouncementHandler.removeCallbacks(ipAnnouncementTicker)
         ipAnnouncementHandler.removeCallbacks(ipPacketRetryTicker)
-        val wasActive = ipPacketRouter != null || offlinePortalServer != null
-        ipPacketRouter?.let { pending ->
+        val wasActive = stoppingRouter != null || offlinePortalServer != null
+        stoppingRouter?.let { pending ->
             if (pending.pendingPacketCount() > 0) {
                 val count = pending.pendingPacketCount()
                 if (pending.hasDurableRetryQueue()) {
@@ -2169,7 +2173,6 @@ class MeshForegroundService : Service() {
         }
         offlinePortalServer?.close()
         offlinePortalServer = null
-        ipPacketRouter = null
         ipPacketListener = null
         ipDnsForwarder = null
         ipAddressLease = null
