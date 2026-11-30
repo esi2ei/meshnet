@@ -94,13 +94,14 @@ need("credential removal fences old E2EE coordinator generations and requires ex
 need("credential forgetting waits for any in-flight E2EE coordinator operation before deleting its vault",
      "@Volatile private var e2eeCoordinator" in service and
      "clearE2eeStateForForget()" in service and
-     "@Synchronized\\n    private fun clearE2eeStateForForget()" in service and
+     "@Synchronized\n    private fun clearE2eeStateForForget()" in service and
      "fun clearAllState() = synchronized(lock)" in coordinator)
 explicit_optin = service[service.index("fun setGroupE2eeEnabled"):service.index("fun sendE2eeGroupMessage(")]
 if ("val coordinator = e2eeCoordinatorFor(identity)" not in explicit_optin or
         explicit_optin.index("val coordinator = e2eeCoordinatorFor(identity)") > explicit_optin.index("e2eeExecutor.execute")):
     fail("An explicit E2EE opt-in must capture its coordinator generation before entering the async executor queue")
-if "e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity)" in service:
+factory_marker = "e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }"
+if (service.count(factory_marker) != 1 or service.count("e2eeCoordinatorFor(identity)") < 10):
     fail("All E2EE service operations must reuse the synchronized process-local coordinator factory")
 need("Kotlin compile and state-transition harnesses are reproducible from the source bundle",
      "test_e2ee_coordinator_compile.sh" in read("infra/scripts/validate-offline.sh") and
