@@ -448,6 +448,21 @@ class MeshOfflineWalletStore(context: Context, walletId: String = "primary") {
         val privateKey = keyStore.getKey(keyAlias, null) as? java.security.PrivateKey
         val certificate = keyStore.getCertificate(keyAlias)
         if (privateKey != null && certificate != null) return KeyPair(certificate.publicKey, privateKey)
+
+        // Signed receipts/vouchers are bound to this wallet's Keystore public key. Creating a
+        // fresh key while that journal remains would silently fork the wallet identity and
+        // detach retained history from the signer that created it.
+        val hasPersistedWalletRecords =
+            preferences.contains(KEY_RECEIVED_IDS) ||
+                preferences.contains(KEY_HISTORY) ||
+                preferences.contains(KEY_OUTGOING)
+        if (keyStore.containsAlias(keyAlias) || hasPersistedWalletRecords) {
+            throw IllegalStateException(
+                "Offline wallet signing identity is missing or unusable while wallet records remain; " +
+                    "refusing to generate a replacement key. Preserve the journal and use explicit recovery."
+            )
+        }
+
         val generator = KeyPairGenerator.getInstance(KEY_ALGORITHM, ANDROID_KEYSTORE)
         generator.initialize(
             android.security.keystore.KeyGenParameterSpec.Builder(
