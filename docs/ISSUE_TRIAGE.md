@@ -62,10 +62,10 @@ Priority follows the active roadmap, not the age or number of comments on an iss
 | `docs/reconcile-mainline-roadmap-20261130` | 0 ahead / 11 behind; no unique commits | Superseded snapshot. Do not merge; retain until owner-authorized cleanup. |
 | `fix/android-crash-settings-ux-20261130` | 104 ahead / 12 behind; divergent | Contains a large Android/UI/test/doc diff overlapping later mainline integration. Do not merge wholesale or cherry-pick without rebase and per-file test review. |
 | `fix/android-startup-settings-20261130` | 6 ahead / 12 behind; divergent | Small overlapping Android/UI diff. Do not merge until compared against the merged PR #60 behavior and rebased against current main. |
-| `test/group-cancelled-evidence-retention-20261130` | PR #62 merged as `9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4` | One focused instrumentation regression; test-only change. Branch retained; no branch-delete operation exposed. |
+| `test/group-cancelled-evidence-retention-20261130` | PR #62 merged; branch auto-deleted by GitHub | One focused instrumentation regression; test-only change. The remote branch is no longer present. |
 | `docs/issue-triage-audit-20261130` | PR #63 Draft; synced with current main `9eaf4f9` | Documentation/issue organization only; no runtime behavior change. Final-head CI #593 had Node passed, offline validation and Android job running; native #270 was running. Earlier #589/#592 runs were superseded/cancelled by branch updates. |
 
-Draft PR #63 is the only open PR at this snapshot. PR #62 is merged. This audit branch contains only documentation/issue organization changes and is synced with main; no stale branch has been deleted because the connected integration does not expose a branch-delete action and the divergent Android branches require owner-directed cleanup. Main also reports `protected=false`; an administrator must verify and apply the release-required PR/check/ruleset policy.
+Draft PR #63 is the only open PR at this snapshot. PR #62 is merged and GitHub auto-deleted its test branch. This audit branch contains only documentation/issue organization changes and is synced with main. The connected integration does not expose a branch-delete action for the remaining stale/divergent refs; owner-directed cleanup is still required. Main also reports `protected=false`; an administrator must verify and apply the release-required PR/check/ruleset policy.
 
 ## Documentation ownership
 
