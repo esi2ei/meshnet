@@ -17,6 +17,9 @@ object IpRetryQueuePolicy {
     const val FRAGMENT_BYTES = 64
     const val MAX_RETRY_DELAY_MS = 1_600L
     const val MAX_FRAGMENTS = (MAX_PACKET_BYTES + FRAGMENT_BYTES - 1) / FRAGMENT_BYTES
+    // Dedupe records outlive the sender's 15-second retry horizon.
+    const val MAX_COMPLETED_PACKETS = 512
+    const val COMPLETED_PACKET_TTL_MS = 60_000L
 }
 
 /** Persisted representation uses wall-clock timestamps; the live router converts them to monotonic deadlines. */
@@ -29,14 +32,27 @@ data class PersistedIpRetryPacket(
     val nextAttemptAtWallMillis: Long
 )
 
+data class PersistedIpCompletedPacket(
+    val packetId: String,
+    val sourceNodeId: String,
+    val completedAtWallMillis: Long
+)
+
 sealed class IpRetryQueueLoadResult {
     data class Loaded(val packets: List<PersistedIpRetryPacket>, val expiredPackets: Int) : IpRetryQueueLoadResult()
     data class Corrupt(val reasonCode: String) : IpRetryQueueLoadResult()
 }
 
+sealed class IpCompletedPacketsLoadResult {
+    data class Loaded(val packets: List<PersistedIpCompletedPacket>, val expiredPackets: Int) : IpCompletedPacketsLoadResult()
+    data class Corrupt(val reasonCode: String) : IpCompletedPacketsLoadResult()
+}
+
 interface DurableIpRetryStore {
     fun load(nowWallMillis: Long): IpRetryQueueLoadResult
     fun save(packets: List<PersistedIpRetryPacket>, nowWallMillis: Long): Boolean
+    fun loadCompletedPackets(nowWallMillis: Long): IpCompletedPacketsLoadResult
+    fun saveCompletedPackets(packets: List<PersistedIpCompletedPacket>, nowWallMillis: Long): Boolean
 }
 
 /**
@@ -53,8 +69,11 @@ class GroupScopedEncryptedIpRetryStore(
     @Synchronized
     override fun load(nowWallMillis: Long): IpRetryQueueLoadResult {
         if (nowWallMillis <= 0L) return IpRetryQueueLoadResult.Corrupt("invalid_clock")
-        if (!persistence.exists(BLOB_KEY)) return IpRetryQueueLoadResult.Loaded(emptyList(), 0)
-        val encoded = persistence.read(BLOB_KEY) ?: return IpRetryQueueLoadResult.Corrupt("unreadable_blob")
+        val hasBlob = runCatching { persistence.exists(BLOB_KEY) }
+            .getOrElse { return IpRetryQueueLoadResult.Corrupt("presence_unavailable") }
+        if (!hasBlob) return IpRetryQueueLoadResult.Loaded(emptyList(), 0)
+        val encoded = runCatching { persistence.read(BLOB_KEY) }.getOrNull()
+            ?: return IpRetryQueueLoadResult.Corrupt("unreadable_blob")
         val decoded = decode(encoded, nowWallMillis) ?: return IpRetryQueueLoadResult.Corrupt("invalid_blob")
         val expired = decoded.count { nowWallMillis - it.createdAtWallMillis > MAX_PENDING_AGE_MS }
         val live = decoded.filter { nowWallMillis - it.createdAtWallMillis <= MAX_PENDING_AGE_MS }
@@ -62,6 +81,44 @@ class GroupScopedEncryptedIpRetryStore(
             return IpRetryQueueLoadResult.Corrupt("expired_cleanup_failed")
         }
         return IpRetryQueueLoadResult.Loaded(live, expired)
+    }
+
+    @Synchronized
+    override fun loadCompletedPackets(nowWallMillis: Long): IpCompletedPacketsLoadResult {
+        if (nowWallMillis <= 0L) return IpCompletedPacketsLoadResult.Corrupt("invalid_clock")
+        val hasBlob = runCatching { persistence.exists(COMPLETED_BLOB_KEY) }
+            .getOrElse { return IpCompletedPacketsLoadResult.Corrupt("completed_presence_unavailable") }
+        if (!hasBlob) return IpCompletedPacketsLoadResult.Loaded(emptyList(), 0)
+        val encoded = runCatching { persistence.read(COMPLETED_BLOB_KEY) }.getOrNull()
+            ?: return IpCompletedPacketsLoadResult.Corrupt("completed_unreadable_blob")
+        val decoded = decodeCompletedPackets(encoded, nowWallMillis)
+            ?: return IpCompletedPacketsLoadResult.Corrupt("completed_invalid_blob")
+        val expired = decoded.count {
+            nowWallMillis - it.completedAtWallMillis > IpRetryQueuePolicy.COMPLETED_PACKET_TTL_MS
+        }
+        val live = decoded.filter {
+            nowWallMillis - it.completedAtWallMillis <= IpRetryQueuePolicy.COMPLETED_PACKET_TTL_MS
+        }
+        if (expired > 0 && !saveCompletedPackets(live, nowWallMillis)) {
+            return IpCompletedPacketsLoadResult.Corrupt("completed_expired_cleanup_failed")
+        }
+        return IpCompletedPacketsLoadResult.Loaded(live, expired)
+    }
+
+    @Synchronized
+    override fun saveCompletedPackets(
+        packets: List<PersistedIpCompletedPacket>,
+        nowWallMillis: Long
+    ): Boolean {
+        if (nowWallMillis <= 0L || packets.size > IpRetryQueuePolicy.MAX_COMPLETED_PACKETS) return false
+        if (packets.any { !isCompletedPacketStructurallyValid(it, nowWallMillis) }) return false
+        val keys = packets.map { "${it.sourceNodeId}:${it.packetId}" }
+        if (keys.distinct().size != packets.size) return false
+        val live = packets.filter {
+            nowWallMillis - it.completedAtWallMillis <= IpRetryQueuePolicy.COMPLETED_PACKET_TTL_MS
+        }
+        val encoded = encodeCompletedPackets(live) ?: return false
+        return persistence.writeAtomically(COMPLETED_BLOB_KEY, encoded)
     }
 
     @Synchronized
@@ -74,6 +131,47 @@ class GroupScopedEncryptedIpRetryStore(
         val encoded = encode(live) ?: return false
         return persistence.writeAtomically(BLOB_KEY, encoded)
     }
+
+    private fun isCompletedPacketStructurallyValid(packet: PersistedIpCompletedPacket, now: Long): Boolean =
+        packet.packetId.matches(PACKET_ID) && packet.sourceNodeId.matches(NODE_ID) &&
+            packet.completedAtWallMillis in 1L..now
+
+    private fun encodeCompletedPackets(packets: List<PersistedIpCompletedPacket>): ByteArray? = runCatching {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use { output ->
+            output.writeInt(COMPLETED_MAGIC)
+            output.writeShort(VERSION)
+            output.writeShort(packets.size)
+            packets.forEach { packet ->
+                writeText(output, packet.packetId, MAX_ID_CHARS)
+                writeText(output, packet.sourceNodeId, MAX_NODE_ID_CHARS)
+                output.writeLong(packet.completedAtWallMillis)
+            }
+        }
+        bytes.toByteArray().takeIf { it.size in 8..MAX_ENCODED_BYTES }
+    }.getOrNull()
+
+    private fun decodeCompletedPackets(encoded: ByteArray, now: Long): List<PersistedIpCompletedPacket>? = runCatching {
+        require(encoded.size in 8..MAX_ENCODED_BYTES)
+        DataInputStream(ByteArrayInputStream(encoded)).use { input ->
+            require(input.readInt() == COMPLETED_MAGIC)
+            require(input.readUnsignedShort() == VERSION)
+            val count = input.readUnsignedShort()
+            require(count <= IpRetryQueuePolicy.MAX_COMPLETED_PACKETS)
+            val rows = ArrayList<PersistedIpCompletedPacket>(count)
+            repeat(count) {
+                val packetId = readText(input, MAX_ID_CHARS)
+                val sourceNodeId = readText(input, MAX_NODE_ID_CHARS)
+                val completedAt = input.readLong()
+                val row = PersistedIpCompletedPacket(packetId, sourceNodeId, completedAt)
+                require(isCompletedPacketStructurallyValid(row, now))
+                rows += row
+            }
+            require(input.available() == 0)
+            require(rows.map { "${it.sourceNodeId}:${it.packetId}" }.distinct().size == rows.size)
+            rows
+        }
+    }.getOrNull()
 
     private fun isStructurallyValid(packet: PersistedIpRetryPacket, now: Long): Boolean {
         if (!packet.id.matches(PACKET_ID) || !packet.targetNodeId.matches(NODE_ID)) return false
@@ -166,7 +264,9 @@ class GroupScopedEncryptedIpRetryStore(
 
     companion object {
         private const val BLOB_KEY = "vpn-retry-queue-v1"
+        private const val COMPLETED_BLOB_KEY = "vpn-received-packet-ledger-v1"
         private const val MAGIC = 0x4D4E4951 // MNIQ
+        private const val COMPLETED_MAGIC = 0x4D4E4952 // MNIR
         private const val VERSION = 1
         const val MAX_PENDING_PACKETS = IpRetryQueuePolicy.MAX_PENDING_PACKETS
         const val MAX_PENDING_AGE_MS = IpRetryQueuePolicy.MAX_PENDING_AGE_MS

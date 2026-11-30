@@ -3,6 +3,8 @@ package com.meshnet.app
 import android.util.Base64
 import com.meshnet.app.roadmap.DurableIpRetryStore
 import com.meshnet.app.roadmap.IpRetryQueueLoadResult
+import com.meshnet.app.roadmap.IpCompletedPacketsLoadResult
+import com.meshnet.app.roadmap.PersistedIpCompletedPacket
 import com.meshnet.app.roadmap.IpRetryQueuePolicy
 import com.meshnet.app.roadmap.PacketBounds
 import com.meshnet.app.roadmap.AuthenticatedAddressClaim
@@ -154,7 +156,11 @@ internal class MeshIpPacketRouter(
     // Outbound packets are kept in a bounded retry window. The production Android composition
     // persists this map through the current group's encrypted SQLite blob; tests may opt into memory-only mode.
     private val pendingPackets = linkedMapOf<String, PendingPacket>()
+    // Recent receive IDs persist across process death to suppress sender retries after a lost ACK.
     private val completedPackets = linkedMapOf<String, Long>()
+    private val completedAckAt = linkedMapOf<String, Long>()
+    // Failed writes remain suppressed in memory but are never acknowledged until persisted.
+    private val uncommittedCompletedPackets = linkedSetOf<String>()
     private val random = SecureRandom()
 
     init {
@@ -185,6 +191,27 @@ internal class MeshIpPacketRouter(
                     )
                     if (loaded.packets.isNotEmpty()) onTransportStatus(
                         "Restored ${loaded.packets.size} encrypted pending VPN packet(s); retry only after authenticated mesh routes are available"
+                    )
+                }
+            }
+            when (val loadedCompleted = durableStore.loadCompletedPackets(wallNow)) {
+                is IpCompletedPacketsLoadResult.Corrupt -> throw IllegalStateException(
+                    "Encrypted VPN duplicate-suppression ledger rejected (${loadedCompleted.reasonCode}); refusing to resume without receiver replay state"
+                )
+                is IpCompletedPacketsLoadResult.Loaded -> {
+                    require(loadedCompleted.packets.size <= MAX_COMPLETED_PACKETS)
+                    loadedCompleted.packets.forEach { saved ->
+                        val age = wallNow - saved.completedAtWallMillis
+                        require(age in 0L..COMPLETED_PACKET_TTL_MS) {
+                            "Persisted VPN completed-packet record has invalid age"
+                        }
+                        val key = "${saved.sourceNodeId}:${saved.packetId}"
+                        completedPackets[key] = monotonicNow - age
+                        // Allow the first duplicate after restart to recover a possibly-lost ACK.
+                        completedAckAt[key] = (monotonicNow - ACK_REPEAT_INTERVAL_MS).coerceAtLeast(0L)
+                    }
+                    if (loadedCompleted.expiredPackets > 0) onTransportStatus(
+                        "Expired ${loadedCompleted.expiredPackets} VPN duplicate-suppression record(s) during recovery"
                     )
                 }
             }
@@ -277,8 +304,17 @@ internal class MeshIpPacketRouter(
         // repeat its ACK; it must not deliver the IP packet to the TUN stack a second time.
         val completedAt = completedPackets[key]
         if (completedAt != null) {
-            if (now - completedAt >= ACK_REPEAT_INTERVAL_MS) {
-                completedPackets[key] = now
+            if (key in uncommittedCompletedPackets) {
+                if (persistCompletedPacketSnapshot(completedPackets, now)) {
+                    uncommittedCompletedPackets.remove(key)
+                } else {
+                    onTransportStatus("VPN packet $packetId remains locally deduplicated but its replay record is not durable; ACK withheld")
+                    return true
+                }
+            }
+            val lastAckAt = completedAckAt[key] ?: completedAt
+            if (now - lastAckAt >= ACK_REPEAT_INTERVAL_MS) {
+                completedAckAt[key] = now
                 sendPacketAck(origin, packetId)
             }
             return true
@@ -327,12 +363,22 @@ internal class MeshIpPacketRouter(
                 nodesByIp[header.source]?.nodeId == origin
             ) {
                 refreshKnownNode(origin)
+                if (completedPackets.size >= MAX_COMPLETED_PACKETS) {
+                    onTransportStatus(
+                        "VPN receive replay ledger is full; packet $packetId was not delivered or acknowledged (retry after records expire)"
+                    )
+                    return true
+                }
                 val delivered = runCatching { deliverPacket(packet) }.isSuccess
                 if (delivered) {
                     runCatching { recordOverlayTraffic(origin, "DOWNLOAD", packet.size.toLong()) }
-                    completedPackets[key] = now
-                    trimCompletedPackets()
-                    sendPacketAck(origin, packetId)
+                    if (rememberCompletedPacket(key, packetId, now)) {
+                        sendPacketAck(origin, packetId)
+                    } else {
+                        onTransportStatus(
+                            "VPN packet $packetId was delivered but its duplicate-suppression record could not be committed; ACK withheld"
+                        )
+                    }
                 } else {
                     onTransportStatus("VPN packet $packetId was reassembled but could not be delivered to the local TUN stack")
                 }
@@ -741,13 +787,58 @@ internal class MeshIpPacketRouter(
         .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private fun pruneCompletedPackets(now: Long) {
-        completedPackets.entries.removeAll { now - it.value > COMPLETED_PACKET_TTL_MS }
+        val expiredKeys = completedPackets.filterValues { now - it > COMPLETED_PACKET_TTL_MS }.keys
+        if (expiredKeys.isEmpty()) return
+        val updated = LinkedHashMap(completedPackets)
+        expiredKeys.forEach(updated::remove)
+        if (!persistCompletedPacketSnapshot(updated, now)) {
+            onTransportStatus("Expired VPN duplicate-suppression records could not be pruned from encrypted storage")
+            return
+        }
+        completedPackets.clear()
+        completedPackets.putAll(updated)
+        completedAckAt.keys.retainAll(updated.keys)
+        uncommittedCompletedPackets.retainAll(updated.keys)
     }
 
-    private fun trimCompletedPackets() {
-        while (completedPackets.size > MAX_COMPLETED_PACKETS) {
-            completedPackets.entries.firstOrNull()?.key?.let(completedPackets::remove) ?: return
+    private fun rememberCompletedPacket(key: String, packetId: String, now: Long): Boolean {
+        if (key in completedPackets) return key !in uncommittedCompletedPackets
+        if (completedPackets.size >= MAX_COMPLETED_PACKETS) return false
+        val updated = LinkedHashMap(completedPackets)
+        updated[key] = now
+        if (!persistCompletedPacketSnapshot(updated, now)) {
+            // Preserve in-process dedupe and retry the durable commit when duplicate fragments arrive.
+            completedPackets[key] = now
+            completedAckAt[key] = now
+            uncommittedCompletedPackets += key
+            return false
         }
+        completedPackets.clear()
+        completedPackets.putAll(updated)
+        completedAckAt[key] = now
+        uncommittedCompletedPackets.remove(key)
+        return true
+    }
+
+    private fun persistCompletedPacketSnapshot(
+        snapshot: Map<String, Long>,
+        monotonicNow: Long
+    ): Boolean {
+        val store = retryQueueStore ?: return true // explicit test-only/in-memory mode
+        val wallNow = wallClockMillis()
+        if (wallNow <= 0L) return false
+        val persisted = mutableListOf<PersistedIpCompletedPacket>()
+        for ((key, completedAt) in snapshot) {
+            val separator = key.indexOf(':')
+            if (separator <= 0 || separator == key.lastIndex) return false
+            val sourceNodeId = key.substring(0, separator)
+            val packetId = key.substring(separator + 1)
+            val age = (monotonicNow - completedAt).coerceIn(0L, COMPLETED_PACKET_TTL_MS)
+            val completedAtWall = wallNow - age
+            if (completedAtWall <= 0L) return false
+            persisted += PersistedIpCompletedPacket(packetId, sourceNodeId, completedAtWall)
+        }
+        return store.saveCompletedPackets(persisted, wallNow)
     }
 
     private data class Header(val source: String, val destination: String, val protocol: Int, val headerLength: Int)
@@ -782,10 +873,10 @@ internal class MeshIpPacketRouter(
         private const val MAX_RETRY_ACTIONS_PER_TICK = 1
         private const val MAX_ATTEMPTS = IpRetryQueuePolicy.MAX_ATTEMPTS // one initial dispatch plus three retries
         private const val MAX_ID_ATTEMPTS = 8
-        private const val MAX_COMPLETED_PACKETS = 256
+        private const val MAX_COMPLETED_PACKETS = IpRetryQueuePolicy.MAX_COMPLETED_PACKETS
         private const val NODE_ADDRESS_TTL_MS = 180_000L
         private const val ASSEMBLY_TTL_MS = 15_000L
-        private const val COMPLETED_PACKET_TTL_MS = 60_000L
+        private const val COMPLETED_PACKET_TTL_MS = IpRetryQueuePolicy.COMPLETED_PACKET_TTL_MS
         private const val ACK_REPEAT_INTERVAL_MS = 300L
         private const val MAX_PENDING_AGE_MS = IpRetryQueuePolicy.MAX_PENDING_AGE_MS
         private val RETRY_DELAYS_MS = longArrayOf(400L, 800L, IpRetryQueuePolicy.MAX_RETRY_DELAY_MS)
