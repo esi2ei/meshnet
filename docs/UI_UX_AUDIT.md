@@ -144,3 +144,8 @@ A device logcat is needed to identify the original force-close stack trace with 
 - Fresh v6 message delivery now commits its replay marker to the durable receiver store before generating an ACK or forwarding the frame. If the replay-marker write fails, the router returns a retryable failure and does not issue a receipt that could cause the sender to retire its durable copy.
 - Added Android instrumentation regressions proving the receipt is queued only after the marker commit and that an injected storage failure withholds the receipt. The source verifier guards the persist → ACK → relay ordering.
 - Boundary: this protects the router's replay/receipt ordering; application payload handlers still need their own idempotency/atomicity contracts for side effects that span other stores.
+
+### Group passphrase validation before cleanup
+
+- Centralized the native minimum group-passphrase length at 24 characters. The Network setup blocks a non-empty shorter value and the foreground service rejects it before opening persistent stores, reading saved credentials or clearing previous-group queues and membership. Blank input remains the explicit reuse-saved-credential path.
+- Added a boundary instrumentation test for exactly 24 characters and source guards for validation ordering and preservation of old group data on rejection.
