@@ -723,6 +723,28 @@ class MeshIpPacketRouterTest {
         assertEquals(0, drops)
     }
 
+    @Test fun tunAdmissionDoesNotReportDropWhenOverlayDetachesDuringBackpressureWait() {
+        var vpnRunning = true
+        var overlayActive = true
+        var drops = 0
+        val accepted = MeshVpnPacketAdmission.submit(
+            trySend = { MeshIpPacketSendResult.QUEUE_FULL },
+            awaitCapacity = { _, shouldContinue ->
+                // Model a group switch: the overlay is detached before asynchronous VPN cleanup.
+                overlayActive = false
+                shouldContinue()
+            },
+            isActive = { vpnRunning && overlayActive },
+            nowMillis = { 1_000L },
+            timeoutMillis = 16_000L,
+            onDrop = { drops++ }
+        )
+        assertFalse(accepted)
+        assertTrue("The VPN may still be running during overlay detach", vpnRunning)
+        assertFalse(overlayActive)
+        assertEquals(0, drops)
+    }
+
     @Test fun outboundIpPacketRetriesExpireAfterTheConfiguredAttemptLimit() {
         val senderId = "source_node_12345678"
         val receiverId = "target_node_12345678"
