@@ -382,9 +382,10 @@ class MeshIpPacketRouterTest {
         receiver.accept(senderId, sender.announcement())
         val packet = ipv4Packet(senderIp, receiverIp, 20)
         assertTrue(sender.send(packet))
-        val fragment = outbound.single { it.startsWith("~IP1P|") }
+        val firstTransmission = outbound.toList()
+        assertTrue(firstTransmission.isNotEmpty())
 
-        receiver.accept(senderId, fragment)
+        firstTransmission.forEach { receiver.accept(senderId, it) }
         assertEquals(1, tunWriteAttempts.size)
         assertTrue("A failed TUN write must not produce an ACK", acknowledgements.isEmpty())
         val afterFailedWrite = receiverStore.loadCompletedPackets(wallNow)
@@ -394,12 +395,19 @@ class MeshIpPacketRouterTest {
             (afterFailedWrite as com.meshnet.app.roadmap.IpCompletedPacketsLoadResult.Loaded).packets.isEmpty()
         )
 
+        // The sender's bounded retry must retain and retransmit the packet while no ACK exists.
+        now += 401L
+        wallNow += 401L
+        assertEquals(1, sender.tick(now))
+        val retryTransmission = outbound.drop(firstTransmission.size).filter { it.startsWith("~IP1P|") }
+        assertTrue("A missing ACK must cause the sender to retransmit the packet", retryTransmission.isNotEmpty())
+
         tunWriteSucceeds = true
-        now += 400L
-        wallNow += 400L
-        receiver.accept(senderId, fragment)
+        retryTransmission.forEach { receiver.accept(senderId, it) }
         assertEquals(2, tunWriteAttempts.size)
         assertEquals(1, acknowledgements.size)
+        sender.accept(receiverId, acknowledgements.single())
+        assertEquals(0, sender.pendingPacketCount())
         val afterSuccessfulRetry = receiverStore.loadCompletedPackets(wallNow)
         assertTrue(afterSuccessfulRetry is com.meshnet.app.roadmap.IpCompletedPacketsLoadResult.Loaded)
         assertEquals(
