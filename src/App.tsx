@@ -26,7 +26,6 @@ const emptyRuntime: RuntimeSnapshot = {
 
 export default function App() {
   const [runtime, setRuntime] = useState(emptyRuntime);
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -51,19 +50,36 @@ export default function App() {
       }
     };
     readNativeStatus();
-    // Live topology is optional diagnostics: do not poll the Android bridge
-    // while its disclosure is closed. Re-open it to resume the live snapshot.
-    const interval = diagnosticsOpen ? window.setInterval(readNativeStatus, 1500) : undefined;
+    // Keep the header status and live diagnostics current while the app is
+    // foregrounded, but stop periodic bridge reads when Android backgrounds it.
+    let interval: number | null = null;
+    const startPolling = () => {
+      if (interval === null && !document.hidden) {
+        interval = window.setInterval(readNativeStatus, 1500);
+      }
+    };
+    const stopPolling = () => {
+      if (interval !== null) {
+        window.clearInterval(interval);
+        interval = null;
+      }
+    };
+    readNativeStatus();
+    startPolling();
     const onVisible = () => {
-      if (diagnosticsOpen && document.visibilityState === 'visible') readNativeStatus();
+      if (document.hidden) stopPolling();
+      else {
+        readNativeStatus();
+        startPolling();
+      }
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       active = false;
-      if (interval !== undefined) window.clearInterval(interval);
+      stopPolling();
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [diagnosticsOpen]);
+  }, []);
 
   return (
     <div className="min-h-screen bg-[#0B1520] text-slate-200">
@@ -84,10 +100,7 @@ export default function App() {
         <section aria-label="MeshNet device controls">
           <PhoneWorkspace />
         </section>
-        <details
-          className="rounded-2xl border border-slate-800 bg-[#101E2D] p-4"
-          onToggle={(event) => setDiagnosticsOpen(event.currentTarget.open)}
-        >
+        <details className="rounded-2xl border border-slate-800 bg-[#101E2D] p-4">
           <summary className="cursor-pointer text-sm font-semibold text-slate-200">Live mesh topology and technical diagnostics</summary>
           <p className="mt-2 text-xs leading-relaxed text-slate-400">These panels are for inspecting radio connections and service events. You do not need them for everyday messaging or file sharing.</p>
           <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.9fr)]">
