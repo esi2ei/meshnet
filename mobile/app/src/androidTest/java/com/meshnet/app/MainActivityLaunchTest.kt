@@ -95,10 +95,14 @@ class MainActivityLaunchTest {
             val dashboard = requireNotNull(dashboardRef.get())
             val deadline = android.os.SystemClock.uptimeMillis() + 60_000L
 
-            val moreOpened = evaluateDashboard(
-                dashboard,
-                """(function(){const b=document.querySelector('button[aria-controls="meshnet-more-menu"]');if(!b||!window.MeshNetUI?.onSystemBackPressed)return false;b.click();return true;})()"""
-            ) == "true"
+            var moreOpened = false
+            while (!moreOpened && android.os.SystemClock.uptimeMillis() < deadline) {
+                moreOpened = evaluateDashboard(
+                    dashboard,
+                    """(function(){const b=document.querySelector('button[aria-controls="meshnet-more-menu"]');if(!b||!window.MeshNetUI?.onSystemBackPressed)return false;b.click();return true;})()"""
+                ) == "true"
+                if (!moreOpened) Thread.sleep(150)
+            }
             assertTrue("The redesigned navigation must expose the More menu and Back callback", moreOpened)
 
             var settingsClicked = false
