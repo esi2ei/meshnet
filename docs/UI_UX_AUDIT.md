@@ -160,3 +160,16 @@ A device logcat is needed to identify the original force-close stack trace with 
 - The destructive Settings action now deletes the encrypted `MeshE2eeStateStore` record and Android Keystore AES key as well as native group credentials, the mesh outbox, membership, and offline-library namespaces. It also clears the local E2EE opt-in/control-plane preferences and reports incomplete deletion rather than success if any part fails.
 - E2EE state removal increments a durable generation and installs a forgotten-state fence. Existing coordinators cannot write into the new generation, even after a later explicit opt-in. A new coordinator can activate only after the encrypted AtomicFile base, backup and staging copies are all confirmed absent.
 - Added instrumentation coverage for deletion, stale-writer rejection and explicit re-activation. The source verifier guards the Settings deletion path and the vault lifecycle fence.
+
+
+### Exact-head CI validation for Draft PR #55
+
+**Validated head:** `d1fb89d2dd4d76229bc9e2e3c15f12a8c39a5ae3` (2026-11-30)
+
+- Node 22 TypeScript typecheck and production dashboard build passed.
+- Offline infrastructure and roadmap validation passed; the Python suite reported 23 tests passed.
+- Native vodozemac tests passed (6/6); Android native libraries built and ABI verification passed.
+- Android debug APK assembly and APK signature/checksum verification passed.
+- The complete API 36 emulator instrumentation suite finished **443/443 tests, with 0 skipped and 0 failed**. This includes the new launcher/settings/Back-path instrumentation in this branch.
+
+This is emulator CI evidence for the unmerged Draft branch. It does not replace a real-phone launch/recovery check, permission and TalkBack walkthrough, BLE/GATT or Wi-Fi Aware/Direct interoperability, OEM background/process-death testing, or the unavailable crash stack trace from the originally affected device. No physical-device acceptance is claimed.
