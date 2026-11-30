@@ -53,3 +53,5 @@ The source verifier checks the UI contract and discoverability markers, not whet
 - Kept message author controls beside the message workflow and left delivery receipts under a separate technical disclosure.
 - Added a plain-language wallet boundary at the point of use: local vouchers are provisional device-to-device test records, not cash, cryptocurrency or a guaranteed global balance. Escrow lookup, bilateral settlement and receiver attestation are grouped into an advanced disclosure so they do not interrupt the common local-wallet path.
 - The dashboard pauses its 1.5-second native-status polling while the Android app is backgrounded, then refreshes and resumes polling when the app returns to the foreground.
+
+- Set the advanced disclosure headers to a 48 px minimum touch target on mobile, matching the dashboard's existing control target floor; the offline verifier now guards this too.
