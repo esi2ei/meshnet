@@ -890,11 +890,11 @@ class MeshFileTransfer(
                 count < MAX_COMPLETED_FILES
             ) break
             val length = file.length()
+            val privateContent = runCatching { JSONObject(marker.readText()).optString("privateFileId").isNotBlank() }.getOrDefault(true)
             if (file.delete()) {
                 marker.delete()
                 usedBytes = (usedBytes - length).coerceAtLeast(0L)
                 count--
-                val privateContent = runCatching { JSONObject(marker.readText()).optString("privateFileId").isNotBlank() }.getOrDefault(true)
                 reportEvent("Inbox quota: removed oldest received file ${file.name}", privateContent = privateContent)
             }
         }
