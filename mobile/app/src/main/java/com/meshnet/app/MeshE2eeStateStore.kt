@@ -12,9 +12,13 @@ internal class MeshE2eeStateStore(context: Context) {
     private val vault = MeshE2eeVault(context)
     private val lifecyclePreferences = context.applicationContext
         .getSharedPreferences(LIFECYCLE_PREFERENCES, Context.MODE_PRIVATE)
+    // An instance can never become writable again after a later credential-forget operation,
+    // even when a new explicit opt-in releases the fence for newly-created coordinators.
+    private val lifecycleGeneration = lifecyclePreferences.getLong(KEY_GENERATION, 0L)
 
     fun read(recordId: String): String? = synchronized(PROCESS_LOCK) {
-        if (lifecyclePreferences.getBoolean(KEY_FORGOTTEN, false)) return@synchronized null
+        if (lifecyclePreferences.getBoolean(KEY_FORGOTTEN, false) ||
+            lifecyclePreferences.getLong(KEY_GENERATION, 0L) != lifecycleGeneration) return@synchronized null
         snapshot().optString(recordId, null)
     }
 
@@ -29,7 +33,13 @@ internal class MeshE2eeStateStore(context: Context) {
      * from an old executor is rejected instead of resurrecting forgotten key material.
      */
     fun clearAll() = synchronized(PROCESS_LOCK) {
-        check(lifecyclePreferences.edit().putBoolean(KEY_FORGOTTEN, true).commit()) {
+        val nextGeneration = Math.addExact(
+            lifecyclePreferences.getLong(KEY_GENERATION, 0L), 1L
+        )
+        check(lifecyclePreferences.edit()
+            .putLong(KEY_GENERATION, nextGeneration)
+            .putBoolean(KEY_FORGOTTEN, true)
+            .commit()) {
             "Could not persist the E2EE state-removal fence"
         }
         vault.clearAll()
@@ -45,8 +55,9 @@ internal class MeshE2eeStateStore(context: Context) {
     }
 
     fun writeBatch(values: Map<String, String>, removals: Set<String> = emptySet()) = synchronized(PROCESS_LOCK) {
-        check(!lifecyclePreferences.getBoolean(KEY_FORGOTTEN, false)) {
-            "E2EE state was explicitly forgotten; enable group E2EE again before writing new keys"
+        check(!lifecyclePreferences.getBoolean(KEY_FORGOTTEN, false) &&
+            lifecyclePreferences.getLong(KEY_GENERATION, 0L) == lifecycleGeneration) {
+            "E2EE state was explicitly forgotten or superseded; create a new coordinator after explicit group opt-in"
         }
         require(values.keys.all(::validRecordId) && removals.all(::validRecordId))
         val next = JSONObject(snapshot().toString())
@@ -68,6 +79,7 @@ internal class MeshE2eeStateStore(context: Context) {
     private companion object {
         const val LIFECYCLE_PREFERENCES = "meshnet-e2ee-vault-lifecycle-v1"
         const val KEY_FORGOTTEN = "explicitly_forgotten"
+        const val KEY_GENERATION = "state_generation"
         const val STATE_RECORD = "meshnet-cryptographic-state-v1"
         const val MAX_STATE_BYTES = 7 * 1024 * 1024
         val PROCESS_LOCK = Any()
