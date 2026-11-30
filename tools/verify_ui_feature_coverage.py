@@ -7,6 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTIVITY = ROOT / "mobile/app/src/main/java/com/meshnet/app/MainActivity.kt"
+SERVICE = ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshForegroundService.kt"
 WORKSPACE = ROOT / "src/components/PhoneWorkspace.tsx"
 APP = ROOT / "src/App.tsx"
 
@@ -17,6 +18,7 @@ def fail(message: str) -> None:
 
 
 activity = ACTIVITY.read_text(encoding="utf-8")
+service = SERVICE.read_text(encoding="utf-8")
 workspace = WORKSPACE.read_text(encoding="utf-8")
 app = APP.read_text(encoding="utf-8")
 
@@ -115,8 +117,15 @@ if "openAndroidAppSettings" not in workspace:
 
 # Verify two-way state synchronization and complete disconnected defaults.
 settings_write = activity[activity.index("fun setOnlineIntegrationsEnabled"):activity.index("fun copyOfflineWalletAddress")]
-if "putBoolean(KEY_ONLINE_INTEGRATIONS, enabled)" not in settings_write or "publishRuntimeStatus(message)" not in settings_write:
-    fail("The online-integration setting must publish its persisted value back to the controlled UI")
+append_method = activity[activity.index("private fun append("):activity.index("private fun toast(")]
+if "putBoolean(KEY_ONLINE_INTEGRATIONS, enabled)" not in settings_write or "append(message)" not in settings_write:
+    fail("The online-integration setting must persist its value and report the resulting state")
+if "publishRuntimeStatus(line)" not in append_method:
+    fail("Native Activity events must publish the updated runtime snapshot to the controlled UI")
+service_group_fallback = service[service.index("if (groupId == null || store == null || runtime == null || router == null)"):service.index("val activeRoster", service.index("if (groupId == null || store == null || runtime == null || router == null)"))]
+for field in ("activeMemberCount", "v7ReadyCount", "v6OnlyCount", "expiredCount", "unknownCount"):
+    if f'.put("{field}", 0)' not in service_group_fallback:
+        fail(f"Service-not-ready group capability status is missing {field}")
 if "setRuntime(current => ({ ...current, onlineIntegrationsEnabled: enabled }))" not in workspace:
     fail("The online-integration checkbox must update its controlled UI state immediately")
 disconnected_group = activity[activity.index('.put("groupCapabilityStatus", meshService?.groupCapabilityStatusJson()'):activity.index('.put("groupDeliveryProgressStatus"', activity.index('.put("groupCapabilityStatus", meshService?.groupCapabilityStatusJson()'))]

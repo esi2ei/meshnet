@@ -1138,10 +1138,8 @@ class MainActivity : Activity() {
             runOnUiThread {
                 appPreferences.edit().putBoolean(KEY_ONLINE_INTEGRATIONS, enabled).apply()
                 val message = if (enabled) "Optional online integrations enabled by user" else "Optional online integrations disabled"
+                // append() publishes the resulting NativeRuntimeStatus to the controlled checkbox.
                 append(message)
-                // The checkbox is controlled by NativeRuntimeStatus. Publish the persisted
-                // value immediately so the React control and its explanatory copy stay in sync.
-                publishRuntimeStatus(message)
             }
         }
 

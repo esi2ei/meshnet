@@ -81,3 +81,10 @@ A device logcat is needed to identify the original force-close stack trace with 
 - The optional online-integration checkbox was controlled by `runtime.onlineIntegrationsEnabled`, while the Android setter only wrote SharedPreferences. It now updates React state immediately and Android publishes the persisted runtime snapshot back through `MeshNetUI.onNativeEvent`.
 - Extended the offline verifier and bundled-dashboard instrumentation assertion to guard both relationships against regression.
 - Targeted paths: disconnected-service status, settings preference write/readback, JavaScript bridge method parity, and settings control state synchronization.
+
+
+### Follow-up: service-bound but not-yet-ready state
+
+- The first status audit covered a null Activity service reference, but the normal Android path often binds the service before any group or router is initialized. The Service's own not-initialized JSON branch also needed explicit zero counters; these are now present at their actual source of truth.
+- Confirmed that `append()` already publishes the updated `NativeRuntimeStatus`. The online-integration setter therefore persists the preference and reports the event once; an extra duplicate publish was removed. The React checkbox still updates optimistically and is reconciled from that native snapshot.
+- The verifier now inspects `MeshForegroundService.groupCapabilityStatusJson()`, not just the Activity's disconnected fallback, and asserts the full zero-valued capability contract.
