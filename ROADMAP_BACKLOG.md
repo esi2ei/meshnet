@@ -1,7 +1,7 @@
 # MeshNet — unfinished roadmap work only
 
 **Reconciled:** 2026-11-30  
-**Source baseline:** `main` at `9e963fcc4782936694f40e4f3a82db1f36337ad2` (PR #52 merged). This branch adds the persistence inventory and focused identity-recovery hardening; it does not replace physical-device or independent-review evidence.  
+**Source baseline:** `main` at `cd7af1ce7088353e1b613b8329796e5efd7b81a6` (PR #54 merged). PR #55 is still an unmerged Draft; its Android UX and bridge changes are not counted as mainline completion. Physical-device and independent-review evidence remains a separate requirement.  
 **Rule:** This file is the active execution queue. Completed implementation tasks and superseded duplicate modules are intentionally omitted. Historical implementation evidence remains in `ROADMAP_AUDIT.md`, `meshnet-roadmap-integration-audit-v27.md`, and `ROADMAP_MODULE_INTEGRATION_DECISIONS.md`. The populated scaffold is retained because it contains source, tests, specifications and external-evidence forms—not merely completed-task notes.
 
 ## P0 — security and messaging acceptance
@@ -62,7 +62,8 @@
 
 ### QA-01 — reproducible offline build
 - Provision authentic Gradle wrapper JAR/distribution, Android SDK/build-tools and exact Gradle dependency cache on a trusted host.
-- Generate and review the npm lockfile from the exact manifest, then provision matching npm cache/dependencies.
+- `package-lock.json` (lockfile v3) is now committed from the exact `package.json` manifest after review of the CI-generated graph on Node 22.23.5/npm 10.9.9. It records 105 dependency entries: 99 external tarball resolutions point to `registry.npmjs.org`, and six nested optional packages are bundled inside Tailwind's WASM package. The generating run (CI run `46438318187`, PR #55 head `c776a6d7`) passed `npm ci`, TypeScript (`npm run lint`) and the Vite production build. The web job now keys its npm cache from this lockfile and installs only with `npm ci`; a fresh CI run on this branch is the acceptance gate.
+- Provision the matching npm cache and prove installation in a clean network-isolated build. The lockfile pins the dependency graph but its tarballs still need a populated cache; do not claim offline installation until that test passes.
 - Provision Rust/Anchor toolchain, reviewed Cargo lockfile and matching registry/git cache.
 - Prove the documented offline build from a clean, network-isolated environment; do not fabricate binaries or lockfiles.
 
