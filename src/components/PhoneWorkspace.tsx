@@ -716,6 +716,56 @@ export default function PhoneWorkspace() {
       </div>
 
       <div hidden={activeTab !== 'network'}>
+      <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <div className="flex items-center gap-2 text-sm font-semibold text-white"><Power className="h-4 w-4 text-cyan-400" /> Start or stop your local mesh</div>
+        <p className="text-xs leading-relaxed text-slate-400">This turns nearby-device discovery and local messaging on or off for this phone. It does not turn on public Internet sharing.</p>
+        <label className="block text-xs text-slate-400" htmlFor="mesh-passphrase">Group passphrase (24+ characters, same on each device)</label>
+        <input id="mesh-passphrase" type="password" autoComplete="new-password" value={passphrase}
+          onChange={(event) => setPassphrase(event.target.value)} placeholder="Leave blank to reuse the saved key"
+          className="min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white outline-none focus:border-cyan-400" />
+        {passphrase.length > 0 && passphrase.length < 24 && (
+          <p className="text-xs text-amber-200">Enter at least 24 characters, or clear this field to reuse the saved group key. Existing group data is kept when a passphrase is rejected.</p>
+        )}
+        <div className="grid grid-cols-2 gap-2">
+          <button className={primaryClass} disabled={!runtime.native || (passphrase.length > 0 && passphrase.length < 24)} onClick={() => { native?.startMesh(passphrase); setPassphrase(''); }}>
+            <Radio className="h-4 w-4" /> Start / resume
+          </button>
+          <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.stopMesh()}>
+            <Power className="h-4 w-4" /> Stop mesh
+          </button>
+          <button className={actionClass + ' col-span-2'} disabled={!runtime.native}
+            onClick={() => native?.forgetGroupCredentials()}>
+            Reset saved group credentials and message queue
+          </button>
+        </div>
+        <p className="text-xs leading-relaxed text-slate-400">The passphrase is sent directly to Android and is not saved in the web dashboard or browser storage. Use the same strong passphrase on phones that should join the same group. Leave it blank only when you want to reuse credentials already saved on this device.</p>
+      </div>
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: export device identity proof</summary><div className="mt-2 space-y-3"><section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <div className="text-sm font-semibold text-white">Device identity proof</div>
+        <p className="text-xs leading-relaxed text-slate-400">Export an AES-256-GCM encrypted, passphrase-protected proof containing the signed public key and device fingerprint. The non-exportable Android Keystore private key is never copied.</p>
+        <button type="button" className={actionClass} disabled={!runtime.native}
+          onClick={() => native?.exportPublicDeviceIdentity()}>Export encrypted public identity</button>
+      </section></div></details>
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: private overlay traffic diagnostics</summary><div className="mt-2 space-y-3"><section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-white">Private overlay traffic</h3><span className="rounded-md border border-slate-700 px-2 py-1 text-xs text-slate-400">diagnostic · not billable</span></div>
+        {!runtime.overlayTrafficStatus.available ? (
+          <p className="text-xs text-slate-400">Traffic counters unavailable: {runtime.overlayTrafficStatus.reason || 'start a group session'}</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-xs text-slate-400">Recent payload uploaded</div><div className="mt-1 text-lg font-semibold text-slate-100">{((runtime.overlayTrafficStatus.recentBytesUp ?? 0) / 1048576).toFixed(2)} MB</div></div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-xs text-slate-400">Recent payload delivered</div><div className="mt-1 text-lg font-semibold text-slate-100">{((runtime.overlayTrafficStatus.recentBytesDown ?? 0) / 1048576).toFixed(2)} MB</div></div>
+            </div>
+            <p className="text-xs leading-relaxed text-slate-400">Counts one logical private IPv4 overlay packet after durable queue acceptance or successful TUN delivery. Retries and transport overhead are excluded. This is not public Internet gateway usage or payment-grade accounting.</p>
+            {runtime.overlayTrafficStatus.rows.slice(0, 5).map((row) => <div key={`${row.peerId}:${row.sessionId}`} className="flex justify-between gap-2 text-xs text-slate-400"><span className="min-w-0 break-all font-mono">{row.peerId}</span><span className="shrink-0">↑ {row.bytesUp} B · ↓ {row.bytesDown} B</span></div>)}
+          </>
+        )}
+      </section></div></details>
+      </div>
+
+      
+
+      <div hidden={activeTab !== 'network'}>
         <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Group protocol compatibility and experimental delivery</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
           <div className="flex items-start justify-between gap-3">
             <div>
