@@ -109,7 +109,7 @@ internal object MeshIpAddress {
     }
 }
 
-internal enum class MeshIpPacketSendResult {
+enum class MeshIpPacketSendResult {
     ACCEPTED,
     QUEUE_FULL,
     REJECTED
