@@ -395,12 +395,12 @@ internal class MeshIpPacketRouter(
         val header = parseHeader(packet) ?: return false
         if (header.source != localIp || !MeshIpAddress.isOverlayAddress(header.destination) || localIp in conflicts) return false
         if (header.destination == DNS_SERVICE_IP && header.protocol == IP_PROTOCOL_UDP && isDnsQuery(packet, header)) {
-            val response = buildDnsResponse(packet, header, DNS_SERVICE_IP) ?: return false
+            val response = buildDnsResponse(packet, header, DNS_SERVICE_IP) ?: return true
             return deliverPacketSafely(response)
         }
         if (header.destination == localIp) {
             val response = if (header.protocol == IP_PROTOCOL_UDP && isDnsQuery(packet, header)) {
-                buildDnsResponse(packet, header) ?: return false
+                buildDnsResponse(packet, header) ?: return true
             } else {
                 packet
             }
