@@ -224,14 +224,15 @@ class MeshIpPacketRouterTest {
         val receiverIp = MeshIpAddress.forNodeId(receiverId)
         var monotonicNow = 30_000L
         var wallNow = 1_000_000L
-        val persistence = object : EncryptedRoadmapBlobPersistence {
+        fun newPersistence(): EncryptedRoadmapBlobPersistence = object : EncryptedRoadmapBlobPersistence {
             private val rows = linkedMapOf<String, ByteArray>()
             override fun read(key: String): ByteArray? = rows[key]?.copyOf()
             override fun writeAtomically(key: String, value: ByteArray): Boolean { rows[key] = value.copyOf(); return true }
             override fun delete(key: String): Boolean = rows.remove(key) != null
             override fun exists(key: String): Boolean = rows.containsKey(key)
         }
-        val retryStore = GroupScopedEncryptedIpRetryStore(persistence)
+        val retryStore = GroupScopedEncryptedIpRetryStore(newPersistence())
+        val receiverStore = GroupScopedEncryptedIpRetryStore(newPersistence())
         val firstOutbound = mutableListOf<String>()
         val retryOutbound = mutableListOf<String>()
         val acknowledgements = mutableListOf<String>()
@@ -243,7 +244,8 @@ class MeshIpPacketRouterTest {
         )
         val receiver = MeshIpPacketRouter(
             receiverId, receiverIp, { _, frame -> acknowledgements.add(frame); true },
-            nowMillis = { monotonicNow }, deliverPacket = { delivered.add(it) }
+            nowMillis = { monotonicNow }, deliverPacket = { delivered.add(it) },
+            retryQueueStore = receiverStore, wallClockMillis = { wallNow }
         )
         senderBeforeRestart.accept(receiverId, receiver.announcement())
         receiver.accept(senderId, senderBeforeRestart.announcement())
@@ -255,28 +257,89 @@ class MeshIpPacketRouterTest {
         assertEquals(1, delivered.size)
         assertEquals(1, senderBeforeRestart.pendingPacketCount())
 
-        // Simulate process death before the first ACK reaches the sender. The durable encrypted row
-        // is restored by a fresh router instance and the receiver re-ACKs duplicate fragments.
+        // Both processes die after receiver delivery but before the sender receives the ACK.
+        // The receiver's encrypted ledger must suppress redelivery after its own restart.
         monotonicNow += 100L
         wallNow += 100L
+        val receiverAfterRestartAcks = mutableListOf<String>()
+        val receiverAfterRestart = MeshIpPacketRouter(
+            receiverId, receiverIp, { _, frame -> receiverAfterRestartAcks.add(frame); true },
+            nowMillis = { monotonicNow }, deliverPacket = { delivered.add(it) },
+            retryQueueStore = receiverStore, wallClockMillis = { wallNow }
+        )
         val senderAfterRestart = MeshIpPacketRouter(
             senderId, senderIp, { _, frame -> retryOutbound.add(frame); true },
             nowMillis = { monotonicNow }, deliverPacket = {},
             retryQueueStore = retryStore, wallClockMillis = { wallNow }
         )
-        senderAfterRestart.accept(receiverId, receiver.announcement())
+        senderAfterRestart.accept(receiverId, receiverAfterRestart.announcement())
         assertEquals(1, senderAfterRestart.pendingPacketCount())
         monotonicNow += 300L
         wallNow += 300L
         assertEquals(1, senderAfterRestart.tick(monotonicNow))
-        retryOutbound.filter { it.startsWith("~IP1P|") }.forEach { receiver.accept(senderId, it) }
-        assertEquals("Duplicate retry must not redeliver the packet", 1, delivered.size)
-        assertTrue(acknowledgements.isNotEmpty())
-        senderAfterRestart.accept(receiverId, acknowledgements.last())
+        retryOutbound.filter { it.startsWith("~IP1P|") }.forEach { receiverAfterRestart.accept(senderId, it) }
+        assertEquals("Receiver restart must not redeliver an already completed packet", 1, delivered.size)
+        assertTrue(receiverAfterRestartAcks.isNotEmpty())
+        senderAfterRestart.accept(receiverId, receiverAfterRestartAcks.last())
         assertEquals(0, senderAfterRestart.pendingPacketCount())
         val loaded = retryStore.load(wallNow)
         assertTrue(loaded is com.meshnet.app.roadmap.IpRetryQueueLoadResult.Loaded)
         assertTrue((loaded as com.meshnet.app.roadmap.IpRetryQueueLoadResult.Loaded).packets.isEmpty())
+        val received = receiverStore.loadCompletedPackets(wallNow)
+        assertTrue(received is com.meshnet.app.roadmap.IpCompletedPacketsLoadResult.Loaded)
+        assertEquals(1, (received as com.meshnet.app.roadmap.IpCompletedPacketsLoadResult.Loaded).packets.size)
+    }
+
+    @Test fun receiverWithholdsAckUntilTheCompletedPacketLedgerCommitSucceeds() {
+        val senderId = "source_node_12345678"
+        val receiverId = "target_node_12345678"
+        val senderIp = MeshIpAddress.forNodeId(senderId)
+        val receiverIp = MeshIpAddress.forNodeId(receiverId)
+        var now = 50_000L
+        var wallNow = 2_000_000L
+        var failWrites = true
+        val rows = linkedMapOf<String, ByteArray>()
+        val persistence = object : EncryptedRoadmapBlobPersistence {
+            override fun read(key: String): ByteArray? = rows[key]?.copyOf()
+            override fun writeAtomically(key: String, value: ByteArray): Boolean {
+                if (failWrites) return false
+                rows[key] = value.copyOf()
+                return true
+            }
+            override fun delete(key: String): Boolean = rows.remove(key) != null
+            override fun exists(key: String): Boolean = rows.containsKey(key)
+        }
+        val receiverStore = GroupScopedEncryptedIpRetryStore(persistence)
+        val outbound = mutableListOf<String>()
+        val acknowledgements = mutableListOf<String>()
+        val delivered = mutableListOf<ByteArray>()
+        val sender = MeshIpPacketRouter(senderId, senderIp, { _, frame -> outbound.add(frame); true }) {}
+        val receiver = MeshIpPacketRouter(
+            receiverId, receiverIp, { _, frame -> acknowledgements.add(frame); true },
+            nowMillis = { now }, deliverPacket = { delivered.add(it) },
+            retryQueueStore = receiverStore, wallClockMillis = { wallNow }
+        )
+        sender.accept(receiverId, receiver.announcement())
+        receiver.accept(senderId, sender.announcement())
+        assertTrue(sender.send(ipv4Packet(senderIp, receiverIp, 20)))
+        val fragment = outbound.single { it.startsWith("~IP1P|") }
+
+        receiver.accept(senderId, fragment)
+        assertEquals(1, delivered.size)
+        assertTrue("ACK must wait for durable replay-state commit", acknowledgements.isEmpty())
+
+        now += 400L
+        wallNow += 400L
+        receiver.accept(senderId, fragment)
+        assertEquals("Failed persistence must still suppress in-process redelivery", 1, delivered.size)
+        assertTrue(acknowledgements.isEmpty())
+
+        failWrites = false
+        now += 400L
+        wallNow += 400L
+        receiver.accept(senderId, fragment)
+        assertEquals(1, delivered.size)
+        assertEquals(1, acknowledgements.size)
     }
 
     @Test fun missingFragmentIsRetriedAndCompletedWithinBoundedAttemptWindow() {

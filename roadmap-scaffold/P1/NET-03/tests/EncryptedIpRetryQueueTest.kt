@@ -68,6 +68,29 @@ class EncryptedIpRetryQueueTest {
         assertEquals(listOf(recent), secondLoad.packets)
     }
 
+    @Test fun completedPacketLedgerRoundTripsAndExpiresAfterTheDedupeWindow() {
+        val row = PersistedIpCompletedPacket("packet_identifier_01", "remote_node_12345678", now)
+        assertTrue(store.saveCompletedPackets(listOf(row), now))
+        val loaded = store.loadCompletedPackets(now + 100L)
+        assertTrue(loaded is IpCompletedPacketsLoadResult.Loaded)
+        loaded as IpCompletedPacketsLoadResult.Loaded
+        assertEquals(listOf(row), loaded.packets)
+
+        val expired = store.loadCompletedPackets(now + IpRetryQueuePolicy.COMPLETED_PACKET_TTL_MS + 1L)
+        assertTrue(expired is IpCompletedPacketsLoadResult.Loaded)
+        expired as IpCompletedPacketsLoadResult.Loaded
+        assertTrue(expired.packets.isEmpty())
+        assertEquals(1, expired.expiredPackets)
+    }
+
+    @Test fun completedPacketLedgerRejectsDuplicatesFutureTimesAndCorruptBlobs() {
+        val row = PersistedIpCompletedPacket("packet_identifier_01", "remote_node_12345678", now)
+        assertFalse(store.saveCompletedPackets(listOf(row, row), now))
+        assertFalse(store.saveCompletedPackets(listOf(row.copy(completedAtWallMillis = now + 1L)), now))
+        persistence.corrupt("vpn-received-packet-ledger-v1", byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))
+        assertEquals(IpCompletedPacketsLoadResult.Corrupt("completed_invalid_blob"), store.loadCompletedPackets(now))
+    }
+
     @Test fun corruptBlobFailsClosedInsteadOfBecomingAnEmptyQueue() {
         persistence.corrupt("vpn-retry-queue-v1", byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8))
         val result = store.load(now)
