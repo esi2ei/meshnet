@@ -160,19 +160,52 @@ internal class MeshDeviceIdentity private constructor(
                 return true
             }
 
-            // MeshQueueStore is initialized before the foreground service loads the
-            // device identity. Its empty database is therefore not proof of prior use;
-            // only durable records in it count as evidence of a lost identity.
+            // MeshQueueStore may create its empty schema before identity loading. A
+            // read-only inspection distinguishes that first-launch case from real records
+            // while a no-op corruption handler prevents this check from deleting evidence.
             val outboxFile = context.getDatabasePath("meshnet-outbox.db")
-            if (!outboxFile.exists()) return false
-            val queue = MeshQueueStore(context)
-            return try {
-                queue.hasPersistedIdentityEvidence()
+            if (!outboxFile.exists() || outboxFile.length() == 0L) return false
+            val database = try {
+                android.database.sqlite.SQLiteDatabase.openDatabase(
+                    outboxFile.absolutePath,
+                    null,
+                    android.database.sqlite.SQLiteDatabase.OPEN_READONLY,
+                    android.database.DatabaseErrorHandler { /* Preserve corrupt evidence for recovery. */ }
+                )
             } catch (_: Exception) {
-                // A database that cannot be inspected must not authorize a replacement key.
+                // An unreadable existing database is evidence, not permission to fork identity.
+                return true
+            }
+            return try {
+                val identityBoundTables = listOf(
+                    "outbox",
+                    "received_ids",
+                    "directed_targets",
+                    "outbox_quarantine",
+                    "received_ids_quarantine",
+                    "delivery_snapshots",
+                    "delivery_recipients",
+                    "delivery_receipt_events",
+                    "v7_group_outbox",
+                    "v7_group_recipients",
+                    "v7_group_receipt_events",
+                    "global_bridge_outbox",
+                    "global_bridge_seen",
+                    "roadmap_blobs"
+                )
+                identityBoundTables.any { table ->
+                    val exists = database.rawQuery(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                        arrayOf(table)
+                    ).use { it.moveToFirst() }
+                    exists && database.rawQuery(
+                        "SELECT 1 FROM $table LIMIT 1", null
+                    ).use { it.moveToFirst() }
+                }
+            } catch (_: Exception) {
                 true
             } finally {
-                queue.close()
+                database.close()
             }
         }
 
