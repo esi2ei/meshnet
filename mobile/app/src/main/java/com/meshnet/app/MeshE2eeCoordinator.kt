@@ -29,11 +29,13 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
     }
 
     /** Create or restore the Olm account and maintain a replenishable pool of published OTKs. */
-    fun initializeAndPublishPrekeys(client: MeshControlPlaneClient): JSONObject = synchronized(lock) {
-        // This method is reached only from the user's explicit group-E2EE opt-in or its
-        // persisted opt-in maintenance path. It is the sole operation that releases the
-        // durable forgotten-state fence installed by the destructive Settings action.
-        state.activateAfterExplicitOptIn()
+    fun initializeAndPublishPrekeys(
+        client: MeshControlPlaneClient,
+        allowActivationAfterForget: Boolean = false
+    ): JSONObject = synchronized(lock) {
+        // Only the explicit UI opt-in may release a forgotten-state fence. Scheduled
+        // maintenance is deliberately read/write-only within its existing generation.
+        if (allowActivationAfterForget) state.activateAfterExplicitOptIn() else state.assertActive()
         val status = client.prekeyStatus()
         var accountPickle = state.read(ACCOUNT_RECORD)
         if (accountPickle == null) {
