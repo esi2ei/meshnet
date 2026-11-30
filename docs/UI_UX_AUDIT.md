@@ -181,3 +181,19 @@ This is emulator CI evidence for the unmerged Draft branch. It does not replace 
 - The durable lifecycle-generation fence remains the final fail-closed boundary for stale writes. This is source-level lifecycle protection; device-level process-death, Keystore invalidation and real multi-device interoperability still require the documented Android/device acceptance matrix.
 
 - Mutating/network-facing coordinator operations re-check their captured lifecycle generation at entry, before fetching, publishing, sending, retrying or changing inbox/epoch state. The coordinator lock serializes active work with Forget; the generation check rejects stale work that reaches a later phase after deletion.
+
+
+## Follow-up — AI-assisted product UI redesign (2026-12-01)
+
+**Implementation branch:** `fix/ui-ux-redesign-20261201`  
+**Research:** see [AI-assisted UI/UX redesign research](AI_ASSISTED_UI_UX_REDESIGN.md).
+
+The next redesign pass addresses information architecture rather than adding decorative polish:
+
+- Four everyday destinations (Home, Messages, Network and Files) remain directly visible; Group & safety, Wallet, Settings and Activity move to an accessible More menu. All eight destinations and their existing native actions remain available.
+- Home now prioritizes the live mesh state, a primary next action, four common task shortcuts, a compact connection-readiness summary and a collapsed product explanation.
+- The previous long Home checklist/tab directory is removed from the first screen.
+- The Android/WebView shell and existing feature panels receive a shared neutral/teal visual system, with responsive layouts and clearer status hierarchy.
+- No Kotlin/Rust/JNI/native bridge signatures, persistence paths, protocol semantics, offline-first routing or optional-consent defaults are changed.
+
+**Validation boundary:** source-level navigation and content changes are committed on the working branch. Exact-head Node build, Android API 36 instrumentation, APK artifact/signature, phone/tablet visual review, TalkBack and real-user task testing remain acceptance gates. The implementation is not declared UX-accepted until those checks and human usability review are complete.
