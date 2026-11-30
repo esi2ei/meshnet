@@ -381,4 +381,116 @@ class MeshQueueStoreTest {
         assertTrue(store.receiptMatches("directed_message_02", "destination_02"))
     }
 
+
+    @Test
+    fun failedLegacyQuarantineMigrationRollsBackAndCanBeRetried() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        store.close()
+        context.deleteDatabase("meshnet-outbox.db")
+
+        val legacy = context.openOrCreateDatabase("meshnet-outbox.db", Context.MODE_PRIVATE, null)
+        legacy.execSQL(
+            """CREATE TABLE outbox (
+                frame_id TEXT PRIMARY KEY NOT NULL,
+                frame BLOB NOT NULL,
+                message_id TEXT,
+                frame_kind TEXT NOT NULL DEFAULT 'MESSAGE',
+                created_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0
+            )"""
+        )
+        legacy.execSQL(
+            "CREATE TABLE received_ids (frame_id TEXT PRIMARY KEY NOT NULL, created_at INTEGER NOT NULL)"
+        )
+        legacy.execSQL(
+            """CREATE TABLE outbox_quarantine (
+                frame_id TEXT NOT NULL,
+                frame BLOB NOT NULL,
+                message_id TEXT,
+                frame_kind TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL,
+                quarantined_at INTEGER NOT NULL,
+                source_version INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                PRIMARY KEY(frame_id, source_version)
+            )"""
+        )
+        legacy.execSQL(
+            """CREATE TABLE received_ids_quarantine (
+                frame_id TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                quarantined_at INTEGER NOT NULL,
+                source_version INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                PRIMARY KEY(frame_id, source_version)
+            )"""
+        )
+        legacy.execSQL(
+            """CREATE TRIGGER fail_received_ids_quarantine
+                BEFORE INSERT ON received_ids_quarantine
+                BEGIN
+                    SELECT RAISE(ABORT, 'injected migration failure');
+                END"""
+        )
+
+        val messageId = "migration_retry_01"
+        val frameId = "legacy-migration-retry-01"
+        val oldFrame = """{"v":5,"id":"$messageId"}""".toByteArray(Charsets.UTF_8)
+        val createdAt = 1_700_000_123_456L
+        legacy.insertOrThrow("outbox", null, ContentValues().apply {
+            put("frame_id", frameId)
+            put("frame", oldFrame)
+            put("message_id", messageId)
+            put("frame_kind", MeshFrame.KIND_MESSAGE)
+            put("created_at", createdAt)
+            put("attempts", 4)
+        })
+        legacy.insertOrThrow("received_ids", null, ContentValues().apply {
+            put("frame_id", messageId)
+            put("created_at", createdAt)
+        })
+        legacy.version = 7
+        legacy.close()
+
+        store = MeshQueueStore(context)
+        val migrationFailure = runCatching { store.writableDatabase }.exceptionOrNull()
+        assertTrue(
+            "An injected failure during the second quarantine copy must abort the schema upgrade",
+            migrationFailure != null
+        )
+        store.close()
+
+        val afterFailure = context.openOrCreateDatabase("meshnet-outbox.db", Context.MODE_PRIVATE, null)
+        fun rowCount(table: String): Int =
+            afterFailure.rawQuery("SELECT COUNT(*) FROM $table", null).use {
+                if (it.moveToFirst()) it.getInt(0) else -1
+            }
+        assertEquals("The failed migration must not advance the schema version", 7, afterFailure.version)
+        assertEquals("The original outbox row must survive rollback", 1, rowCount("outbox"))
+        assertEquals("The original replay marker must survive rollback", 1, rowCount("received_ids"))
+        assertEquals("The first quarantine insert must roll back with the second", 0, rowCount("outbox_quarantine"))
+        assertEquals(0, rowCount("received_ids_quarantine"))
+
+        afterFailure.execSQL("DROP TRIGGER fail_received_ids_quarantine")
+        afterFailure.close()
+
+        store = MeshQueueStore(context)
+        assertTrue("Incompatible legacy frames must not become dispatchable after retry", store.pending().isEmpty())
+        assertFalse("Legacy replay markers must not remain active after retry", store.hasReceived(messageId))
+
+        val quarantinedFrame = store.quarantinedFrames().single()
+        assertEquals(frameId, quarantinedFrame.frameId)
+        assertArrayEquals(oldFrame, quarantinedFrame.frame)
+        assertEquals(messageId, quarantinedFrame.messageId)
+        assertEquals(createdAt, quarantinedFrame.createdAt)
+        assertEquals(4, quarantinedFrame.attempts)
+        assertEquals(7, quarantinedFrame.sourceVersion)
+
+        val quarantinedReplay = store.quarantinedReplayIds().single()
+        assertEquals(messageId, quarantinedReplay.frameId)
+        assertEquals(createdAt, quarantinedReplay.createdAt)
+        assertEquals(7, quarantinedReplay.sourceVersion)
+    }
+
 }
