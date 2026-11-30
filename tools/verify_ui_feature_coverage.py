@@ -205,11 +205,11 @@ foreground_promotion = start_command.find("startForeground(")
 post_foreground_store_init = start_command.find("initializeLocalStores()", foreground_promotion)
 supplied_passphrase = start_command.find("val supplied = intent?.getStringExtra(EXTRA_PASSPHRASE)")
 invalid_passphrase_guard = start_command.find("supplied.length < MeshCrypto.MIN_PASSPHRASE_LENGTH")
+credential_load = start_command.find("val stored = try { secretStore.load() }")
 if min(supplied_passphrase, invalid_passphrase_guard) < 0 or not foreground_promotion < supplied_passphrase < invalid_passphrase_guard < post_foreground_store_init < credential_load:
     fail("A replacement passphrase must be validated before store initialization, Keystore reads or group cleanup")
 if "existing group data was not changed" not in start_command[invalid_passphrase_guard:invalid_passphrase_guard + 500]:
     fail("A rejected short replacement passphrase must explicitly preserve existing group data")
-credential_load = start_command.find("val stored = try { secretStore.load() }")
 if min(consent_guard, foreground_promotion, post_foreground_store_init, credential_load) < 0 or not consent_guard < foreground_promotion < post_foreground_store_init < credential_load:
     fail("The foreground service must be promoted before lazy store initialization and Keystore credential access")
 for rejection in (
