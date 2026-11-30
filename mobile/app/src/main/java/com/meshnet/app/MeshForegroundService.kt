@@ -2122,7 +2122,7 @@ class MeshForegroundService : Service() {
                     val accepted = groupRuntime.overlayTrafficLedger.record(
                         peerId, meterDirection, bytes, System.currentTimeMillis()
                     )
-                    if (!accepted) emit("Private overlay traffic diagnostic counter could not be committed")
+                    if (!accepted) emit("Private overlay traffic diagnostic counter could not be committed", containsPrivateContent = true)
                 }
             }
         )
@@ -2671,7 +2671,7 @@ class MeshForegroundService : Service() {
         router ?: throw IllegalStateException("Start the local mesh before publishing offline content")
         val item = offlineLibrary.publish(uri, ensureLocalNodeId())
         announceOfflineItem(item)
-        emit("Published offline content to the mesh: ${item.name} (${item.size} bytes)")
+        emit("Published offline content to the mesh: ${item.name} (${item.size} bytes)", containsPrivateContent = item.isPrivate)
         return item.id
     }
 
@@ -2696,10 +2696,11 @@ class MeshForegroundService : Service() {
             )
             "~L1Q2|$id|$token"
         } else "~L1Q|$id"
-        val accepted = try { activeRouter.sendMessageTo(ownerId, request) }
+        val accepted = try { activeRouter.sendMessageTo(ownerId, request, notify = !item.isPrivate) }
         catch (error: Exception) { offlineLibrary.cancelPending(id); pendingOfflineDownloadIds.remove(id); throw error }
         if (!accepted) { offlineLibrary.cancelPending(id); pendingOfflineDownloadIds.remove(id) }
-        else emit(if (item.isPrivate) "Sent signed approval and private-file request to $ownerId" else "Requested ${item.name} from mesh node $ownerId")
+        else if (item.isPrivate) emit("Sent signed approval and private-file request to $ownerId", containsPrivateContent = true)
+        else emit("Requested ${item.name} from mesh node $ownerId")
         return accepted
     }
 
@@ -2715,7 +2716,7 @@ class MeshForegroundService : Service() {
                 ?.let(::announceOfflineRevocation)
         }
         if (!grantPrivateOfflineContent(item.id, recipientNodeId, lifetimeMs)) {
-            emit("Private file was stored locally, but its grant could not be queued to $recipientNodeId")
+            emit("Private file was stored locally, but its grant could not be queued to $recipientNodeId", containsPrivateContent = true)
             throw IllegalStateException("Private-file grant could not be queued; the item remains private on this device")
         }
         return item.id
@@ -2745,7 +2746,7 @@ class MeshForegroundService : Service() {
         // The revoke and its per-recipient acknowledgement obligation must be committed to
         // the encrypted group store before network dispatch; reconnect replay drains this queue.
         if (!access.enqueueRevocations(listOf(recipientNodeId to grant))) {
-            emit("Private-file revocation was not sent because its durable retry record could not be committed")
+            emit("Private-file revocation was not sent because its durable retry record could not be committed", containsPrivateContent = true)
             return false
         }
         return sendPrivateRevocationGrant(activeRouter, recipientNodeId, grant)
@@ -2767,8 +2768,8 @@ class MeshForegroundService : Service() {
             envelope.toString().toByteArray(Charsets.UTF_8),
             Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
         )
-        val queued = activeRouter.sendMessageTo(recipientNodeId, "~L1G|$token")
-        if (queued) emit(if (grant.revoked) "Signed private-file revocation queued for $recipientNodeId" else "Signed private-file grant queued for $recipientNodeId")
+        val queued = activeRouter.sendMessageTo(recipientNodeId, "~L1G|$token", notify = false)
+        if (queued) emit(if (grant.revoked) "Signed private-file revocation queued for $recipientNodeId" else "Signed private-file grant queued for $recipientNodeId", containsPrivateContent = true)
         return queued
     }
 
@@ -2778,23 +2779,23 @@ class MeshForegroundService : Service() {
         if (existing?.isPrivate == true && existing.ownerId == ownerId) {
             val access = privateFileAccessRuntime
             if (access == null) {
-                emit("Private content was not removed: durable revocation storage is unavailable")
+                emit("Private content was not removed: durable revocation storage is unavailable", containsPrivateContent = true)
                 return false
             }
             val revocations = access.revokeAllForFile(id)
             if (revocations == null) {
-                emit("Private content was not removed: at least one previous recipient could not be authenticated for revocation")
+                emit("Private content was not removed: at least one previous recipient could not be authenticated for revocation", containsPrivateContent = true)
                 return false
             }
             if (revocations.isNotEmpty() && !access.enqueueRevocations(revocations)) {
-                emit("Private content was not removed: signed revocations could not be committed to the encrypted durable queue")
+                emit("Private content was not removed: signed revocations could not be committed to the encrypted durable queue", containsPrivateContent = true)
                 return false
             }
             // Dispatch is best-effort; each record remains pending until that exact recipient
             // installs the signed revoked grant and returns an authenticated acknowledgement.
             retryPendingPrivateRevocations()
             if (revocations.isNotEmpty()) {
-                emit("Persisted ${revocations.size} signed private-file revocation(s); delivery remains pending until per-device ACKs arrive")
+                emit("Persisted ${revocations.size} signed private-file revocation(s); delivery remains pending until per-device ACKs arrive", containsPrivateContent = true)
             }
         }
         val removed = offlineLibrary.removeLocal(id, ownerId)
@@ -2805,7 +2806,7 @@ class MeshForegroundService : Service() {
                 "Removed local copy; versioned catalogue tombstone and durable private-grant revocations were retained"
             } else {
                 "Removed local copy; versioned catalogue tombstone and any private-grant revocations will replay when peers reconnect"
-            })
+            }, containsPrivateContent = existing?.isPrivate == true)
         }
         return removed
     }
@@ -2822,7 +2823,7 @@ class MeshForegroundService : Service() {
             envelope.toString().toByteArray(Charsets.UTF_8),
             Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
         )
-        return activeRouter.sendMessageTo(recipientNodeId, "~L1G|$token")
+        return activeRouter.sendMessageTo(recipientNodeId, "~L1G|$token", notify = false)
     }
 
     /** Retries the durable owner-side revocation queue; only recipient ACKs retire entries. */
@@ -2834,7 +2835,7 @@ class MeshForegroundService : Service() {
         deliveries.forEach { (recipientNodeId, grant) ->
             if (sendPrivateRevocationGrant(activeRouter, recipientNodeId, grant)) queued++
         }
-        if (queued > 0) emit("Replayed $queued pending signed private-file revocation delivery attempt(s); waiting for recipient ACKs")
+        if (queued > 0) emit("Replayed $queued pending signed private-file revocation delivery attempt(s); waiting for recipient ACKs", containsPrivateContent = true)
     }
 
     private fun ensureLocalNodeId(): String {
@@ -2880,7 +2881,7 @@ class MeshForegroundService : Service() {
             if (fields.size != 3 || !fields[1].matches(Regex("[a-f0-9]{64}"))) return true
             val version = fields[2].toLongOrNull() ?: return true
             val acknowledged = privateFileAccessRuntime?.acknowledgeRevocation(fields[1], version, origin) == true
-            if (acknowledged) emit("Private-file revocation acknowledgement recorded for ${origin.take(8)}…")
+            if (acknowledged) emit("Private-file revocation acknowledgement recorded for ${origin.take(8)}…", containsPrivateContent = true)
             return true
         }
         if (plaintext.startsWith("~L1G|")) {
@@ -2901,7 +2902,7 @@ class MeshForegroundService : Service() {
                     name.isBlank() || name.length > 128 || !revision.matches(Regex("[a-f0-9]{32}")))) return true
             if (!access.grantMatchesPeers(grant, origin, ensureLocalNodeId())) return true
             if (!access.installGrant(grant)) {
-                emit("Rejected untrusted, stale or invalid private-file grant from $origin")
+                emit("Rejected untrusted, stale or invalid private-file grant from $origin", containsPrivateContent = true)
                 return true
             }
             if (grant.revoked) {
@@ -2915,13 +2916,13 @@ class MeshForegroundService : Service() {
                     "Owner revocation installed; authenticated per-device acknowledgement queued. An already downloaded copy is not remotely erased"
                 } else {
                     "Owner revocation installed locally; acknowledgement will be requested again by the owner's durable retry queue"
-                })
+                }, containsPrivateContent = true)
                 return true
             }
             val observed = runCatching {
                 offlineLibrary.observePrivateRemote(origin, id, size, name, revision, origin)
             }.getOrDefault(false)
-            if (observed) emit("Received owner-signed private-file grant for $name")
+            if (observed) emit("Received owner-signed private-file grant for $name", containsPrivateContent = true)
             return true
         }
         if (plaintext.startsWith("~L1R2B|")) {
@@ -2944,11 +2945,16 @@ class MeshForegroundService : Service() {
             if (fields.size != 4 || !fields[1].matches(Regex("[a-f0-9]{64}")) ||
                 !fields[2].matches(Regex("[a-f0-9]{32}"))) return true
             val revokedAt = fields[3].toLongOrNull() ?: return true
+            val previouslyPrivate = offlineLibrary.remoteItem(fields[1])?.isPrivate == true
             runCatching { offlineLibrary.recordRemoteRevocation(origin, fields[1], fields[2], revokedAt) }
                 .onSuccess { removed ->
                     if (removed) {
                         pendingOfflineDownloadIds.remove(fields[1])
-                        emit("Versioned offline content publication revoked by its provider: ${fields[1]}")
+                        emit(
+                            if (previouslyPrivate) "Private offline content publication revoked by its provider"
+                            else "Versioned offline content publication revoked by its provider: ${fields[1]}",
+                            containsPrivateContent = previouslyPrivate
+                        )
                     }
                 }
                 .onFailure { emit("Ignored invalid offline content revocation: ${it.message}") }
@@ -2999,7 +3005,7 @@ class MeshForegroundService : Service() {
             // grant for that exact requester. The owner must not call authorize() as if it were
             // the recipient; that local-self check would incorrectly reject every valid grant.
             if (!access.verifyRecipientApproval(approval, id, ensureLocalNodeId(), origin)) {
-                emit("Rejected private-file request without valid owner grant and recipient-signed approval")
+                emit("Rejected private-file request without valid owner grant and recipient-signed approval", containsPrivateContent = true)
                 return true
             }
             val file = offlineLibrary.localFile(id) ?: return true
@@ -3007,12 +3013,12 @@ class MeshForegroundService : Service() {
             if (activeLibraryResponses.size >= MAX_LIBRARY_RESPONSES || !activeLibraryResponses.add(responseKey)) return true
             Thread({
                 try {
-                    emit("Preparing recipient-specific E2EE private content for ${origin.take(8)}")
+                    emit("Preparing recipient-specific E2EE private content for ${origin.take(8)}", containsPrivateContent = true)
                     if (!sendEncryptedPrivateOfflineContent(item, file, origin)) {
-                        emit("Private content remains available locally; encrypted transfer did not complete")
+                        emit("Private content remains available locally; encrypted transfer did not complete", containsPrivateContent = true)
                     }
                 } catch (error: Exception) {
-                    emit("Private offline content transfer failed: ${error.message}")
+                    emit("Private offline content transfer failed: ${error.message}", containsPrivateContent = true)
                 } finally { activeLibraryResponses.remove(responseKey) }
             }, "meshnet-private-library-send").apply { isDaemon = true; start() }
             return true
@@ -3096,7 +3102,7 @@ class MeshForegroundService : Service() {
         val clear = runCatching { source.readBytes() }.getOrNull() ?: return false
         if (clear.size.toLong() != item.size || sha256Hex(clear) != item.id) {
             clear.fill(0)
-            emit("Private source file failed its immutable content-ID check")
+            emit("Private source file failed its immutable content-ID check", containsPrivateContent = true)
             return false
         }
         val temporary = java.io.File(cacheDir, "mesh-private-${UUID.randomUUID()}.mnpe")
@@ -3111,7 +3117,7 @@ class MeshForegroundService : Service() {
             }
             fileTransfer?.sendPrivateTo(recipientNodeId, item.id, Uri.fromFile(temporary), item.name) == true
         } catch (error: Exception) {
-            emit("Encrypted private-file transfer failed: ${error.message}")
+            emit("Encrypted private-file transfer failed: ${error.message}", containsPrivateContent = true)
             false
         } finally {
             clear.fill(0)
@@ -3132,7 +3138,7 @@ class MeshForegroundService : Service() {
         }
         if (item != null && offlineLibrary.completeDownload(item.id, file)) {
             pendingOfflineDownloadIds.remove(item.id)
-            emit("Downloaded and verified offline content: ${item.name}")
+            emit("Downloaded and verified offline content: ${item.name}", containsPrivateContent = item.isPrivate)
         }
     }
 
@@ -3349,7 +3355,12 @@ class MeshForegroundService : Service() {
         if (!com.meshnet.app.roadmap.GroupAclAndDirectAcl.allowed(
                 acl, actor, com.meshnet.app.roadmap.MessageAction.SEND
             )) throw SecurityException("Direct-message ACL denied message send")
-        return activeRouter.sendMessageTo(destinationNodeId, message)
+        val queued = activeRouter.sendMessageTo(destinationNodeId, message, notify = false)
+        emit(
+            if (queued) "Direct message encrypted and queued" else "Direct message could not be queued",
+            containsPrivateContent = true
+        )
+        return queued
     }
 
     /** Sends transient packet-plane frames without placing them in the durable outbox. */
@@ -3722,7 +3733,7 @@ class MeshForegroundService : Service() {
             privateFileAccessRuntime = roadmapDeliveryRuntime?.let { runtime ->
                 runCatching {
                     AndroidPrivateFileAccessRuntime(crypto.groupId, identity, runtime.blobs, membershipStore)
-                }.onFailure { error -> emit("Private-file grant storage is unavailable; private transfers remain blocked: ${error.message}") }
+                }.onFailure { error -> emit("Private-file grant storage is unavailable; private transfers remain blocked: ${error.message}", containsPrivateContent = true) }
                     .getOrNull()
             }
             fileTransfer = MeshFileTransfer(
@@ -3731,11 +3742,12 @@ class MeshForegroundService : Service() {
                 onEvent = ::emit,
                 canQueueBatch = outbox::canAcceptBatch,
                 onCompleted = ::onOfflineFileCompleted,
-                sendMessageTo = { destination, text -> router?.sendMessageTo(destination, text) == true },
+                sendMessageTo = { destination, text -> router?.sendMessageTo(destination, text, notify = false) == true },
                 localNodeId = nodeId,
                 authorizeIncoming = ::authorizeIncomingOfflineTransfer,
                 authorizePrivateIncoming = ::authorizeIncomingPrivateTransfer,
-                decryptPrivateEnvelope = ::decryptIncomingPrivateEnvelope
+                decryptPrivateEnvelope = ::decryptIncomingPrivateEnvelope,
+                onPrivateEvent = { message -> emit(message, containsPrivateContent = true) }
             )
             router = MeshRouter(
                 nodeId = nodeId,
@@ -3836,7 +3848,10 @@ class MeshForegroundService : Service() {
                         publishAuthenticatedRouteAdvertisements(force = true)
                     }
                 },
-                onAuthenticatedControlPayload = ::acceptAuthenticatedRouteAdvertisement
+                onAuthenticatedControlPayload = ::acceptAuthenticatedRouteAdvertisement,
+                onPrivateMessage = { message ->
+                    emit(message, containsPrivateContent = true, privateGroupMessage = true)
+                }
             )
             roadmapDeliveryRuntime?.let { runtime ->
                 runCatching {
@@ -3844,7 +3859,7 @@ class MeshForegroundService : Service() {
                         sendBroadcastChunk = { payload -> router?.sendEphemeral(payload) == true },
                         sendDirectedChunk = { destination, payload -> router?.sendEphemeralTo(destination, payload) == true },
                         onCommittedMessage = { frame, plaintext ->
-                            emit("${frame.origin}: ${String(plaintext, Charsets.UTF_8)}")
+                            emit("${frame.origin}: ${String(plaintext, Charsets.UTF_8)}", containsPrivateContent = true, privateGroupMessage = true)
                         },
                         onCapabilityAnnouncement = ::acceptCapabilityPreview,
                         onPolicyCommand = ::acceptGroupPolicyCommand
@@ -4149,10 +4164,12 @@ class MeshForegroundService : Service() {
         }
     }
 
-    private fun emit(message: String) {
+    private fun emit(message: String, containsPrivateContent: Boolean = false, privateGroupMessage: Boolean = false) {
+        // Keep private message content in the active app UI, never in the OS notification shade.
         listener?.invoke(message)
+        val notificationText = MeshServiceNotificationText.forEvent(message, containsPrivateContent, privateGroupMessage)
         getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, notification(message.take(80)))
+            .notify(NOTIFICATION_ID, notification(notificationText))
     }
 
     private fun createNotificationChannel() {

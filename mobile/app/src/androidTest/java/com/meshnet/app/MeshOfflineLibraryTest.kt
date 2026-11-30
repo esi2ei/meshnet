@@ -95,6 +95,19 @@ class MeshOfflineLibraryTest {
         assertTrue(library.localRevocations(owner).none { it.id == first.id })
     }
 
+    @Test fun republishingAnExistingPrivateItemDoesNotDowngradeItsVisibility() {
+        val owner = "node_private_owner"
+        val publicItem = library.publish(Uri.fromFile(source), owner)
+        val privateItem = library.markPrivate(publicItem.id, owner)
+
+        val republished = library.publish(Uri.fromFile(source), owner)
+
+        assertTrue(privateItem.isPrivate)
+        assertTrue(republished.isPrivate)
+        assertEquals(owner, republished.ownerId)
+        assertEquals(privateItem.revision, republished.revision)
+    }
+
     @Test fun versionedRevocationCannotDeleteARepublishedGeneration() {
         val owner = "node_owner"
         val id = "b".repeat(64)

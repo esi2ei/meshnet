@@ -78,7 +78,7 @@ internal class MeshOfflineLibrary(
             local[id]?.let { existing ->
                 if (localFile(id) != null) {
                     temp.delete()
-                    if (ownerId == null || !hasRevocationFor(ownerId, id)) return existing
+                    if (existing.isPrivate || ownerId == null || !hasRevocationFor(ownerId, id)) return existing
                     val refreshed = existing.copy(createdAt = System.currentTimeMillis(), revision = newRevision())
                     return mutateAndPersist {
                         local[id] = refreshed
