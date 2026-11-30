@@ -1,8 +1,8 @@
-> **Current-state notice (2026-11-30):** This file preserves detailed product requirements and historical execution notes. The active unfinished-work queue is `ROADMAP_BACKLOG.md`; current source/module dispositions remain in `ROADMAP_AUDIT.md` and `meshnet-roadmap-integration-audit-v27.md`. The current `main` head is `919a368891e774a5b4d093909bd332d9e846eadb` (PR #64 runtime fix, PR #65 documentation reconciliation and PR #66 test-only capacity regression). The latest runtime implementation is PR #64 at `401c21c88b3c55e9623855fffcf90d153bcfc182`; PR #66 adds no production behavior. PR #64 exact-head CI #601 passed **454 Android API 36 tests (0 failed, 0 skipped)** and native E2EE #277 passed. PR #65 documentation CI #604 and native #279 passed. PR #66 exact-head CI #605 passed **455 Android API 36 tests (0 failed, 0 skipped)** and native E2EE #280 passed. Post-merge main CI #603 passed; current-main runs #608 and #283 were still in progress at this snapshot. Historical percentages and older "not run" statements below are dated snapshots, not current claims. Physical-device, OEM/radio, independent security-review and release gates remain open.
+> **Current-state notice (2026-11-30):** This file preserves detailed product requirements and historical execution notes. The active unfinished-work queue is `ROADMAP_BACKLOG.md`; current source/module dispositions remain in `ROADMAP_AUDIT.md` and `meshnet-roadmap-integration-audit-v27.md`. The current `main` head is `5e367eef2ecfb4bb8d404a60c8ef599eb3973686` (PR #64 receiver replay persistence, PR #66 capacity test, PR #71 TUN ACK integrity). PR #71 is the latest runtime integration: receiver ACK/completion now requires successful TUN write/flush. Exact-head PR #71 CI #621 passed **457 Android API 36 tests (0 failed, 0 skipped)**; Node 22, offline validation, APK/signature/checksum and native E2EE #296 passed. Post-merge main CI #622 and native #297 were still running at this snapshot. Historical percentages and older "not run" statements below are dated snapshots, not current claims. Physical-device, OEM/radio, independent security-review and release gates remain open.
 
 # MeshNet development roadmap
 
-## Latest verified mainline delta — PR #60, #61, #63, #64, #65 and #66 (2026-11-30)
+## Latest verified mainline delta — PR #60, #61, #63, #64, #65, #66, #68 and #71 (2026-11-30)
 
 PR #60 (`6555b75f213d5664967b3720fe354d83b1734119`) added Android WebView/settings recovery, safer foreground startup and store initialization, group-switch rollback, durable v6 replay-marker ordering, and E2EE vault generation fencing.
 
@@ -12,13 +12,21 @@ PR #61 (`4f7372462461afb1d93482747b7f684d4d7d4786`) corrected v7 delivery eviden
 
 PR #63 was a documentation-only tracker/roadmap reconciliation and merged as `9f571cd6abb7826bd3f6ab63fe7a03fe6cb9267c`.
 
-PR #65 was a documentation-only follow-up after the VPN replay change. It refreshed the audit, backlog and issue-triage snapshot; exact-head MeshNet CI #604 and native E2EE #279 passed. PR #66 adds only an Android instrumentation regression for the receiver replay-ledger capacity boundary; exact-head CI #605 passed 455 API 36 tests (0 failed, 0 skipped), and native E2EE #280 passed.
+PR #65 was a documentation-only follow-up after the VPN replay change. It refreshed the audit, backlog and issue-triage snapshot; exact-head MeshNet CI #604 and native E2EE #279 passed. PR #66 adds only an Android instrumentation regression for the receiver replay-ledger capacity boundary; exact-head CI #605 passed 455 API 36 tests (0 failed, 0 skipped), and native E2EE #280 passed. PR #68 completed the six-document NET-03/persistence reconciliation; its exact-head MeshNet CI #611 and native E2EE #286 passed. PR #71 then fixed the false-ACK path on TUN write failure; exact-head CI #621 passed 457 API 36 tests (0 failed, 0 skipped) and native E2EE #296 passed.
 
 **PR #64 — receiver-side VPN packet replay persistence:** The active router now persists recent `(sourceNodeId, packetId)` completion records in a separate group-scoped authenticated-encrypted blob via the existing `SqliteRoadmapBlobPersistence`/`MeshQueueStore` owner. The ledger is capped at 512 records with a 60-second TTL; it is restored after receiver restart and duplicate fragments are re-ACKed without redelivery. ACK is sent only after the replay marker is committed. Corrupt/unreadable blobs and SQLite presence-query failures fail closed; at capacity the receiver refuses to deliver or ACK a new packet without evicting live IDs; this is receiver-side fail-closed refusal, not TUN-read backpressure. The sender retry queue and wire protocol were unchanged.
 
 Exact-head PR #64 CI #601 passed **454 API 36 instrumentation tests (0 failed, 0 skipped)**, Node 22 typecheck/production build, offline infrastructure/roadmap validation, APK build/signature/checksum and native ABI checks. Native E2EE #277 passed. Post-merge main CI #603 and native E2EE #278 both passed. PR #65 docs-only CI #604 and native E2EE #279 passed; PR #66 test-only CI #605 and native E2EE #280 passed. Post-merge main CI #608 and native E2EE #283 were still running when this snapshot was prepared.
 
 This remains at-least-once delivery, not exactly-once: a process crash after a TUN write but before the durable completion marker commits can still result in redelivery. Full-ledger capacity/performance, real BLE/Wi-Fi/VPN process-death tests and physical-device/OEM behavior remain open.
+
+## PR #71 — ACK only after successful TUN delivery (2026-11-30)
+
+PR #71 was merged into `main` as `5e367eef2ecfb4bb8d404a60c8ef599eb3973686`. The receiver callback now returns an explicit Boolean TUN-acceptance result across `MeshIpPacketRouter`, `MeshForegroundService` and `MeshVpnService`. The VPN writer reports success only after `write()` and `flush()` complete. A missing listener/output stream, failed write/flush or callback exception returns false; in that case the receiver does not persist the completed-packet replay marker and does not ACK, allowing the sender's existing bounded retry to continue. Local loopback and generated DNS responses also propagate write failure. Output-stream close is serialized against writes.
+
+**Exact validation:** PR #71 exact-head MeshNet CI #621 passed **457 Android API 36 instrumentation tests (0 failed, 0 skipped)**. Node 22 typecheck/production build, offline infrastructure/roadmap validation, debug APK build/signature/checksum and native ABI checks passed; native E2EE #296 passed. The earlier candidate #620 had two failures in existing DNS behavior tests; this was corrected by preserving the previous "query consumed" return semantics for malformed/unanswerable DNS queries while still propagating actual TUN write failure. The final exact-head suite passed all 457 tests.
+
+A successful file-descriptor write establishes acceptance by the local TUN interface only; it does not prove that the destination application consumed the packet. A crash after a successful TUN write but before the durable completion-marker commit can still cause redelivery. Delivery remains at-least-once, not exactly-once. TUN read-level backpressure, per-destination fairness and physical-device/OEM validation remain open under NET-03 / issue #32.
 
 ## Historical audited progress snapshot — v23 (2026-11-29)
 
@@ -108,6 +116,7 @@ This document is the working source of truth for the completion branch. It disti
 - [x] Add instrumentation cases for duplicate fragments, conflicting duplicate rejection, incomplete assembly expiry, empty/oversized fragments and ACK/retry behavior.
 - [ ] Add sender-flood/assembly-exhaustion abuse tests and execute the fragment suite on Android.
 - [x] Add an Android API 36 regression that fills all 512 receiver-ledger slots and proves packet 513 is not delivered or ACKed and no live marker is evicted; PR #66 exact-head CI #605 passed 455/455, 0 failed, 0 skipped.
+- [x] Require explicit Boolean TUN acceptance before receiver completion-marker commit/ACK; PR #71 exact-head CI #621 passed 457 API 36 tests (0 failed, 0 skipped).
 - [ ] Measure receive-ledger capacity, throughput, latency, memory and CPU with multiple physical devices. Preserve live replay markers; do not evict them to make capacity.
 
 ### SEC-01 — Device trust and session security
