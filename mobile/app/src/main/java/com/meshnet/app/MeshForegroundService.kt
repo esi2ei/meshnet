@@ -3836,7 +3836,10 @@ class MeshForegroundService : Service() {
                         publishAuthenticatedRouteAdvertisements(force = true)
                     }
                 },
-                onAuthenticatedControlPayload = ::acceptAuthenticatedRouteAdvertisement
+                onAuthenticatedControlPayload = ::acceptAuthenticatedRouteAdvertisement,
+                onPrivateMessage = { message ->
+                    emit(message, containsPrivateContent = true)
+                }
             )
             roadmapDeliveryRuntime?.let { runtime ->
                 runCatching {
