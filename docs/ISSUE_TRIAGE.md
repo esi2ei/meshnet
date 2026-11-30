@@ -63,7 +63,7 @@ Priority follows the active roadmap, not the age or number of comments on an iss
 | `fix/android-crash-settings-ux-20261130` | 104 ahead / 10 behind; divergent | Contains a large Android/UI/test/doc diff overlapping later mainline integration. Do not merge wholesale or cherry-pick without rebase and per-file test review. |
 | `fix/android-startup-settings-20261130` | 6 ahead / 10 behind; divergent | Small overlapping Android/UI diff. Do not merge until compared against the merged PR #60 behavior and rebased against current main. |
 | `test/group-cancelled-evidence-retention-20261130` | 1 ahead / 0 behind; Draft PR #62 | One focused instrumentation regression. Reviewed as test-only; wait for exact-head API 36 CI before merge. |
-| `docs/issue-triage-audit-20261130` | 4 ahead / 0 behind; this audit PR pending | Documentation/issue organization only; no runtime behavior change. |
+| `docs/issue-triage-audit-20261130` | Documentation branch based on `9cd88a8`; Draft PR pending | Documentation/issue organization only; no runtime behavior change. |
 
 Draft PR #62 is the only open PR at the latest snapshot. Its test branch is one commit ahead of main and currently runs exact-head CI. This audit branch is a documentation-only change based on 9cd88a8; no branch has been deleted because the available connected operations do not expose a branch-delete action and the other branches may retain useful history. Main also reports `protected=false`; an administrator must verify and apply the release-required PR/check/ruleset policy.
 
