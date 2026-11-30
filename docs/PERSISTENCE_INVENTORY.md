@@ -1,7 +1,7 @@
 # MeshNet persistence inventory
 
 **Reviewed:** 2026-11-30  
-**Code baseline:** `main` at `6555b75f213d5664967b3720fe354d83b1734119` (2026-11-30; includes PR #60's startup, receipt-ordering and E2EE vault lifecycle changes, plus PR #57's migration rollback regressions).  
+**Code baseline:** `main` at `4f7372462461afb1d93482747b7f684d4d7d4786` (2026-11-30; includes PR #57 migration rollback, PR #60 startup/E2EE lifecycle and PR #61 v7 evidence-retention changes).  
 **Purpose:** record the actual production storage owners, transaction boundaries, encryption properties and recovery limits. This is an inventory, not a claim that DATA-01 is complete.
 
 ## Android backup policy
@@ -30,18 +30,20 @@
 
 ## Retention and capacity boundaries
 
-- The active outbound queue has a 6,000-row cap. Its 30-day protocol-validity check moves expired frame bytes into quarantine in a transaction and removes them from the active dispatch table; it does not delete the original bytes.
-- The quarantine query limit (50,000 rows per read) is not a storage cap. No age-based or count-based prune exists for outbox/replay-marker quarantine. These rows remain until a whole-store clear such as credential forgetting or a group transition.
-- V7 group-delivery snapshots/recipient/receipt evidence is kept in the same outbox database after the active message is retired. The ledger caps snapshots at 6,000, recipients at 250,000 and receipt events at 250,000; new writes fail closed when a cap is reached. No per-message export/prune flow is wired.
-- Do not introduce automatic deletion to solve growth. Define explicit owner-visible export/restore, terminal outcomes for departed/revoked/expired members, warnings, and deletion consent first; add capacity/recovery tests before implementation.
+- The active v6 outbox is capped at 6,000 rows. Its 30-day protocol-validity check moves expired frame bytes transactionally into `outbox_quarantine` and removes them from the active dispatch table; original bytes are retained and not replayed.
+- The v6 quarantine read limit (50,000 rows per query) is not a storage cap. No age-based or count-based pruning exists for `outbox_quarantine` or `received_ids_quarantine`; records remain until a whole-store clear (such as explicit credential forgetting or group transition).
+- **Active foreground-service v7 runtime:** `AndroidGroupDeliveryRuntime` uses `v7_group_outbox`, `v7_group_recipients` and `v7_group_receipt_events` in the same `MeshQueueStore` database. Limits are 2,000 messages, 512 recipients per snapshot and 100,000 total recipient rows. The outbox fails closed at capacity; receipt events do not have a separate numeric cap in this adapter. Retry reads are bounded to 128 records and progress reads to 100.
+- **v7 retention after PR #61:** only `COMPLETE` messages (every immutable snapshot recipient has DELIVERED/READ) and `CANCELLED` messages cancelled before dispatch are eligible for automatic deletion after 90 days. `EXPIRED` messages—including partial deliveries—and `QUARANTINED` records, their recipient snapshots and receipt events are retained until an explicit recovery/export policy exists. No user-facing per-message export/restore or capacity-warning workflow is wired.
+- **Legacy helper, not current service path:** `MeshGroupDeliveryLedger` and the separate `delivery_snapshots` / `delivery_recipients` / `delivery_receipt_events` tables have limits of 6,000 snapshots, 250,000 recipient rows and 250,000 receipt events. The current `MeshForegroundService` does not instantiate this helper; it uses the v7 runtime tables above. Do not mix these legacy limits with the active v7 service path.
+- Retention of unresolved evidence can cause capacity exhaustion. Do not add pruning for partial, expired or quarantined evidence without reviewed authenticated export/restore, owner-visible warnings, terminal handling for departed/revoked members and explicit deletion consent.
 
-## Runtime and lifecycle safeguards added in PR #60
+## Runtime and lifecycle safeguards added in PR #60 / #61
 
 - Fresh inbound v6 frames now persist the replay marker before sending a receipt or relaying. If this durable write fails, the router withholds the receipt and returns a retryable failure. The payload callback is still invoked before the replay marker is committed, so handlers with side effects across other stores must remain idempotent; there is no cross-store transaction.
 - E2EE vault removal increments a persisted lifecycle generation and installs a forgotten-state fence before deleting the encrypted AtomicFile record/recovery copies and Android Keystore alias. Stale coordinators fail closed; only an explicit later E2EE opt-in may activate a new generation, and only after vault artifacts are confirmed absent.
 - The foreground service defers its outbox, secret, offline-wallet and library store initialization until an explicit mesh-start request has entered foreground. The explicit destructive Forget path initializes stores before cleanup. This changes startup ordering, not the at-rest encryption status of those stores.
 - Group credential replacement snapshots membership, commits the new credential before clearing old membership/outbox data, and attempts compensating rollback if a later step fails. Membership and outbox remain separate SQLite owners, so this is not a single cross-database atomic transaction; rollback failure is surfaced and the queue is cleared best-effort to avoid replay under a different key.
-- These safeguards have API 36 emulator instrumentation/source-verifier coverage in PR #60 exact-head CI. They do not prove power-loss behavior on physical devices, recovery after Keystore invalidation, or external multi-device interoperability.
+- PR #60 exact-head CI provides API 36 emulator instrumentation/source-verifier evidence; PR #61 exact-head CI passed 448 API 36 tests, including 91-day preservation of partial-expired and quarantined v7 evidence plus 90-day deletion for fully delivered history. These results do not prove power-loss behavior on physical devices, recovery after Keystore invalidation, or external multi-device interoperability.
 
 ## Current identity-loss guard
 
@@ -58,13 +60,6 @@
 - Add instrumented corruption, backup/restore, key-loss, migration, app-upgrade and interrupted-write tests over supported API levels and real devices.
 - Define supported recovery/re-enrollment behavior. Do not silently regenerate a device root key when data still exists, and do not promise recovery of non-exportable Keystore keys.
 - Retain the downloaded-copy limitation: access revocation cannot erase a plaintext copy that a recipient has already exported or copied outside MeshNet.
-
-## Retention and capacity boundaries
-
-- The active outbound queue is capped at 6,000 rows. Frames older than the 30-day protocol-validity window are moved transactionally to `outbox_quarantine` and removed from active dispatch; the original bytes are retained and are not replayed.
-- The quarantine read APIs cap each returned page at 50,000 rows, but this is a query limit, not a storage quota. No age-based or row-count pruning of `outbox_quarantine` or `received_ids_quarantine` is present; these rows remain until a whole-store clear (for example, explicit credential forgetting or a group transition).
-- V7 delivery evidence remains in the same SQLite database after the active message row is retired. The ledger caps snapshots at 6,000, recipients at 250,000 and receipt events at 250,000; when full, writes fail closed rather than evicting records. There is no per-message evidence export/prune workflow today.
-- The 30-day outbound validity window is not a user-data retention policy. Product/UX must define warning, export/import, terminal-recipient handling and explicit deletion before any automatic evidence pruning is introduced.
 
 ## Validation status and merged work
 

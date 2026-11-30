@@ -100,3 +100,14 @@ The merge adds bounded WebView renderer/load recovery; eight-destination respons
 **Exact-head verification:** MeshNet CI #577 passed Node 22 dependency installation, TypeScript typecheck and Vite production build; offline infrastructure/security/roadmap validation; Android debug APK assembly, signature/checksum verification and the API 36 `:app:connectedDebugAndroidTest` task. Native E2EE #257 passed 6 Rust tests and Android native-library/ABI checks. These results update the previous pending/cancelled validation note above for this exact candidate only.
 
 **Still unverified:** physical-phone launcher/WebView recovery, permission and TalkBack/visual walkthrough, BLE/GATT and Wi-Fi Aware/Direct multi-device interoperability, OEM background/process-death behavior, MWA wallet approval and actual Devnet confirmation, and independent cryptographic review. The original force-close stack trace was not available. No hardware, production, or audit acceptance is claimed.
+
+
+## Post-v27 mainline delta — PR #61 group evidence retention (2026-11-30)
+
+PR #61 was squash-merged into `main` as `4f7372462461afb1d93482747b7f684d4d7d4786`; exact candidate `ec3221166aa6647321a6387ea8c6373af5289ecb` changes the active v7 outbox cleanup predicate and adds three Android SQLite retention regressions. Only fully delivered `COMPLETE` records and `CANCELLED` records cancelled before dispatch are automatically removed after 90 days. Expired messages (including partial deliveries) and quarantined records retain the outbox row, immutable recipient snapshot, and signed receipt events; no export/restore UX is claimed.
+
+Exact-head CI #581 passed Node 22, offline infrastructure/roadmap validation, debug APK assembly/signature/checksum and API 36 instrumentation (**448 passed, 0 failed, 0 skipped**). Native E2EE #260 passed Rust tests and Android native-library/ABI checks. Main native E2EE #261 passed post-merge; main CI #583 is the post-merge CI recheck.
+
+The actual service v7 path uses `AndroidGroupDeliveryRuntime` and the `v7_group_*` tables in `meshnet-outbox.db` (2,000 messages, 512 recipients per snapshot, 100,000 total recipient rows). The separate `MeshGroupDeliveryLedger` / `delivery_*` helper remains in source with 6,000 snapshots, 250,000 recipient rows and 250,000 receipt-event limits, but the current `MeshForegroundService` does not instantiate it. This distinction supersedes any earlier blanket statement that the active v7 runtime uses the legacy `delivery_*` ledger limits.
+
+Still open: authenticated export/restore and retention UX, capacity warnings and explicit deletion; physical multi-device disconnect/restart/replay/reconnect acceptance; device/OEM radio validation; E2EE architecture review (v7 still uses a shared group key); independent cryptographic review. No production or physical-device acceptance is claimed.
