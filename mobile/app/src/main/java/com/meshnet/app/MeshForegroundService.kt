@@ -2142,14 +2142,13 @@ class MeshForegroundService : Service() {
     fun sendIpPacket(packet: ByteArray): Boolean =
         sendIpPacketResult(packet) == MeshIpPacketSendResult.ACCEPTED
 
-    internal fun awaitIpPacketQueueCapacity(
-        timeoutMillis: Long,
-        shouldContinue: () -> Boolean
-    ): MeshIpPacketQueueWaitResult {
-        val current = ipPacketRouter ?: return MeshIpPacketQueueWaitResult.CANCELLED
-        return current.awaitPendingQueueCapacity(timeoutMillis) {
-            shouldContinue() && ipPacketRouter === current
-        }
+    /**
+     * Capture the current group router once per TUN packet. Retries use this same
+     * session and are cancelled if a group switch replaces the router.
+     */
+    internal fun createIpPacketAdmissionSession(): MeshIpPacketAdmissionSession? {
+        val current = ipPacketRouter ?: return null
+        return MeshIpPacketAdmissionSession(current) { ipPacketRouter === current }
     }
 
     fun stopIpOverlay() {
