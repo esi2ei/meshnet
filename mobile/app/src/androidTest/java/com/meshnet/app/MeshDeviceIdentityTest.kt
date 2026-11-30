@@ -116,6 +116,28 @@ class MeshDeviceIdentityTest {
     }
 
 
+    @Test fun emptyPrecreatedOutboxDoesNotBlockFirstIdentityEnrollment() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        clearStoredIdentityForTest(context)
+        try {
+            // MeshForegroundService constructs MeshQueueStore before the first identity lookup.
+            val queue = MeshQueueStore(context)
+            queue.writableDatabase
+            queue.close()
+            assertTrue(context.getDatabasePath("meshnet-outbox.db").exists())
+
+            val identity = MeshDeviceIdentity.loadOrCreate(context)
+            assertTrue(identity.nodeId.isNotBlank())
+            val preferences = context.getSharedPreferences(
+                "meshnet-device-identity-state", Context.MODE_PRIVATE
+            )
+            assertTrue(preferences.getBoolean("identity_initialized", false))
+            assertEquals(identity.nodeId, preferences.getString("node_id", null))
+        } finally {
+            clearStoredIdentityForTest(context)
+        }
+    }
+
     @Test fun loadOrCreateRefusesToReplaceAnInitializedIdentityAfterKeystoreKeyLoss() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         clearStoredIdentityForTest(context)
