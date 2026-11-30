@@ -129,3 +129,9 @@ A device logcat is needed to identify the original force-close stack trace with 
 - Opening the bundled dashboard now binds only to an already-running `MeshForegroundService`; it does not create the stopped foreground service as a side effect of launching the UI. The explicit user-initiated mesh-start path retains `BIND_AUTO_CREATE`.
 - Startup recovery of the offline-library catalogue keeps individually verified entries available in memory when the best-effort index rewrite fails. A targeted instrumentation regression injects that write failure.
 - Restoring pending offline-wallet chunks is guarded against a failed SharedPreferences rewrite so that a persistence error does not abort foreground-service initialization. The validated in-memory state remains available for a later retry; this failure is logged and is not reported as durable persistence success.
+
+### Home navigation and Android system Back follow-up
+
+- The Home overview now explains all eight primary destinations, including Home and Settings, rather than omitting two entries from the section guide.
+- Android system Back is routed through the bundled dashboard. From any secondary destination it returns to Home; when Home is already selected (or the WebView bridge is unavailable), Android retains the normal Activity Back behavior. The foreground mesh service is not stopped by leaving the dashboard.
+- Added an API 36 instrumentation regression that selects Settings, invokes the Activity Back callback, verifies that Home becomes selected and checks that the Activity remains open. The source verifier also guards the React callback, Android delegation and complete Home overview.
