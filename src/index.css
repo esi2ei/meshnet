@@ -200,7 +200,7 @@ html, body {
 .mn-eyebrow {
   margin: 0;
   color: #658092;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: .13em;
   line-height: 1.4;
@@ -280,7 +280,7 @@ html, body {
 .mn-card-label {
   display: block;
   color: #6b8190;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 800;
   letter-spacing: .12em;
 }
@@ -298,7 +298,7 @@ html, body {
   display: block;
   margin-top: 4px;
   color: #718394;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -346,7 +346,7 @@ html, body {
   background: transparent;
   color: #6d8192;
   cursor: pointer;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1.15;
   transition: background .16s ease, color .16s ease, border-color .16s ease, transform .16s ease;
@@ -394,7 +394,7 @@ html, body {
 .mn-more-item > svg:last-child { width: 16px; height: 16px; flex: 0 0 16px; margin-left: auto; opacity: .6; }
 .mn-more-item span { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
 .mn-more-item strong { font-size: 12px; font-weight: 750; }
-.mn-more-item small { color: #7b8d9b; font-size: 10px; line-height: 1.25; }
+.mn-more-item small { color: #7b8d9b; font-size: 12px; line-height: 1.35; }
 
 .mn-section-context {
   display: flex;
@@ -406,8 +406,8 @@ html, body {
   border-radius: 12px;
   background: #fafcfc;
 }
-.mn-context-label { flex: 0 0 auto; color: #7d919e; font-size: 9px; font-weight: 800; letter-spacing: .09em; }
-.mn-context-message { min-width: 0; overflow: hidden; color: #4b6172; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.mn-context-label { flex: 0 0 auto; color: #7d919e; font-size: 12px; font-weight: 800; letter-spacing: .06em; }
+.mn-context-message { min-width: 0; overflow: hidden; color: #4b6172; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 
 .mn-home-page { display: grid; gap: 22px; }
 
@@ -496,22 +496,22 @@ html, body {
 .mn-shortcut-icon.is-amber { background: #fff5e5; color: #aa7829; }
 .mn-shortcut-copy { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 4px; }
 .mn-shortcut-copy strong { color: #283f52; font-size: 12px; font-weight: 760; }
-.mn-shortcut-copy small { color: #778a98; font-size: 10px; line-height: 1.35; }
+.mn-shortcut-copy small { color: #778a98; font-size: 12px; line-height: 1.4; }
 .mn-shortcut-arrow { width: 16px; height: 16px; flex: 0 0 16px; color: #93a6b0; }
 
 .mn-readiness-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
 .mn-readiness-item { display: flex; min-width: 0; align-items: flex-start; gap: 9px; padding: 13px; border: 1px solid #e6edf0; border-radius: 14px; background: #f8fafb; }
 .mn-readiness-item > span:last-child { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
-.mn-readiness-item strong { color: #344a5c; font-size: 11px; font-weight: 750; }
-.mn-readiness-item small { color: #798c9a; font-size: 10px; line-height: 1.4; }
+.mn-readiness-item strong { color: #344a5c; font-size: 12px; font-weight: 750; }
+.mn-readiness-item small { color: #798c9a; font-size: 12px; line-height: 1.4; }
 .mn-readiness-dot { width: 8px; height: 8px; flex: 0 0 8px; margin-top: 3px; border-radius: 50%; background: #b4c1c9; }
 .mn-readiness-dot.is-good { background: #26976b; box-shadow: 0 0 0 4px rgba(38,151,107,.10); }
 .mn-readiness-dot.is-waiting { background: #d49b3f; box-shadow: 0 0 0 4px rgba(212,155,63,.10); }
 .mn-readiness-dot.is-neutral { background: #9aaeba; }
 
 .mn-help-disclosure { border: 1px solid #e5edf0; border-radius: 14px; background: #fbfcfd; color: #52697a; }
-.mn-help-disclosure summary { min-height: 46px; padding: 12px 14px; color: #395367; font-size: 12px; font-weight: 700; cursor: pointer; }
-.mn-help-content { display: grid; gap: 9px; padding: 0 14px 14px; color: #667d8c; font-size: 11px; line-height: 1.55; }
+.mn-help-disclosure summary { min-height: 48px; padding: 12px 14px; color: #395367; font-size: 12px; font-weight: 700; cursor: pointer; }
+.mn-help-content { display: grid; gap: 9px; padding: 0 14px 14px; color: #667d8c; font-size: 12px; line-height: 1.55; }
 .mn-help-content p { margin: 0; }
 .mn-help-content strong { color: #385467; }
 
@@ -592,13 +592,13 @@ html, body {
   .mn-brand-mark { width: 44px; height: 44px; flex-basis: 44px; border-radius: 14px; }
   .mn-heading { gap: 10px; }
   .mn-heading h2 { font-size: 22px; }
-  .mn-heading-subtitle { font-size: 11px; }
-  .mn-runtime-pill { min-height: 30px; padding: 6px 9px; font-size: 10px; }
+  .mn-heading-subtitle { font-size: 12px; }
+  .mn-runtime-pill { min-height: 30px; padding: 6px 9px; font-size: 12px; }
   .mn-overview { grid-template-columns: 1fr; gap: 8px; }
   .mn-overview-card { padding: 13px; border-radius: 15px; }
-  .mn-card-detail { font-size: 10px; }
+  .mn-card-detail { font-size: 12px; }
   .mn-nav { gap: 3px; padding: 4px; border-radius: 15px; }
-  .mn-nav-item { min-height: 51px; padding: 6px 2px; gap: 4px; border-radius: 11px; font-size: 10px; }
+  .mn-nav-item { min-height: 56px; padding: 6px 2px; gap: 4px; border-radius: 11px; font-size: 12px; }
   .mn-nav-item svg { width: 17px; height: 17px; flex-basis: 17px; }
   .mn-section-context { align-items: flex-start; flex-direction: column; gap: 3px; }
   .mn-context-message { max-width: 100%; }
