@@ -19,6 +19,12 @@ internal class MeshE2eeStateStore(context: Context) {
 
     fun delete(recordId: String) = writeBatch(emptyMap(), setOf(recordId))
 
+    /** Remove every E2EE account, ratchet, Megolm key, cursor, inbox and encrypted outbox record. */
+    fun clearAll() = synchronized(PROCESS_LOCK) {
+        vault.clearAll()
+        Unit
+    }
+
     fun writeBatch(values: Map<String, String>, removals: Set<String> = emptySet()) = synchronized(PROCESS_LOCK) {
         require(values.keys.all(::validRecordId) && removals.all(::validRecordId))
         val next = JSONObject(snapshot().toString())
