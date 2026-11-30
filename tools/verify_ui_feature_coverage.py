@@ -182,6 +182,25 @@ if "runCatching { restorePendingOfflinePayments() }.onFailure { error ->" not in
     fail("A failed pending-wallet startup rewrite must not abort MeshForegroundService initialization")
 if "Pending offline payment state could not be rewritten during startup" not in service:
     fail("Wallet startup persistence failures must remain diagnosable in native logs")
+service_start = service.find("override fun onStartCommand(")
+service_end = service.find("override fun onBind(", service_start)
+if min(service_start, service_end) < 0:
+    fail("Foreground mesh service start-command boundaries were not found")
+start_command = service[service_start:service_end]
+consent_guard = start_command.find("ServiceLifecyclePolicy.canStartForeground(notificationChannelReady, userInitiated)")
+foreground_promotion = start_command.find("startForeground(")
+credential_load = start_command.find("val stored = try { secretStore.load() }")
+if min(consent_guard, foreground_promotion, credential_load) < 0 or not consent_guard < foreground_promotion < credential_load:
+    fail("The foreground service must be promoted immediately after explicit-start validation and before Keystore/SQLite startup work")
+for rejection in (
+    "if (supplied == null)",
+    "if (!cleared)",
+    "catch (error: Exception)",
+    "No saved group credentials. Open MeshNet",
+):
+    position = start_command.find(rejection)
+    if position >= 0 and "stopForeground(STOP_FOREGROUND_REMOVE)" not in start_command[position:position + 500]:
+        fail(f"Foreground startup rejection must remove its notification: {rejection}")
 library = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshOfflineLibrary.kt").read_text(encoding="utf-8")
 if 'Recovered library index could not be persisted; keeping verified in-memory entries' not in library:
     fail("An offline-library index repair write failure must not discard verified loaded entries or abort startup")
