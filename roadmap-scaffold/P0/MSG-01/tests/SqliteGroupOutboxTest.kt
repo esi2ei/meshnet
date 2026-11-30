@@ -166,6 +166,70 @@ class SqliteGroupOutboxTest {
         assertEquals(ReceiptStateCommit.REGRESSION, receipts.recordAndAdvance("receipt_005", RoadmapPrimitives.sha256("z".toByteArray()), groupId, record.frame.messageId, "member_01", "DELIVERED"))
     }
 
+    @Test fun expiredPartialDeliveryEvidenceIsNeverPrunedByTerminalRetentionCleanup() {
+        assertTrue(outbox.enqueue(record))
+        assertTrue(outbox.noteDispatchAttempt(record.frame.messageId, now + 1))
+        val receipts = SqliteMemberReceiptStore(store)
+        assertEquals(ReceiptStateCommit.ACCEPTED, receipts.recordAndAdvance(
+            "receipt_partial_retention", RoadmapPrimitives.sha256("partial-retention".toByteArray()),
+            groupId, record.frame.messageId, "member_01", "DELIVERED"
+        ))
+
+        // The 90-day cleanup runs during a pending-queue read. Expiry is terminal for dispatch,
+        // but the partial recipient evidence must remain available for reconciliation/export.
+        val retentionTime = now + 91L * 24 * 60 * 60 * 1000
+        assertTrue(outbox.pendingReady(16, retentionTime, 0).isEmpty())
+        assertEquals(SqliteAtomicGroupOutbox.STATUS_EXPIRED, outbox.status(record.frame.messageId))
+        assertEquals(1, scalar("SELECT COUNT(*) FROM v7_group_outbox WHERE message_id = 'group_message_001'"))
+        assertEquals(2, scalar("SELECT COUNT(*) FROM v7_group_recipients WHERE message_id = 'group_message_001'"))
+        assertEquals(1, scalar("SELECT COUNT(*) FROM v7_group_receipt_events WHERE message_id = 'group_message_001'"))
+        val progress = outbox.deliveryProgress(groupId).single()
+        assertEquals(GroupDeliveryState.EXPIRED, progress.state)
+        assertEquals(1, progress.deliveredRecipients)
+        assertEquals(2, progress.totalRecipients)
+    }
+
+    @Test fun quarantinedGroupDeliveryEvidenceIsNeverPrunedByTerminalRetentionCleanup() {
+        assertTrue(outbox.enqueue(record))
+        assertTrue(outbox.noteDispatchAttempt(record.frame.messageId, now + 1))
+        val receipts = SqliteMemberReceiptStore(store)
+        assertEquals(ReceiptStateCommit.ACCEPTED, receipts.recordAndAdvance(
+            "receipt_quarantine_retention", RoadmapPrimitives.sha256("quarantine-retention".toByteArray()),
+            groupId, record.frame.messageId, "member_01", "DELIVERED"
+        ))
+        store.writableDatabase.execSQL(
+            "UPDATE v7_group_outbox SET status = 'QUARANTINED' WHERE message_id = ?",
+            arrayOf(record.frame.messageId)
+        )
+
+        val retentionTime = now + 91L * 24 * 60 * 60 * 1000
+        assertTrue(outbox.pendingReady(16, retentionTime, 0).isEmpty())
+        assertEquals(SqliteAtomicGroupOutbox.STATUS_QUARANTINED, outbox.status(record.frame.messageId))
+        assertEquals(1, scalar("SELECT COUNT(*) FROM v7_group_outbox WHERE message_id = 'group_message_001'"))
+        assertEquals(2, scalar("SELECT COUNT(*) FROM v7_group_recipients WHERE message_id = 'group_message_001'"))
+        assertEquals(1, scalar("SELECT COUNT(*) FROM v7_group_receipt_events WHERE message_id = 'group_message_001'"))
+    }
+
+    @Test fun fullyDeliveredGroupEvidenceRemainsEligibleForNinetyDayRetention() {
+        assertTrue(outbox.enqueue(record))
+        assertTrue(outbox.noteDispatchAttempt(record.frame.messageId, now + 1))
+        val receipts = SqliteMemberReceiptStore(store)
+        assertEquals(ReceiptStateCommit.ACCEPTED, receipts.recordAndAdvance(
+            "receipt_complete_a", RoadmapPrimitives.sha256("complete-a".toByteArray()),
+            groupId, record.frame.messageId, "member_01", "DELIVERED"
+        ))
+        assertEquals(ReceiptStateCommit.ACCEPTED, receipts.recordAndAdvance(
+            "receipt_complete_b", RoadmapPrimitives.sha256("complete-b".toByteArray()),
+            groupId, record.frame.messageId, "member_02", "READ"
+        ))
+        assertEquals(SqliteAtomicGroupOutbox.STATUS_COMPLETE, outbox.status(record.frame.messageId))
+
+        assertTrue(outbox.pendingReady(16, now + 91L * 24 * 60 * 60 * 1000, 0).isEmpty())
+        assertEquals(0, scalar("SELECT COUNT(*) FROM v7_group_outbox WHERE message_id = 'group_message_001'"))
+        assertEquals(0, scalar("SELECT COUNT(*) FROM v7_group_recipients WHERE message_id = 'group_message_001'"))
+        assertEquals(0, scalar("SELECT COUNT(*) FROM v7_group_receipt_events WHERE message_id = 'group_message_001'"))
+    }
+
     private fun testDigestBytes(bytes: ByteArray): ByteArray = RoadmapPrimitives.sha256(bytes).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     private fun scalar(sql: String): Int = store.readableDatabase.rawQuery(sql, null).use { if (it.moveToFirst()) it.getInt(0) else -1 }
 }
