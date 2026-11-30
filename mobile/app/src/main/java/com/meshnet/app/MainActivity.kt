@@ -2029,6 +2029,23 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        val current = webView
+        if (current == null) {
+            super.onBackPressed()
+            return
+        }
+        // Let the local dashboard return from a secondary section to Home first.
+        // If Home is already selected (or React has not initialized), preserve Android's
+        // normal Back behavior and finish the Activity without stopping the mesh service.
+        current.evaluateJavascript(
+            "(window.MeshNetUI && typeof window.MeshNetUI.onSystemBackPressed === 'function' && window.MeshNetUI.onSystemBackPressed() === true)"
+        ) { handled ->
+            if (handled != "true" && !isFinishing && !isDestroyed) super.onBackPressed()
+        }
+    }
+
     override fun onStop() {
         voicePlayer?.release()
         voicePlayer = null
