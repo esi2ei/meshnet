@@ -109,10 +109,16 @@ internal object MeshIpAddress {
     }
 }
 
-enum class MeshIpPacketSendResult {
+internal enum class MeshIpPacketSendResult {
     ACCEPTED,
     QUEUE_FULL,
     REJECTED
+}
+
+internal enum class MeshIpPacketQueueWaitResult {
+    AVAILABLE,
+    TIMED_OUT,
+    CANCELLED
 }
 
 /**
@@ -540,15 +546,28 @@ internal class MeshIpPacketRouter(
     fun awaitPendingQueueCapacity(
         timeoutMillis: Long,
         shouldContinue: () -> Boolean
-    ): Boolean {
+    ): MeshIpPacketQueueWaitResult {
         require(timeoutMillis >= 0L) { "Queue-capacity wait timeout must not be negative" }
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
-        while (shouldContinue()) {
+        while (true) {
+            if (!shouldContinue()) return MeshIpPacketQueueWaitResult.CANCELLED
             val observedGeneration = pendingCapacityLock.withLock { pendingCapacityGeneration }
-            if (!shouldContinue()) return false
-            if (pendingPacketCount() < MAX_PENDING_PACKETS) return shouldContinue()
+            if (!shouldContinue()) return MeshIpPacketQueueWaitResult.CANCELLED
+            if (pendingPacketCount() < MAX_PENDING_PACKETS) {
+                return if (shouldContinue()) {
+                    MeshIpPacketQueueWaitResult.AVAILABLE
+                } else {
+                    MeshIpPacketQueueWaitResult.CANCELLED
+                }
+            }
             val remainingNanos = deadline - System.nanoTime()
-            if (remainingNanos <= 0L) return false
+            if (remainingNanos <= 0L) {
+                return if (shouldContinue()) {
+                    MeshIpPacketQueueWaitResult.TIMED_OUT
+                } else {
+                    MeshIpPacketQueueWaitResult.CANCELLED
+                }
+            }
             try {
                 pendingCapacityLock.withLock {
                     if (shouldContinue() && pendingCapacityGeneration == observedGeneration) {
@@ -557,10 +576,9 @@ internal class MeshIpPacketRouter(
                 }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                return false
+                return MeshIpPacketQueueWaitResult.CANCELLED
             }
         }
-        return false
     }
 
     /** Wake a TUN reader waiting for capacity when its VPN/overlay session is stopping. */
