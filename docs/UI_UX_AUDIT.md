@@ -197,3 +197,12 @@ The next redesign pass addresses information architecture rather than adding dec
 - No Kotlin/Rust/JNI/native bridge signatures, persistence paths, protocol semantics, offline-first routing or optional-consent defaults are changed.
 
 **Validation boundary:** source-level navigation and content changes are committed on the working branch. Exact-head Node build, Android API 36 instrumentation, APK artifact/signature, phone/tablet visual review, TalkBack and real-user task testing remain acceptance gates. The implementation is not declared UX-accepted until those checks and human usability review are complete.
+
+
+### Accessibility and redesigned-navigation follow-up — 2026-12-01
+
+A focused source review of the redesigned dashboard found that the Home help disclosure overrode the shared 48 px touch-target rule with a 46 px minimum, and multiple helper labels used 9–11 px text. The redesign branch now restores the disclosure to 48 px and raises dashboard CSS text declarations to a 12 px minimum. The offline verifier checks both invariants.
+
+The More navigation now exposes the current secondary destination through an accessible label and `aria-current` state on its entries. Pressing Escape dismisses the menu and restores focus to its toggle. The Android system-Back instrumentation was updated to open More, select Settings, verify the current-section announcement, press Back, and assert that Home is selected without finishing the launcher Activity.
+
+These are source changes and a revised instrumentation test on the unmerged UI redesign branch. Exact-head Android/API 36 execution is still required. TalkBack, font scaling, 320 px layouts, larger-screen visual review and human task testing remain open acceptance work; no device-level accessibility acceptance is claimed.
