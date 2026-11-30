@@ -146,6 +146,10 @@ type NativeRuntimeStatus = {
 
 type NativeBridge = {
   getRuntimeStatus: () => string;
+  getLastCrashReport: () => string;
+  copyLastCrashReport: () => boolean;
+  clearLastCrashReport: () => boolean;
+  openAndroidAppSettings: () => void;
   startMesh: (passphrase: string) => void;
   stopMesh: () => void;
   sendMessage: (message: string) => boolean;
@@ -234,6 +238,7 @@ declare global {
     MeshNetNative?: NativeBridge;
     MeshNetUI?: {
       onNativeEvent: (event: { message?: string; status?: NativeRuntimeStatus }) => void;
+      onSystemBackPressed?: () => boolean;
     };
   }
 }
@@ -276,7 +281,9 @@ const primaryClass = 'inline-flex min-h-11 items-center justify-center gap-2 rou
 
 export default function PhoneWorkspace() {
   const [runtime, setRuntime] = useState(initialStatus);
-  const [activeTab, setActiveTab] = useState<'home' | 'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity'>('home');
+  const [activeTab, setActiveTab] = useState<'home' | 'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity' | 'settings'>('home');
+  const activeTabRef = useRef(activeTab);
+  const [lastCrashReport, setLastCrashReport] = useState('');
   const [passphrase, setPassphrase] = useState('');
   const [e2eeControlPlaneUrl, setE2eeControlPlaneUrl] = useState('');
   const e2eeUrlInitialized = useRef(false);
@@ -363,11 +370,22 @@ export default function PhoneWorkspace() {
   };
 
   useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
     window.MeshNetUI = {
       onNativeEvent: (event) => {
         if (event.status) setRuntime(event.status);
         if (event.message) setLastEvent(event.message);
         refresh();
+      },
+      onSystemBackPressed: () => {
+        if (activeTabRef.current !== 'home') {
+          setActiveTab('home');
+          return true;
+        }
+        return false;
       },
     };
     refresh();
@@ -420,7 +438,7 @@ export default function PhoneWorkspace() {
         </div>
       )}
 
-      <nav aria-label="MeshNet control sections" className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1 sm:grid-cols-4 xl:grid-cols-7">
+      <nav aria-label="MeshNet control sections" className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1 sm:grid-cols-4 xl:grid-cols-8">
         {[
           { id: 'home', label: 'Home', icon: Home, summary: 'Start here: check readiness, follow the setup steps and jump to common tasks.' },
           { id: 'network', label: 'Network', icon: Radio, summary: 'Mesh session, radio transports, IP network and protocol readiness.' },
@@ -429,6 +447,7 @@ export default function PhoneWorkspace() {
           { id: 'library', label: 'Library', icon: FolderOpen, summary: 'Offline search, public sharing and owner-authorized private file access.' },
           { id: 'wallet', label: 'Wallet', icon: Wallet, summary: 'Local non-monetary transfers, spending guard and explicitly optional Devnet tools.' },
           { id: 'activity', label: 'Activity', icon: Activity, summary: 'Native service events and operation feedback.' },
+          { id: 'settings', label: 'Settings', icon: Settings2, summary: 'Permissions, privacy, app preferences and crash diagnostics.' },
         ].map((tab) => {
           const TabIcon = tab.icon;
           return (
@@ -458,6 +477,7 @@ export default function PhoneWorkspace() {
           library: 'Offline content stays local-first; private grants and downloaded-copy limits are disclosed.',
           wallet: 'Local vouchers are non-monetary. Devnet actions require the separate online-integration setting.',
           activity: 'Events are emitted by the native Android service; browser preview cannot read radio telemetry.',
+          settings: 'App preferences, permissions, privacy and startup diagnostics.',
         } as Record<typeof activeTab, string>)[activeTab]}
         <span className="mt-1 block border-t border-slate-800 pt-1 text-slate-300">Latest action: {lastEvent}</span>
       </p>
@@ -493,6 +513,7 @@ export default function PhoneWorkspace() {
                 <button type="button" className={actionClass} onClick={() => setActiveTab('library')}>Share or find files</button>
                 <button type="button" className={actionClass} onClick={() => setActiveTab('group')}>Manage a group</button>
                 <button type="button" className={actionClass} onClick={() => setActiveTab('wallet')}>Open wallet tools</button>
+                <button type="button" className={actionClass} onClick={() => setActiveTab('settings')}>Open settings</button>
               </div>
             </div>
           </div>
@@ -506,6 +527,7 @@ export default function PhoneWorkspace() {
             <div><div className="text-sm font-medium text-teal-100">Library</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Keep files on this device, discover shared content or grant a verified member access.</p></div>
             <div><div className="text-sm font-medium text-teal-100">Wallet</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Use local-unit vouchers and spending limits. These are not real money or bank transfers.</p></div>
             <div><div className="text-sm font-medium text-teal-100">Activity</div><p className="mt-1 text-xs leading-relaxed text-slate-400">See the latest result from an action and native Android service events.</p></div>
+            <div><div className="text-sm font-medium text-teal-100">Settings</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Control optional online access, understand Android permissions and review crash diagnostics.</p></div>
           </div>
           <details className="rounded-lg border border-slate-800 bg-slate-950 p-3">
             <summary className="cursor-pointer text-sm font-medium text-slate-200">What do the technical terms mean?</summary>
@@ -518,6 +540,65 @@ export default function PhoneWorkspace() {
           </details>
         </section>
       </div>
+
+
+<div hidden={activeTab !== 'settings'} className="space-y-3">
+  <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+    <div>
+      <h3 className="text-sm font-semibold text-white">Privacy and online access</h3>
+      <p className="mt-1 text-xs leading-relaxed text-slate-400">Local mesh, messages and file sharing do not require optional online integrations. This switch only enables the explicitly requested Solana Devnet wallet adapter flow.</p>
+    </div>
+    <label className="flex items-start gap-3 rounded-lg border border-slate-800 bg-slate-950 p-3 text-sm text-slate-200">
+      <input type="checkbox" className="mt-1 h-4 w-4 accent-cyan-400" checked={runtime.onlineIntegrationsEnabled}
+        disabled={!runtime.native} onChange={(event) => native?.setOnlineIntegrationsEnabled(event.target.checked)} />
+      <span>Allow optional online integrations
+        <span className="mt-1 block text-xs leading-relaxed text-slate-400">{onlineDescription}</span>
+      </span>
+    </label>
+    <button className={actionClass} disabled={!runtime.native} onClick={() => native?.openAndroidAppSettings()}>Open Android app permissions</button>
+    <button className={actionClass} onClick={() => setActiveTab('wallet')}>Open wallet tools</button>
+  </section>
+  <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+    <div>
+      <h3 className="text-sm font-semibold text-white">Permissions and device access</h3>
+      <p className="mt-1 text-xs leading-relaxed text-slate-400">Android asks for each permission when you first use the feature that needs it. A denied permission leaves unrelated local features available.</p>
+    </div>
+    <div className="grid gap-2 sm:grid-cols-2">
+      <div className="rounded-lg border border-slate-800 bg-slate-950 p-3"><div className="text-xs font-semibold text-slate-200">Bluetooth and nearby devices</div><p className="mt-1 text-xs text-slate-400">Needed for BLE discovery and nearby Wi-Fi transports. Start mesh setup to trigger the Android permission prompt.</p></div>
+      <div className="rounded-lg border border-slate-800 bg-slate-950 p-3"><div className="text-xs font-semibold text-slate-200">Microphone</div><p className="mt-1 text-xs text-slate-400">Requested only when recording a voice note or joining a live voice call.</p></div>
+      <div className="rounded-lg border border-slate-800 bg-slate-950 p-3"><div className="text-xs font-semibold text-slate-200">Camera</div><p className="mt-1 text-xs text-slate-400">Used only by video-call features when that flow is available.</p></div>
+      <div className="rounded-lg border border-slate-800 bg-slate-950 p-3"><div className="text-xs font-semibold text-slate-200">Files</div><p className="mt-1 text-xs text-slate-400">Android's system file picker is used when you choose content to send or publish.</p></div>
+    </div>
+    <button className={actionClass} onClick={() => setActiveTab('network')}>Open network setup and permissions</button>
+  </section>
+  <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+    <div>
+      <h3 className="text-sm font-semibold text-white">Crash and startup diagnostics</h3>
+      <p className="mt-1 text-xs leading-relaxed text-slate-400">The app stores the most recent uncaught crash report locally. It is not uploaded automatically. Load it after a restart, then copy it only when you choose to share it for troubleshooting.</p>
+    </div>
+    <div className="flex flex-wrap gap-2">
+      <button className={actionClass} disabled={!runtime.native} onClick={() => {
+        const report = native?.getLastCrashReport() || '';
+        setLastCrashReport(report || 'No previous crash report is stored on this device.');
+      }}>Load last crash report</button>
+      <button className={actionClass} disabled={!runtime.native || !lastCrashReport || lastCrashReport.startsWith('No previous')} onClick={() => {
+        const copied = native?.copyLastCrashReport() === true;
+        setLastEvent(copied ? 'Crash report copied to clipboard' : 'No crash report could be copied');
+      }}>Copy report</button>
+      <button className={actionClass} disabled={!runtime.native || !lastCrashReport || lastCrashReport.startsWith('No previous')} onClick={() => {
+        const cleared = native?.clearLastCrashReport() === true;
+        if (cleared) setLastCrashReport('Crash report cleared.');
+        setLastEvent(cleared ? 'Crash report cleared from this device' : 'Could not clear crash report');
+      }}>Clear report</button>
+    </div>
+    <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-800 bg-slate-950 p-3 text-[11px] leading-relaxed text-slate-300">{lastCrashReport || 'No report loaded yet. Use “Load last crash report” after the app has restarted.'}</pre>
+  </section>
+  <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+    <h3 className="text-sm font-semibold text-white">About this build</h3>
+    <p className="text-xs leading-relaxed text-slate-400">MeshNet uses an offline-first local dashboard. The interface language remains English. Experimental wallet vouchers are local test records, not real money or a guaranteed global balance.</p>
+    <p className="text-xs text-slate-500">Platform: {runtime.platform || 'Unknown'} · Runtime: {runtime.native ? 'Android bridge connected' : 'Browser preview'}</p>
+  </section>
+</div>
 
 <div hidden={activeTab !== 'network'}>
       <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
@@ -1644,14 +1725,8 @@ export default function PhoneWorkspace() {
 
 <div hidden={activeTab !== 'wallet'}>
       <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
-        <div className="flex items-center gap-2 text-sm font-semibold text-white"><Settings2 className="h-4 w-4 text-cyan-400" /> Online integrations</div>
-        <label className="flex items-start gap-3 text-sm text-slate-200">
-          <input type="checkbox" className="mt-1 h-4 w-4 accent-cyan-400" checked={runtime.onlineIntegrationsEnabled}
-            disabled={!runtime.native} onChange={(event) => native?.setOnlineIntegrationsEnabled(event.target.checked)} />
-          <span>Allow optional online integrations
-            <span className="mt-1 block text-xs leading-relaxed text-slate-400">{onlineDescription}</span>
-          </span>
-        </label>
+        <div className="flex items-center gap-2 text-sm font-semibold text-white"><Settings2 className="h-4 w-4 text-cyan-400" /> Wallet connection</div>
+        <p className="text-xs leading-relaxed text-slate-400">Configure optional online access under Settings. Wallet authorization and native SOL transfers are limited to Solana Devnet.</p>
         <div className="flex flex-wrap gap-2">
           <button className={actionClass} disabled={!runtime.native || !runtime.onlineIntegrationsEnabled || runtime.walletBusy}
             onClick={() => native?.connectWallet()}><Wallet className="h-4 w-4" /> Connect Solana Devnet wallet</button>
