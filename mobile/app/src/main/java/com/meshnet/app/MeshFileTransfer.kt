@@ -301,14 +301,13 @@ class MeshFileTransfer(
     }
 
     private fun receiveManifest(fields: List<String>, origin: String?): Boolean {
-        val report: (String) -> Unit = { message -> reportEvent(message, privateFileId != null) }
-
         val privateFileId = when {
             fields.size == 6 -> null
             fields.size == 8 && fields[6] == "E2EE" -> fields[7]
             else -> return true
         }
         if (privateFileId != null && !privateFileId.matches(Regex("[a-f0-9]{64}"))) return true
+        val report: (String) -> Unit = { message -> reportEvent(message, privateFileId != null) }
         val id = fields[1]
         if (!validTransferId(id)) return true
         val cancellationMarker = File(root, "$id.cancelled")
@@ -469,8 +468,6 @@ class MeshFileTransfer(
     }
 
     private fun receiveChunk(fields: List<String>, origin: String?): Boolean {
-        val report: (String) -> Unit = { message -> reportEvent(message, state.privateFileId != null) }
-
         if (fields.size != 5) return true
         val id = fields[1]
         if (!validTransferId(id)) return true
@@ -480,6 +477,7 @@ class MeshFileTransfer(
             Base64.decode(fields[4], Base64.URL_SAFE or Base64.NO_WRAP)
         } catch (_: Exception) { return true }
         val state = incoming[id] ?: return true
+        val report: (String) -> Unit = { message -> reportEvent(message, state.privateFileId != null) }
         if (state.sourceNodeId != origin) return true
         if (!isAuthorizedTransfer(origin, state.digest, "DOWNLOAD", state.privateFileId)) {
             incoming.remove(id, state)
@@ -1080,11 +1078,9 @@ class MeshFileTransfer(
     /** Flushes checkpointed receiver state and closes open file descriptors when the mesh stops. */
     @Synchronized
     fun close() {
-        val report: (String) -> Unit = { message -> reportEvent(message, state.privateFileId != null) }
-
         incoming.values.toList().forEach { state ->
             runCatching { checkpoint(state) }
-                .onFailure { report("Final file checkpoint failed: ${it.message}") }
+                .onFailure { reportEvent("Final file checkpoint failed: ${it.message}", privateContent = state.privateFileId != null) }
             closeHandle(state)
         }
         incoming.clear()
