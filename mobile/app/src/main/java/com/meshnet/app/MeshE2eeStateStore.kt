@@ -10,8 +10,11 @@ import org.json.JSONObject
  */
 internal class MeshE2eeStateStore(context: Context) {
     private val vault = MeshE2eeVault(context)
+    private val lifecyclePreferences = context.applicationContext
+        .getSharedPreferences(LIFECYCLE_PREFERENCES, Context.MODE_PRIVATE)
 
     fun read(recordId: String): String? = synchronized(PROCESS_LOCK) {
+        if (lifecyclePreferences.getBoolean(KEY_FORGOTTEN, false)) return@synchronized null
         snapshot().optString(recordId, null)
     }
 
@@ -19,13 +22,32 @@ internal class MeshE2eeStateStore(context: Context) {
 
     fun delete(recordId: String) = writeBatch(emptyMap(), setOf(recordId))
 
-    /** Remove every E2EE account, ratchet, Megolm key, cursor, inbox and encrypted outbox record. */
+    /**
+     * Permanently fences stale/background coordinators before deleting all encrypted state.
+     * The fence is released only by a new explicit E2EE opt-in. Every read/write uses the same
+     * process lock, so a write already in progress completes before deletion and any later write
+     * from an old executor is rejected instead of resurrecting forgotten key material.
+     */
     fun clearAll() = synchronized(PROCESS_LOCK) {
+        check(lifecyclePreferences.edit().putBoolean(KEY_FORGOTTEN, true).commit()) {
+            "Could not persist the E2EE state-removal fence"
+        }
         vault.clearAll()
         Unit
     }
 
+    /** Called only after a new explicit group-E2EE opt-in, never by passive service startup. */
+    fun activateAfterExplicitOptIn() = synchronized(PROCESS_LOCK) {
+        check(lifecyclePreferences.edit().remove(KEY_FORGOTTEN).commit()) {
+            "Could not activate E2EE state after explicit opt-in"
+        }
+        Unit
+    }
+
     fun writeBatch(values: Map<String, String>, removals: Set<String> = emptySet()) = synchronized(PROCESS_LOCK) {
+        check(!lifecyclePreferences.getBoolean(KEY_FORGOTTEN, false)) {
+            "E2EE state was explicitly forgotten; enable group E2EE again before writing new keys"
+        }
         require(values.keys.all(::validRecordId) && removals.all(::validRecordId))
         val next = JSONObject(snapshot().toString())
         removals.forEach { next.remove(it) }
@@ -44,6 +66,8 @@ internal class MeshE2eeStateStore(context: Context) {
         value.matches(Regex("[A-Za-z0-9_.:-]{1,180}"))
 
     private companion object {
+        const val LIFECYCLE_PREFERENCES = "meshnet-e2ee-vault-lifecycle-v1"
+        const val KEY_FORGOTTEN = "explicitly_forgotten"
         const val STATE_RECORD = "meshnet-cryptographic-state-v1"
         const val MAX_STATE_BYTES = 7 * 1024 * 1024
         val PROCESS_LOCK = Any()
