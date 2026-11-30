@@ -34,7 +34,9 @@ internal class MeshRouter(
     /** Additional app-level authorization after encryption and the origin device signature verify. */
     private val authorizeInboundFrame: (MeshFrame, String, String?) -> Boolean = { _, _, _ -> true },
     /** Receives authenticated app-control payloads with the physical ingress peer for route learning. */
-    private val onAuthenticatedControlPayload: (String, String, String?) -> Boolean = { _, _, _ -> false }
+    private val onAuthenticatedControlPayload: (String, String, String?) -> Boolean = { _, _, _ -> false },
+    /** Private user-message content is kept separate from operational events and notifications. */
+    private val onPrivateMessage: (String) -> Unit = onMessage
 ) {
     private val seen = LinkedHashSet<String>()
     private val displayed = LinkedHashSet<String>()
@@ -209,7 +211,7 @@ internal class MeshRouter(
 
         val handled = onFramePayload(frame.origin, plaintext) || onPayload(plaintext)
         if (!handled && displayed.add(frame.id)) {
-            onMessage("${frame.origin}: $plaintext (hops: ${frame.hops.size - 1})")
+            onPrivateMessage("${frame.origin}: $plaintext (hops: ${frame.hops.size - 1})")
             trim(displayed)
         } else {
             remember(displayed, frame.id)
