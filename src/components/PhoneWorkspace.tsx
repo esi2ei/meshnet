@@ -647,23 +647,6 @@ export default function PhoneWorkspace() {
           </button>
           <p className="text-xs leading-relaxed text-slate-400">{runtime.globalBridgeStatus.detail} · {runtime.globalBridgeStatus.pendingCount} pending</p>
         </div>
-        {runtime.e2eeInbox.length > 0 && (
-          <div className="space-y-2 border-t border-slate-800 pt-3">
-            <div className="text-xs font-semibold text-white">Decrypted inbox ({runtime.e2eeInbox.length})</div>
-            {runtime.e2eeInbox.map((item) => (
-              <div key={item.sequence} className="rounded-lg border border-slate-800 bg-slate-950 p-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-xs text-cyan-200">{item.type} · {item.senderDeviceId?.slice(0, 12) || 'group event'} · #{item.sequence}</div>
-                    <p className="mt-1 whitespace-pre-wrap break-words text-xs text-slate-100">{item.plaintext || 'Encrypted group control event'}</p>
-                  </div>
-                  <button type="button" className="shrink-0 rounded-lg border border-slate-700 px-2 py-1 text-xs text-slate-300" onClick={() => { native?.acknowledgeE2eeInboxEvent(item.sequence); refresh(); }}>Acknowledge</button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
       <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-white"><Users className="h-4 w-4 text-cyan-400" /> Signed group governance journal</div>
         <p className="text-xs leading-relaxed text-slate-400">Proposals, votes, reports, appeals, arbitration signals and endorsements are signed by the device key, sent through the authenticated group overlay and stored in the group-scoped encrypted journal. Rebroadcast is best-effort; the journal does not yet have per-member delivery acknowledgements.</p>
@@ -1283,6 +1266,31 @@ export default function PhoneWorkspace() {
           }}>Queue encrypted message</button>
         </div>
       </div>
+      <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white">Received encrypted messages</h3>
+          <span className="rounded-full border border-slate-700 px-2 py-1 text-xs text-slate-300">{runtime.e2eeInbox.length} unread / unacknowledged</span>
+        </div>
+        <p className="text-xs leading-relaxed text-slate-400">Messages and control events decrypted on this device appear here. Acknowledging an item records that this device has processed it; it does not mean every group member has received it.</p>
+        {runtime.e2eeInbox.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-slate-700 bg-slate-950 p-3 text-center text-xs text-slate-400">No decrypted messages are waiting on this device.</p>
+        ) : (
+          <div className="space-y-2">
+            {runtime.e2eeInbox.map((item) => (
+              <div key={item.sequence} className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs text-cyan-200">{item.type} · {item.senderDeviceId?.slice(0, 12) || 'group event'} · #{item.sequence}</div>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-100">{item.plaintext || 'Encrypted group control event'}</p>
+                  </div>
+                  <button type="button" className="shrink-0 rounded-lg border border-slate-700 px-2 py-1 text-xs text-slate-300" onClick={() => { native?.acknowledgeE2eeInboxEvent(item.sequence); refresh(); }}>Acknowledge</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       {runtime.e2eeStatus.enabled && runtime.e2eeOwnedMessages.length > 0 && (
         <section className="mt-2 space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
           <div className="text-xs font-semibold text-white">Your E2EE messages · author controls</div>
