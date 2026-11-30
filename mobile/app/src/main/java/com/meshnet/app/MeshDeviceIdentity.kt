@@ -148,15 +148,25 @@ internal class MeshDeviceIdentity private constructor(
         }
 
         /**
-         * These stores are created only after the device identity has been loaded by the
-         * mesh startup path. Their presence therefore identifies legacy installations that
-         * predate the explicit identity marker but already have signed identity-bound data.
+         * Detect durable state that may be bound to a previous device key. Membership and
+         * legacy delivery stores are identified by their file presence; the outbox is
+         * inspected for actual rows because its empty schema may be created before identity
+         * loading during normal service startup.
          */
-        private fun hasPersistedIdentityRecords(context: Context): Boolean =
-            listOf(
-                "meshnet-group-membership.db",
-                "meshnet-group-delivery.db"
-            ).any { databaseName -> context.getDatabasePath(databaseName).exists() }
+        private fun hasPersistedIdentityRecords(context: Context): Boolean {
+            if (listOf(
+                    "meshnet-group-membership.db",
+                    "meshnet-group-delivery.db"
+                ).any { databaseName -> context.getDatabasePath(databaseName).exists() }) {
+                return true
+            }
+
+            // MeshQueueStore owns the legacy SQLite schema and performs a separate
+            // read-only inspection with a non-destructive corruption handler.
+            return runCatching {
+                MeshQueueStore.hasPersistedIdentityEvidence(context)
+            }.getOrDefault(true)
+        }
 
         fun generateEphemeral(): MeshDeviceIdentity {
             val generator = KeyPairGenerator.getInstance("EC")

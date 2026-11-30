@@ -8,6 +8,7 @@ public class MeshQueueStore {
     public MeshQueueStore(Context context) {}
     public void close() {}
     public void clearAll() {}
+    public static boolean hasPersistedIdentityEvidence(Context context) { return false; }
     public SQLiteDatabase getWritableDatabase() { return new SQLiteDatabase(); }
     public SQLiteDatabase getReadableDatabase() { return new SQLiteDatabase(); }
     public byte[] readRoadmapBlob(String namespace, String key) { return null; }

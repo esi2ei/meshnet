@@ -81,6 +81,32 @@ class MeshSecretStoreTest {
     }
 
     @Test
+    fun saveDoesNotReplaceExistingCiphertextAfterKeystoreKeyLoss() {
+        val original = "meshnet-test-passphrase-with-more-than-24-chars"
+        store.save(original)
+        val originalCiphertext = preferences.getString("ciphertext", null)
+        val originalIv = preferences.getString("iv", null)
+        val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        keyStore.deleteEntry("meshnet-group-passphrase-v1")
+
+        var rejected = false
+        try {
+            store.save("meshnet-replacement-passphrase-with-more-than-24-chars")
+        } catch (_: IllegalStateException) {
+            rejected = true
+        }
+
+        assertTrue("Saving must fail closed when encrypted credentials outlive their key", rejected)
+        assertEquals(originalCiphertext, preferences.getString("ciphertext", null))
+        assertEquals(originalIv, preferences.getString("iv", null))
+        assertFalse(
+            "A replacement key must not be generated over unrecoverable encrypted credentials",
+            java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .containsAlias("meshnet-group-passphrase-v1")
+        )
+    }
+
+    @Test
     fun doesNotSilentlyGenerateAReplacementKeyWhenSavedCredentialKeyIsMissing() {
         store.save("meshnet-test-passphrase-with-more-than-24-chars")
         val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

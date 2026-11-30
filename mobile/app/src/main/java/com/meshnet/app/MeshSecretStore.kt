@@ -56,6 +56,11 @@ class MeshSecretStore(context: Context) {
     private fun getOrCreateKey(): SecretKey {
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        if (preferences.getString(KEY_CIPHERTEXT, null) != null) {
+            throw IllegalStateException(
+                "Saved group credential exists but its Keystore key is missing; refusing to replace encrypted state"
+            )
+        }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(

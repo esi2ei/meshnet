@@ -1,7 +1,7 @@
 # MeshNet — unfinished roadmap work only
 
 **Reconciled:** 2026-11-30  
-**Source baseline:** `main` at `cd62d608b3773513825c032525975dd2ff79e3eb` (five documentation/source reconciliation commits after PR #51). The following cleanup commit changes documentation only.  
+**Source baseline:** `main` at `9e963fcc4782936694f40e4f3a82db1f36337ad2` (PR #52 merged). This branch adds the persistence inventory and focused identity-recovery hardening; it does not replace physical-device or independent-review evidence.  
 **Rule:** This file is the active execution queue. Completed implementation tasks and superseded duplicate modules are intentionally omitted. Historical implementation evidence remains in `ROADMAP_AUDIT.md`, `meshnet-roadmap-integration-audit-v27.md`, and `ROADMAP_MODULE_INTEGRATION_DECISIONS.md`. The populated scaffold is retained because it contains source, tests, specifications and external-evidence forms—not merely completed-task notes.
 
 ## P0 — security and messaging acceptance
@@ -32,6 +32,7 @@
 
 ### DATA-01 — private files and durable storage
 - Run Android SQLite/Keystore instrumentation for corruption, backup/restore, key loss, migration, revocation retry/ACK and recipient-grant supersession.
+- Keep the source-backed storage inventory current: [`docs/PERSISTENCE_INVENTORY.md`](docs/PERSISTENCE_INVENTORY.md). It documents active owners and encryption boundaries but does not close the encryption/migration acceptance gates.
 - Document and test the irreducible downloaded-copy boundary: revocation cannot erase plaintext already copied by a recipient.
 - Complete independent security review of the private-file authorization, key-wrapping and storage lifecycle.
 

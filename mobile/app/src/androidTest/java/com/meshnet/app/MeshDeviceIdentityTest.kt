@@ -2,6 +2,7 @@ package com.meshnet.app
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -115,6 +116,28 @@ class MeshDeviceIdentityTest {
     }
 
 
+    @Test fun emptyPrecreatedOutboxDoesNotBlockFirstIdentityEnrollment() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        clearStoredIdentityForTest(context)
+        try {
+            // MeshForegroundService constructs MeshQueueStore before the first identity lookup.
+            val queue = MeshQueueStore(context)
+            queue.writableDatabase
+            queue.close()
+            assertTrue(context.getDatabasePath("meshnet-outbox.db").exists())
+
+            val identity = MeshDeviceIdentity.loadOrCreate(context)
+            assertTrue(identity.nodeId.isNotBlank())
+            val preferences = context.getSharedPreferences(
+                "meshnet-device-identity-state", Context.MODE_PRIVATE
+            )
+            assertTrue(preferences.getBoolean("identity_initialized", false))
+            assertEquals(identity.nodeId, preferences.getString("node_id", null))
+        } finally {
+            clearStoredIdentityForTest(context)
+        }
+    }
+
     @Test fun loadOrCreateRefusesToReplaceAnInitializedIdentityAfterKeystoreKeyLoss() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         clearStoredIdentityForTest(context)
@@ -178,6 +201,73 @@ class MeshDeviceIdentityTest {
         }
     }
 
+    @Test fun legacyOutboxRecordsPreventSilentIdentityReplacementWithoutNewMarker() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        clearStoredIdentityForTest(context)
+        try {
+            val legacyIdentity = MeshDeviceIdentity.generateEphemeral()
+            val unsigned = MeshFrame(
+                origin = legacyIdentity.nodeId,
+                ttl = MeshFrame.MAX_TTL,
+                hops = listOf(legacyIdentity.nodeId),
+                nonce = "legacy_nonce",
+                ciphertext = "legacy_ciphertext",
+                id = "legacy_outbox_identity_01"
+            )
+            val signed = legacyIdentity.sign(legacyIdentity.prepare(unsigned, "queued legacy message"))
+            val queue = MeshQueueStore(context)
+            assertTrue("The legacy outbox fixture must contain a durable signed frame", queue.enqueue(signed.encode()))
+            queue.close()
+
+            val preferences = context.getSharedPreferences(
+                "meshnet-device-identity-state", Context.MODE_PRIVATE
+            )
+            assertFalse(preferences.getBoolean("identity_initialized", false))
+            assertTrue(context.getDatabasePath("meshnet-outbox.db").exists())
+
+            val failure = runCatching { MeshDeviceIdentity.loadOrCreate(context) }.exceptionOrNull()
+            assertTrue(
+                "Legacy signed outbox records must prevent silent identity replacement",
+                failure is IllegalStateException
+            )
+            assertFalse(
+                "A replacement key must not be generated while legacy outbox data remains",
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                    .containsAlias("meshnet-device-identity-p256-v1")
+            )
+        } finally {
+            clearStoredIdentityForTest(context)
+        }
+    }
+
+    @Test fun corruptLegacyOutboxEvidenceIsPreservedAndBlocksIdentityReplacement() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        clearStoredIdentityForTest(context)
+        try {
+            val outboxFile = context.getDatabasePath("meshnet-outbox.db")
+            val corruptBytes = "not-a-sqlite-database".toByteArray(Charsets.UTF_8)
+            outboxFile.writeBytes(corruptBytes)
+
+            val failure = runCatching { MeshDeviceIdentity.loadOrCreate(context) }.exceptionOrNull()
+            assertTrue(
+                "An unreadable legacy outbox must fail closed instead of creating a new identity",
+                failure is IllegalStateException
+            )
+            assertArrayEquals(
+                "Identity inspection must preserve the original corrupt database for recovery",
+                corruptBytes,
+                outboxFile.readBytes()
+            )
+            assertFalse(
+                "A replacement key must not be generated when legacy database evidence is unreadable",
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                    .containsAlias("meshnet-device-identity-p256-v1")
+            )
+        } finally {
+            clearStoredIdentityForTest(context)
+        }
+    }
+
     @Test fun existingLegacyKeystoreIdentityIsReusedAndItsFingerprintIsRecorded() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         clearStoredIdentityForTest(context)
@@ -210,6 +300,7 @@ class MeshDeviceIdentityTest {
             .edit().clear().commit()
         context.deleteDatabase("meshnet-group-membership.db")
         context.deleteDatabase("meshnet-group-delivery.db")
+        context.deleteDatabase("meshnet-outbox.db")
     }
 
 

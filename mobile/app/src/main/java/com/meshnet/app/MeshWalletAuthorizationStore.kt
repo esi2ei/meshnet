@@ -66,6 +66,11 @@ class MeshWalletAuthorizationStore(context: Context) {
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        if (preferences.getString(KEY_CIPHERTEXT, null) != null) {
+            throw IllegalStateException(
+                "Saved wallet authorization exists but its Keystore key is missing; reconnect the wallet instead of replacing encrypted state"
+            )
+        }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         generator.init(
             KeyGenParameterSpec.Builder(

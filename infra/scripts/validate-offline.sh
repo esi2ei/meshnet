@@ -3,6 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 python3 -m unittest discover -s infra/tests -p 'test_*.py' -v
+python3 tools/verify_ci_action_pinning.py
 python3 -m py_compile infra/control-plane/server.py infra/control-plane/db.py infra/gateway/gateway.py infra/solana/settlement_indexer.py
 python3 tools/verify_ui_feature_coverage.py
 python3 tools/verify_live_feature_wiring.py
