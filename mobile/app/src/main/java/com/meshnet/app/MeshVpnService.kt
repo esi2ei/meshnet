@@ -58,6 +58,7 @@ internal object MeshVpnPacketAdmission {
             val result = runCatching { trySend() }.getOrDefault(MeshIpPacketSendResult.REJECTED)
             when (result) {
                 MeshIpPacketSendResult.ACCEPTED -> return true
+                MeshIpPacketSendResult.CANCELLED -> return false
                 MeshIpPacketSendResult.REJECTED -> {
                     if (isActive()) onDrop()
                     return false
@@ -393,14 +394,21 @@ class MeshVpnService : VpnService() {
         )
         try {
             while (running.get()) {
+                // Capture the active group router before blocking on the TUN read. A packet
+                // read during a group switch must not be retried through the next group's router.
+                val admissionSession = service.createIpPacketAdmissionSession()
                 val count = stream.read(buffer)
                 if (count < 0) break
                 if (count == 0) continue
+                if (admissionSession == null) {
+                    dropReporter.recordDrop()
+                    continue
+                }
                 val packet = buffer.copyOf(count)
                 MeshVpnPacketAdmission.submit(
-                    trySend = { service.sendIpPacketResult(packet) },
+                    trySend = { admissionSession.send(packet) },
                     awaitCapacity = { timeoutMillis, shouldContinue ->
-                        service.awaitIpPacketQueueCapacity(timeoutMillis, shouldContinue)
+                        admissionSession.awaitCapacity(timeoutMillis, shouldContinue)
                     },
                     isActive = { running.get() },
                     nowMillis = SystemClock::elapsedRealtime,
