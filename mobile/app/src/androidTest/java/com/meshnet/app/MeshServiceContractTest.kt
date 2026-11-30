@@ -203,12 +203,29 @@ class MeshServiceContractTest {
 
         val notificationText = MeshServiceNotificationText.forEvent(
             event,
-            containsPrivateContent = true
+            containsPrivateContent = true,
+            privateGroupMessage = true
         )
 
         assertEquals(MeshServiceNotificationText.PRIVATE_GROUP_MESSAGE, notificationText)
         assertFalse(notificationText.contains(senderId))
         assertFalse(notificationText.contains(plaintext))
+    }
+
+    @Test
+    fun privateGroupFileNotificationDoesNotExposeFilenameOrRecipient() {
+        val recipientId = "device-recipient-secret"
+        val filename = "confidential-merger-acquisition.pdf"
+        val event = "Received owner-signed private-file grant for $filename from $recipientId"
+
+        val notificationText = MeshServiceNotificationText.forEvent(
+            event,
+            containsPrivateContent = true
+        )
+
+        assertEquals(MeshServiceNotificationText.PRIVATE_GROUP_ACTIVITY, notificationText)
+        assertFalse(notificationText.contains(recipientId))
+        assertFalse(notificationText.contains(filename))
     }
 
     @Test
