@@ -662,7 +662,8 @@ class MeshIpPacketRouterTest {
                 waits++
                 assertEquals(16_000L, remaining)
                 now += 25L
-                keepWaiting()
+                if (keepWaiting()) MeshIpPacketQueueWaitResult.AVAILABLE
+                else MeshIpPacketQueueWaitResult.CANCELLED
             },
             isActive = { true },
             nowMillis = { now },
@@ -680,7 +681,10 @@ class MeshIpPacketRouterTest {
         var drops = 0
         val accepted = MeshVpnPacketAdmission.submit(
             trySend = { MeshIpPacketSendResult.REJECTED },
-            awaitCapacity = { _, _ -> waits++; true },
+            awaitCapacity = { _, _ ->
+                waits++
+                MeshIpPacketQueueWaitResult.AVAILABLE
+            },
             isActive = { true },
             nowMillis = { 1_000L },
             timeoutMillis = 16_000L,
@@ -695,7 +699,7 @@ class MeshIpPacketRouterTest {
         var drops = 0
         val accepted = MeshVpnPacketAdmission.submit(
             trySend = { MeshIpPacketSendResult.QUEUE_FULL },
-            awaitCapacity = { _, _ -> false },
+            awaitCapacity = { _, _ -> MeshIpPacketQueueWaitResult.TIMED_OUT },
             isActive = { true },
             nowMillis = { 1_000L },
             timeoutMillis = 16_000L,
@@ -712,7 +716,8 @@ class MeshIpPacketRouterTest {
             trySend = { MeshIpPacketSendResult.QUEUE_FULL },
             awaitCapacity = { _, keepWaiting ->
                 active = false
-                keepWaiting()
+                if (keepWaiting()) MeshIpPacketQueueWaitResult.AVAILABLE
+                else MeshIpPacketQueueWaitResult.CANCELLED
             },
             isActive = { active },
             nowMillis = { 1_000L },
@@ -729,12 +734,12 @@ class MeshIpPacketRouterTest {
         var drops = 0
         val accepted = MeshVpnPacketAdmission.submit(
             trySend = { MeshIpPacketSendResult.QUEUE_FULL },
-            awaitCapacity = { _, shouldContinue ->
-                // Model a group switch: the overlay is detached before asynchronous VPN cleanup.
+            awaitCapacity = { _, _ ->
+                // Model group switch: the old router detaches before VPN cleanup completes.
                 overlayActive = false
-                shouldContinue()
+                MeshIpPacketQueueWaitResult.CANCELLED
             },
-            isActive = { vpnRunning && overlayActive },
+            isActive = { vpnRunning },
             nowMillis = { 1_000L },
             timeoutMillis = 16_000L,
             onDrop = { drops++ }
