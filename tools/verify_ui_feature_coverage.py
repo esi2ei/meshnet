@@ -76,6 +76,8 @@ if not adaptive_icon.is_file() or "<adaptive-icon" not in adaptive_icon.read_tex
 styles = (ROOT / "src/index.css").read_text(encoding="utf-8")
 if not re.search(r"\.meshnet-control\s+:is\(button, input, select, textarea\)\s*\{[^}]*min-height:\s*48px", styles, re.S):
     fail("Dashboard interactive controls must retain 48 px minimum targets")
+if not re.search(r"\.meshnet-control\s+summary\s*\{[^}]*min-height:\s*48px", styles, re.S):
+    fail("Dashboard disclosure summaries must retain 48 px minimum touch targets")
 
 
 # Keep the everyday journey visible without removing advanced controls.
