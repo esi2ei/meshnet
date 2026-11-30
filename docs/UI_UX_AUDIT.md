@@ -173,3 +173,9 @@ A device logcat is needed to identify the original force-close stack trace with 
 - The complete API 36 emulator instrumentation suite finished **443/443 tests, with 0 skipped and 0 failed**. This includes the new launcher/settings/Back-path instrumentation in this branch.
 
 This is emulator CI evidence for the unmerged Draft branch. It does not replace a real-phone launch/recovery check, permission and TalkBack walkthrough, BLE/GATT or Wi-Fi Aware/Direct interoperability, OEM background/process-death testing, or the unavailable crash stack trace from the originally affected device. No physical-device acceptance is claimed.
+
+### E2EE Forget/queued-opt-in race follow-up
+
+- The Android service now owns one synchronized E2EE coordinator instance. The explicit opt-in path captures that coordinator (and its lifecycle generation) before submitting asynchronous enrollment work, rather than constructing it later inside the executor task.
+- Credential Forget waits on the same coordinator lock before removing the encrypted vault and detaching the coordinator. A delayed opt-in task from the prior generation therefore remains fenced and cannot reactivate a new vault after Forget.
+- The durable lifecycle-generation fence remains the final fail-closed boundary for stale writes. This is source-level lifecycle protection; device-level process-death, Keystore invalidation and real multi-device interoperability still require the documented Android/device acceptance matrix.
