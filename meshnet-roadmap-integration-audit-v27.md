@@ -91,3 +91,12 @@ Important boundaries remain: root registration is not proof of physical-human un
 
 **Current validation:** the latest source additions include retry/idempotency and expired-capacity renewal tests. Exact-head CI is running on the current Draft PR; do not infer Android instrumentation success from the earlier source revision whose Android job was cancelled. Production deployment, physical-device testing, external legal/security/financial authority and audits remain acceptance gates.
 
+## Post-v27 mainline delta — PR #60 (2026-11-30)
+
+PR #60 was squash-merged into `main` as `6555b75f213d5664967b3720fe354d83b1734119` after a clean rebase on the then-current main. Its candidate head was `f8835b7aef135fb46b22aba2162d3e201b887867`; the change touched 24 files across Android Kotlin, React UI, instrumentation tests, source verifiers and the UI/UX audit. The module-disposition counts above have **not** been re-scored by this merge and must not be interpreted as product-completion percentages.
+
+The merge adds bounded WebView renderer/load recovery; eight-destination responsive Settings and OS permission navigation; native/browser runtime-status contract checks; truthful local wallet-handoff feedback; lazy native-store initialization after foreground promotion; group-credential transition rollback; E2EE vault generation fencing and stale-coordinator rejection; and replay-marker persistence before fresh v6 ACK/relay. The existing offline-first queue remains the durable transport path. Optional online integrations, group E2EE and experimental v7 delivery remain gated/opt-in.
+
+**Exact-head verification:** MeshNet CI #577 passed Node 22 dependency installation, TypeScript typecheck and Vite production build; offline infrastructure/security/roadmap validation; Android debug APK assembly, signature/checksum verification and the API 36 `:app:connectedDebugAndroidTest` task. Native E2EE #257 passed 6 Rust tests and Android native-library/ABI checks. These results update the previous pending/cancelled validation note above for this exact candidate only.
+
+**Still unverified:** physical-phone launcher/WebView recovery, permission and TalkBack/visual walkthrough, BLE/GATT and Wi-Fi Aware/Direct multi-device interoperability, OEM background/process-death behavior, MWA wallet approval and actual Devnet confirmation, and independent cryptographic review. The original force-close stack trace was not available. No hardware, production, or audit acceptance is claimed.

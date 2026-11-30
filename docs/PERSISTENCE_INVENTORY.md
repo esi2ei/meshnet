@@ -1,7 +1,7 @@
 # MeshNet persistence inventory
 
 **Reviewed:** 2026-11-30  
-**Code baseline:** `main` at `db5c472decd73fe0dfe6e842010a58a296ae3972` (2026-11-30; includes PR #57's migration rollback instrumentation regressions).  
+**Code baseline:** `main` at `6555b75f213d5664967b3720fe354d83b1734119` (2026-11-30; includes PR #60's startup, receipt-ordering and E2EE vault lifecycle changes, plus PR #57's migration rollback regressions).  
 **Purpose:** record the actual production storage owners, transaction boundaries, encryption properties and recovery limits. This is an inventory, not a claim that DATA-01 is complete.
 
 ## Android backup policy
@@ -34,6 +34,14 @@
 - The quarantine query limit (50,000 rows per read) is not a storage cap. No age-based or count-based prune exists for outbox/replay-marker quarantine. These rows remain until a whole-store clear such as credential forgetting or a group transition.
 - V7 group-delivery snapshots/recipient/receipt evidence is kept in the same outbox database after the active message is retired. The ledger caps snapshots at 6,000, recipients at 250,000 and receipt events at 250,000; new writes fail closed when a cap is reached. No per-message export/prune flow is wired.
 - Do not introduce automatic deletion to solve growth. Define explicit owner-visible export/restore, terminal outcomes for departed/revoked/expired members, warnings, and deletion consent first; add capacity/recovery tests before implementation.
+
+## Runtime and lifecycle safeguards added in PR #60
+
+- Fresh inbound v6 frames now persist the replay marker before sending a receipt or relaying. If this durable write fails, the router withholds the receipt and returns a retryable failure. The payload callback is still invoked before the replay marker is committed, so handlers with side effects across other stores must remain idempotent; there is no cross-store transaction.
+- E2EE vault removal increments a persisted lifecycle generation and installs a forgotten-state fence before deleting the encrypted AtomicFile record/recovery copies and Android Keystore alias. Stale coordinators fail closed; only an explicit later E2EE opt-in may activate a new generation, and only after vault artifacts are confirmed absent.
+- The foreground service defers its outbox, secret, offline-wallet and library store initialization until an explicit mesh-start request has entered foreground. The explicit destructive Forget path initializes stores before cleanup. This changes startup ordering, not the at-rest encryption status of those stores.
+- Group credential replacement snapshots membership, commits the new credential before clearing old membership/outbox data, and attempts compensating rollback if a later step fails. Membership and outbox remain separate SQLite owners, so this is not a single cross-database atomic transaction; rollback failure is surfaced and the queue is cleared best-effort to avoid replay under a different key.
+- These safeguards have API 36 emulator instrumentation/source-verifier coverage in PR #60 exact-head CI. They do not prove power-loss behavior on physical devices, recovery after Keystore invalidation, or external multi-device interoperability.
 
 ## Current identity-loss guard
 

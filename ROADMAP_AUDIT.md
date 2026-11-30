@@ -2,8 +2,8 @@
 
 **Audited:** 2026-11-30  
 **Repository:** `esi2ei/meshnet`  
-**Baseline:** `main` at `db5c472decd73fe0dfe6e842010a58a296ae3972` (2026-11-30)  
-**Previous relevant merges:** PR #51 (`d423e462f782fdc7d02348a1321a9c3d0f5da412`) and test-only PR #57 (`db5c472decd73fe0dfe6e842010a58a296ae3972`).
+**Baseline:** `main` at `6555b75f213d5664967b3720fe354d83b1734119` (2026-11-30; squash-merged PR #60)  
+**Previous relevant merges:** PR #51 (`d423e462f782fdc7d02348a1321a9c3d0f5da412`), test-only PR #57 (`db5c472decd73fe0dfe6e842010a58a296ae3972`) and PR #60 (`6555b75f213d5664967b3720fe354d83b1734119`).
 
 ## Current source and evidence
 
@@ -23,6 +23,12 @@ PR #51 was merged; its exact-head CI evidence remains the earlier focused run (2
 - Native E2EE Rust Olm/Megolm tests: **6 passed, 0 failed**; Android native library build and both ABI artifact checks passed.
 
 The full emulator suite now has CI evidence at PR #57's exact head. Physical-device BLE/Wi-Fi/VPN behavior, production recovery and independent cryptographic review remain unverified.
+
+## PR #60 — Android startup, settings and lifecycle integration (2026-11-30)
+
+PR #60 was squash-merged as `6555b75f213d5664967b3720fe354d83b1734119`; its exact code head was `f8835b7aef135fb46b22aba2162d3e201b887867`. The 24-file change adds bounded local-WebView recovery, responsive Settings and permission navigation, native/browser runtime-status parity, truthful Devnet handoff feedback, lazy durable-store initialization after explicit foreground promotion, guarded group-credential rollback, E2EE vault-generation fencing on Forget, and durable replay-marker persistence before v6 receipt/relay. The offline-first outbox remains in place; group E2EE, optional online integrations and experimental v7 delivery remain opt-in.
+
+Exact-head MeshNet CI #577 passed Node 22 dependency installation/typecheck/production build, offline infrastructure/roadmap validation, Android debug APK build/signature/checksum and the API 36 `:app:connectedDebugAndroidTest` task. Native E2EE #257 passed Rust Olm/Megolm tests (6/6), Android native-library build and ABI verification. Review API returned no unresolved PR threads/comments. These results do not prove physical-phone startup/recovery, OEM behavior, BLE/GATT or Wi-Fi Aware/Direct interoperability, real wallet authorization/chain confirmation, accessibility review or independent cryptographic audit; those gates remain open.
 
 ## Remaining acceptance work
 

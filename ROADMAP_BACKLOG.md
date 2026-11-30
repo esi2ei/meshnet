@@ -1,7 +1,7 @@
 # MeshNet — unfinished roadmap work only
 
 **Reconciled:** 2026-11-30  
-**Source baseline:** `main` at `db5c472decd73fe0dfe6e842010a58a296ae3972` (2026-11-30; includes the test-only PR #57 migration-rollback regressions). PR #55 remains an unmerged Draft; its Android UX and bridge changes are not counted as mainline completion. Physical-device and independent-review evidence remains a separate requirement.  
+**Source baseline:** `main` at `6555b75f213d5664967b3720fe354d83b1734119` (2026-11-30; squash-merged PR #60). PR #60 integrates Android WebView recovery and Settings, safer foreground-service/store initialization, group-switch rollback, durable v6 receipt ordering and E2EE vault generation fencing. Exact implementation head `f8835b7aef135fb46b22aba2162d3e201b887867` passed MeshNet CI #577 (Node 22 typecheck/build, offline infrastructure/roadmap validation, Android APK signature/checksum and API 36 connected instrumentation task) and native E2EE #257 (Rust 6/6 plus Android native build/ABI checks). Physical-device and independent-review evidence remains a separate requirement.  
 **Rule:** This file is the active execution queue. Completed implementation tasks and superseded duplicate modules are intentionally omitted. Historical implementation evidence remains in `ROADMAP_AUDIT.md`, `meshnet-roadmap-integration-audit-v27.md`, and `ROADMAP_MODULE_INTEGRATION_DECISIONS.md`. The populated scaffold is retained because it contains source, tests, specifications and external-evidence forms—not merely completed-task notes.
 
 ## P0 — security and messaging acceptance
@@ -63,7 +63,7 @@
 
 ### QA-01 — reproducible offline build
 - Provision authentic Gradle wrapper JAR/distribution, Android SDK/build-tools and exact Gradle dependency cache on a trusted host.
-- `package-lock.json` (lockfile v3) is now committed from the exact `package.json` manifest after review of the CI-generated graph on Node 22.23.5/npm 10.9.9. It records 105 dependency entries: 99 external tarball resolutions point to `registry.npmjs.org`, and six nested optional packages are bundled inside Tailwind's WASM package. The generating run (CI run `46438318187`, PR #55 head `c776a6d7`) passed `npm ci`, TypeScript (`npm run lint`) and the Vite production build. The web job now keys its npm cache from this lockfile and installs only with `npm ci`; a fresh CI run on this branch is the acceptance gate.
+- `package-lock.json` (lockfile v3) is committed from the exact `package.json` manifest. The historical generation run (CI run `46438318187`, PR #55 head `c776a6d7`) passed `npm ci`, TypeScript and the Vite production build. The web job keys its npm cache from this lockfile and installs only with `npm ci`; the later PR #60 exact-head Node 22 job also passed dependency installation, typecheck and production build.
 - Provision the matching npm cache and prove installation in a clean network-isolated build. The lockfile pins the dependency graph but its tarballs still need a populated cache; do not claim offline installation until that test passes.
 - Provision Rust/Anchor toolchain, reviewed Cargo lockfile and matching registry/git cache.
 - Prove the documented offline build from a clean, network-isolated environment; do not fabricate binaries or lockfiles.
@@ -92,3 +92,5 @@ The following are implemented or intentionally superseded and must not be re-add
 ## Verification note
 
 PR #51's focused CI evidence remains historical (236 Android API 36 tests). Afterward, test-only PR #57 was merged into `main` as `db5c472decd73fe0dfe6e842010a58a296ae3972`. Exact-head CI for PR #57 passed Node 22 typecheck/Vite build, offline infrastructure and roadmap validation, Android APK assembly/signature/checksum, the full API 36 emulator instrumentation suite (435 passed, 0 failed, 0 skipped), Rust E2EE tests (6 passed), native library build and both ABI checks. This is emulator/CI evidence only; it does not close physical-device, production-service, legal, independent-audit or release gates. Re-run relevant checks whenever code changes.
+
+PR #60 was squash-merged into `main` as `6555b75f213d5664967b3720fe354d83b1734119` after exact-head checks on `f8835b7aef135fb46b22aba2162d3e201b887867`. MeshNet CI #577 passed Node 22 dependency installation/typecheck/production build, offline infrastructure and roadmap validation, Android debug APK signature/checksum and the API 36 connected instrumentation task. Native E2EE #257 passed Rust tests (6/6), Android native-library build and ABI verification. Physical-phone, OEM, BLE/Wi-Fi interoperability, MWA/Devnet confirmation, TalkBack/visual review and independent cryptographic review remain open.
