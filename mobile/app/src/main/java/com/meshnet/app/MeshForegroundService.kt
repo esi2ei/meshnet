@@ -2746,7 +2746,7 @@ class MeshForegroundService : Service() {
         // The revoke and its per-recipient acknowledgement obligation must be committed to
         // the encrypted group store before network dispatch; reconnect replay drains this queue.
         if (!access.enqueueRevocations(listOf(recipientNodeId to grant))) {
-            emit("Private-file revocation was not sent because its durable retry record could not be committed")
+            emit("Private-file revocation was not sent because its durable retry record could not be committed", containsPrivateContent = true)
             return false
         }
         return sendPrivateRevocationGrant(activeRouter, recipientNodeId, grant)
@@ -2779,23 +2779,23 @@ class MeshForegroundService : Service() {
         if (existing?.isPrivate == true && existing.ownerId == ownerId) {
             val access = privateFileAccessRuntime
             if (access == null) {
-                emit("Private content was not removed: durable revocation storage is unavailable")
+                emit("Private content was not removed: durable revocation storage is unavailable", containsPrivateContent = true)
                 return false
             }
             val revocations = access.revokeAllForFile(id)
             if (revocations == null) {
-                emit("Private content was not removed: at least one previous recipient could not be authenticated for revocation")
+                emit("Private content was not removed: at least one previous recipient could not be authenticated for revocation", containsPrivateContent = true)
                 return false
             }
             if (revocations.isNotEmpty() && !access.enqueueRevocations(revocations)) {
-                emit("Private content was not removed: signed revocations could not be committed to the encrypted durable queue")
+                emit("Private content was not removed: signed revocations could not be committed to the encrypted durable queue", containsPrivateContent = true)
                 return false
             }
             // Dispatch is best-effort; each record remains pending until that exact recipient
             // installs the signed revoked grant and returns an authenticated acknowledgement.
             retryPendingPrivateRevocations()
             if (revocations.isNotEmpty()) {
-                emit("Persisted ${revocations.size} signed private-file revocation(s); delivery remains pending until per-device ACKs arrive")
+                emit("Persisted ${revocations.size} signed private-file revocation(s); delivery remains pending until per-device ACKs arrive", containsPrivateContent = true)
             }
         }
         val removed = offlineLibrary.removeLocal(id, ownerId)
@@ -2806,7 +2806,7 @@ class MeshForegroundService : Service() {
                 "Removed local copy; versioned catalogue tombstone and durable private-grant revocations were retained"
             } else {
                 "Removed local copy; versioned catalogue tombstone and any private-grant revocations will replay when peers reconnect"
-            })
+            }, containsPrivateContent = existing?.isPrivate == true)
         }
         return removed
     }
@@ -2835,7 +2835,7 @@ class MeshForegroundService : Service() {
         deliveries.forEach { (recipientNodeId, grant) ->
             if (sendPrivateRevocationGrant(activeRouter, recipientNodeId, grant)) queued++
         }
-        if (queued > 0) emit("Replayed $queued pending signed private-file revocation delivery attempt(s); waiting for recipient ACKs")
+        if (queued > 0) emit("Replayed $queued pending signed private-file revocation delivery attempt(s); waiting for recipient ACKs", containsPrivateContent = true)
     }
 
     private fun ensureLocalNodeId(): String {
@@ -2916,7 +2916,7 @@ class MeshForegroundService : Service() {
                     "Owner revocation installed; authenticated per-device acknowledgement queued. An already downloaded copy is not remotely erased"
                 } else {
                     "Owner revocation installed locally; acknowledgement will be requested again by the owner's durable retry queue"
-                })
+                }, containsPrivateContent = true)
                 return true
             }
             val observed = runCatching {
@@ -3000,7 +3000,7 @@ class MeshForegroundService : Service() {
             // grant for that exact requester. The owner must not call authorize() as if it were
             // the recipient; that local-self check would incorrectly reject every valid grant.
             if (!access.verifyRecipientApproval(approval, id, ensureLocalNodeId(), origin)) {
-                emit("Rejected private-file request without valid owner grant and recipient-signed approval")
+                emit("Rejected private-file request without valid owner grant and recipient-signed approval", containsPrivateContent = true)
                 return true
             }
             val file = offlineLibrary.localFile(id) ?: return true
