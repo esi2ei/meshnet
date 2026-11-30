@@ -80,7 +80,7 @@ need(transfer, "completedRecordAuthorized(marker)", "completed-file listing rech
 need(transfer, "verifyCompletedFile(fileName)", "read/export rechecks current authorization and digest")
 need(service, "authorizeIncoming = ::authorizeIncomingOfflineTransfer", "active file-transfer instance uses the service grant gate")
 need(transfer, "private val onPrivateEvent: (String) -> Unit = onEvent", "private file transfer events have a separate callback while preserving public-event compatibility")
-need(transfer, "reportEvent(message, privateContent)", "file-transfer events route through the explicit public/private classifier")
+need(transfer, "if (privateContent) onPrivateEvent(message) else onEvent(message)", "file-transfer events route through the explicit public/private classifier")
 need(transfer, "reportEvent(message, privateFileId != null)", "outgoing and manifest events retain private-transfer classification")
 need(transfer, "reportEvent(message, state.privateFileId != null)", "chunk, completion and recovery events retain saved private-transfer classification")
 need(service, "onPrivateEvent = { message -> emit(message, containsPrivateContent = true) }", "foreground service redacts private file-transfer callback events")
