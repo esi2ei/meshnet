@@ -3476,6 +3476,7 @@ class MeshForegroundService : Service() {
             stopSelf()
             return
         }
+        try {
         // The content catalogue, blobs, pending downloads and revocation tombstones are
         // isolated per derived group ID. Never reuse the unassigned or another group's store.
         offlineLibrary = MeshOfflineLibrary(this, crypto.groupId, quotaGuard = { incomingBytes, usedBytes, now ->
@@ -3715,7 +3716,6 @@ class MeshForegroundService : Service() {
             },
             { address, rssi -> linkQualityRegistry.recordRssi("BLE/$address", rssi) }
         )
-        try {
             runCatching { transport?.start() }.onFailure { error ->
                 emit("BLE unavailable on this device; continuing with local Wi-Fi transports: ${error.message}")
                 runCatching { transport?.stop() }
@@ -3746,10 +3746,15 @@ class MeshForegroundService : Service() {
             emit("Mesh service started · BLE ${if (transport != null) "initialized" else "unavailable"} · Node $nodeId; local Wi-Fi fallback is available when supported")
             localMembershipJoin?.let { membershipSync?.publish(it) }
             announceOfflineLibrary()
+
         } catch (error: Exception) {
-            emit(error.message ?: "Unable to start BLE")
-            stopMesh()
-            stopForeground(STOP_FOREGROUND_REMOVE)
+            serviceSessionState = ServiceSessionState.STOPPED
+            android.util.Log.e("MeshForegroundService", "Group startup initialization failed", error)
+            runCatching { emit(error.message ?: "Unable to initialize the local group") }
+            runCatching { stopMesh() }.onFailure { cleanup ->
+                android.util.Log.e("MeshForegroundService", "Partial group startup cleanup failed", cleanup)
+            }
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()
         }
     }
