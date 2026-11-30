@@ -3736,7 +3736,8 @@ class MeshForegroundService : Service() {
                 localNodeId = nodeId,
                 authorizeIncoming = ::authorizeIncomingOfflineTransfer,
                 authorizePrivateIncoming = ::authorizeIncomingPrivateTransfer,
-                decryptPrivateEnvelope = ::decryptIncomingPrivateEnvelope
+                decryptPrivateEnvelope = ::decryptIncomingPrivateEnvelope,
+                onPrivateEvent = { message -> emit(message, containsPrivateContent = true) }
             )
             router = MeshRouter(
                 nodeId = nodeId,
