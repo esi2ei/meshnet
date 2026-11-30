@@ -100,3 +100,11 @@ A device logcat is needed to identify the original force-close stack trace with 
 
 - `publishRuntimeStatus` already includes the full runtime snapshot. The React callback previously set that state and then immediately fetched the same snapshot again. It now consumes the event payload directly, initializes the E2EE HTTPS endpoint from the same payload when needed, and only falls back to a read when the event has no status object.
 - The offline verifier guards against reintroducing a duplicate bridge read on native events.
+
+
+### Follow-up: group-action prerequisites and truthful operation results
+
+- Group E2EE, v7 delivery and global-bridge preferences are group-scoped. The native service clears the active membership when the mesh stops, so those writes cannot be committed while stopped even when a local opt-in value was previously set. Settings and the duplicate Group controls now keep those switches disabled until the mesh is running, and Settings explains why.
+- The Group policy rebroadcast action now reports the Boolean returned by Native instead of silently ignoring it.
+- The device-revocation ACK action now parses the control-plane result and reports success only when the server returns `acknowledged: true`; it refreshes pending events after a confirmed acknowledgement. A failed or rejected ACK is no longer shown as success.
+- The offline verifier guards both active-mesh prerequisites and truthful operation-result handling.

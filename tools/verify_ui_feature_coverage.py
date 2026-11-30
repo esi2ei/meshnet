@@ -115,6 +115,23 @@ for settings_copy in ("App settings", "Device access and permissions", "Allow op
 if "openAndroidAppSettings" not in workspace:
     fail("The Android app-permissions action must be callable from Settings")
 
+# Group-scoped preferences require an active local membership. Do not expose
+# enabled-looking controls when the service has cleared its active group.
+for required_guard in (
+    "disabled={!runtime.native || !runtime.running || (!runtime.globalBridgeStatus.optedIn",
+    "disabled={!runtime.native || !runtime.running || (!runtime.e2eeStatus.enabled",
+    "disabled={!runtime.native || !runtime.running}",
+    "disabled={!runtime.native || !runtime.running || !runtime.e2eeStatus.enabled}",
+):
+    if required_guard not in workspace:
+        fail(f"Group preference control is missing its active-mesh guard: {required_guard}")
+if "Group encryption and relay preferences can be changed only while this phone is joined to a running local mesh." not in workspace:
+    fail("Settings must explain the active-group prerequisite for group-scoped switches")
+if "result.acknowledged === true" not in workspace:
+    fail("Device revocation acknowledgement must be confirmed by the native/server response")
+if "const retried = native?.retryGroupPolicyCommand(row.commandId) === true" not in workspace:
+    fail("Group policy rebroadcast must report whether the native retry was accepted")
+
 # Verify two-way state synchronization and complete disconnected defaults.
 settings_write = activity[activity.index("fun setOnlineIntegrationsEnabled"):activity.index("fun copyOfflineWalletAddress")]
 append_method = activity[activity.index("private fun append("):activity.index("private fun toast(")]

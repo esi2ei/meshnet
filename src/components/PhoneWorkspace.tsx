@@ -478,7 +478,7 @@ export default function PhoneWorkspace() {
         <section className="space-y-2 rounded-2xl border border-teal-500/25 bg-gradient-to-br from-teal-500/10 via-slate-950/70 to-slate-950 p-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-white"><Settings2 className="h-4 w-4 text-cyan-400" /> App settings</div>
           <p className="text-sm leading-relaxed text-slate-300">Choose how this phone connects and what permissions MeshNet can use. Local messaging and file sharing do not require optional Internet integrations.</p>
-          <p className="text-xs leading-relaxed text-slate-400">Options are available when their requirements are met. MeshNet will not silently grant Android permissions, connect a wallet, or enable public relaying.</p>
+          <p className="text-xs leading-relaxed text-slate-400">Options are available when their requirements are met. Group encryption and relay preferences can be changed only while this phone is joined to a running local mesh. MeshNet will not silently grant Android permissions, connect a wallet, or enable public relaying.</p>
         </section>
 
         <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
@@ -509,7 +509,7 @@ export default function PhoneWorkspace() {
                 <p className="mt-1 text-xs leading-relaxed text-slate-400">{runtime.globalBridgeStatus.detail}</p>
               </div>
               <button type="button" className={runtime.globalBridgeStatus.optedIn ? actionClass : primaryClass}
-                disabled={!runtime.native || (!runtime.globalBridgeStatus.optedIn && (!runtime.running || !runtime.e2eeStatus.enabled || !runtime.e2eeStatus.configured))}
+                disabled={!runtime.native || !runtime.running || (!runtime.globalBridgeStatus.optedIn && (!runtime.e2eeStatus.enabled || !runtime.e2eeStatus.configured))}
                 onClick={() => {
                   const enabled = !runtime.globalBridgeStatus.optedIn;
                   const ok = native?.setGlobalBridgeEnabled(enabled) === true;
@@ -532,7 +532,7 @@ export default function PhoneWorkspace() {
                 <p className="mt-1 text-xs leading-relaxed text-slate-400">{runtime.e2eeStatus.detail}</p>
               </div>
               <button type="button" className={runtime.e2eeStatus.enabled ? actionClass : primaryClass}
-                disabled={!runtime.native || (!runtime.e2eeStatus.enabled && (!runtime.running || !runtime.e2eeStatus.configured))}
+                disabled={!runtime.native || !runtime.running || (!runtime.e2eeStatus.enabled && !runtime.e2eeStatus.configured)}
                 onClick={() => {
                   const enabled = !runtime.e2eeStatus.enabled;
                   const ok = native?.setGroupE2eeEnabled(enabled) === true;
@@ -552,7 +552,7 @@ export default function PhoneWorkspace() {
                 <p className="mt-1 text-xs leading-relaxed text-slate-400">{runtime.groupCapabilityStatus.reason || 'Optional protocol path; readiness is checked per group member.'}</p>
               </div>
               <button type="button" className={runtime.groupCapabilityStatus.optedIn ? actionClass : primaryClass}
-                disabled={!runtime.native || (!runtime.groupCapabilityStatus.optedIn && !runtime.running)}
+                disabled={!runtime.native || !runtime.running}
                 onClick={() => {
                   const enabled = !runtime.groupCapabilityStatus.optedIn;
                   const ok = native?.setExperimentalGroupDeliveryEnabled(enabled) === true;
@@ -756,7 +756,7 @@ export default function PhoneWorkspace() {
             onClick={() => { const ok = native?.configureE2eeControlPlane(e2eeControlPlaneUrl.trim()) === true; setLastEvent(ok ? 'E2EE control-plane origin saved' : 'Could not save E2EE HTTPS origin'); refresh(); }}>Save endpoint</button>
           <button type="button" className={primaryClass} disabled={!runtime.native || !runtime.running || !runtime.e2eeStatus.configured || runtime.e2eeStatus.enabled || runtime.e2eeStatus.state === 'INITIALIZING'}
             onClick={() => { const ok = native?.setGroupE2eeEnabled(true) === true; setLastEvent(ok ? 'E2EE setup started; waiting for every group device' : 'E2EE setup could not start; configure HTTPS and start the mesh'); refresh(); }}>Prepare / enable E2EE</button>
-          <button type="button" className={actionClass + ' col-span-2'} disabled={!runtime.native || !runtime.e2eeStatus.enabled}
+          <button type="button" className={actionClass + ' col-span-2'} disabled={!runtime.native || !runtime.running || !runtime.e2eeStatus.enabled}
             onClick={() => { const ok = native?.setGroupE2eeEnabled(false) === true; setLastEvent(ok ? 'E2EE disabled locally; existing ciphertext remains unchanged' : 'E2EE could not be disabled'); refresh(); }}>Disable on this device</button>
         </div>
         <p className="text-xs leading-relaxed text-slate-400">State: {runtime.e2eeStatus.detail || 'No status available'} · {runtime.e2eeStatus.nativeProvider || 'native provider not loaded'}</p>
@@ -1167,8 +1167,13 @@ export default function PhoneWorkspace() {
         {pendingRevocations.map((event) => <div key={event.eventId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/20 bg-slate-950 p-2">
           <div className="min-w-0 flex-1"><div className="break-all font-mono text-xs text-slate-200">{event.deviceId}</div><div className="text-xs text-emerald-300">Owner signature verified · generation {event.generation}</div></div>
           <button type="button" className={actionClass} onClick={() => {
-            try { native?.acknowledgeDeviceRevocation(event.eventId); setLastEvent('Acknowledged verified revocation event'); }
-            catch (error) { setLastEvent(error instanceof Error ? error.message : 'Revocation acknowledgement failed'); }
+            try {
+              const result = JSON.parse(native?.acknowledgeDeviceRevocation(event.eventId) || '{}') as { acknowledged?: boolean; reason?: string };
+              setLastEvent(result.acknowledged === true
+                ? 'Acknowledged verified revocation event'
+                : (result.reason || 'Revocation acknowledgement was not confirmed'));
+              if (result.acknowledged === true) refresh();
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Revocation acknowledgement failed'); }
           }}>ACK verified event</button>
         </div>)}
       </section></div></details>
@@ -1355,7 +1360,10 @@ export default function PhoneWorkspace() {
         {!runtime.groupPolicyJournalStatus.available ? <p className="text-xs text-amber-200">Journal unavailable: {runtime.groupPolicyJournalStatus.reason || 'unknown error'}</p> : runtime.groupPolicyJournalStatus.rows.length === 0 ? <p className="text-xs text-slate-400">No signed group policy records have been stored on this device.</p> : (
           <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950 px-3">
             {runtime.groupPolicyJournalStatus.rows.map((row) => <li key={row.commandId} className="space-y-1 py-3">
-              <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-cyan-200">{row.kind.replaceAll('_',' ')}</span><button type="button" className="text-xs text-sky-300 underline" onClick={() => native?.retryGroupPolicyCommand(row.commandId)}>Rebroadcast</button></div>
+              <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-cyan-200">{row.kind.replaceAll('_',' ')}</span><button type="button" className="text-xs text-sky-300 underline" onClick={() => {
+                const retried = native?.retryGroupPolicyCommand(row.commandId) === true;
+                setLastEvent(retried ? 'Signed group policy command rebroadcast' : 'Could not rebroadcast this group policy command');
+              }}>Rebroadcast</button></div>
               <div className="break-all font-mono text-xs text-slate-400">{row.commandId} · {row.actorId}</div>
               {row.targetId && <div className="break-all text-xs text-slate-400">Target: {row.targetId}</div>}
               <p className="break-words text-xs text-slate-300">{row.payload}</p>
