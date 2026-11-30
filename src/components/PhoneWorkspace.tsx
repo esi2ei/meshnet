@@ -185,7 +185,7 @@ type NativeBridge = {
   resumeWifiAware: () => void;
   connectWallet: () => void;
   disconnectWallet: () => void;
-  sendSolanaDevnetTransfer: (recipientAddress: string, amountSol: string) => void;
+  sendSolanaDevnetTransfer: (recipientAddress: string, amountSol: string) => boolean;
   getOfflineWalletAddress: () => string;
   copyOfflineWalletAddress: () => boolean;
   sendOfflinePayment: (recipientAddress: string, amountMinor: number) => boolean;
@@ -1799,7 +1799,12 @@ export default function PhoneWorkspace() {
               placeholder="0.01" className="min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white outline-none focus:border-cyan-400" />
             <button className={primaryClass}
               disabled={!runtime.native || runtime.walletBusy || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(solanaRecipient) || !/^(?:0|[1-9][0-9]*)(?:\.[0-9]{1,9})?$/.test(solanaAmount) || Number(solanaAmount) <= 0}
-              onClick={() => { native?.sendSolanaDevnetTransfer(solanaRecipient.trim(), solanaAmount.trim()); setLastEvent("Devnet transfer opened · approve or reject in your wallet"); }}>
+              onClick={() => {
+                const accepted = native?.sendSolanaDevnetTransfer(solanaRecipient.trim(), solanaAmount.trim()) === true;
+                setLastEvent(accepted
+                  ? 'Devnet transfer request accepted by Android; waiting for wallet authorization'
+                  : 'Android did not start the Devnet transfer; check native feedback');
+              }}>
               Send SOL using connected wallet
             </button>
             <p className="text-xs leading-relaxed text-amber-200/80">This action requires internet, wallet approval, and an MWA wallet that supports sign-and-send. It sends native SOL on Devnet only; it is separate from the offline local-unit wallet and does not send mainnet funds.</p>
