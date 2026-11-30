@@ -48,6 +48,9 @@ internal class MeshE2eeStateStore(context: Context) {
 
     /** Called only after a new explicit group-E2EE opt-in, never by passive service startup. */
     fun activateAfterExplicitOptIn() = synchronized(PROCESS_LOCK) {
+        check(!vault.hasPersistedStateArtifacts()) {
+            "Encrypted E2EE state could not be fully removed; retry Forget before enabling a new group epoch"
+        }
         check(lifecyclePreferences.edit().remove(KEY_FORGOTTEN).commit()) {
             "Could not activate E2EE state after explicit opt-in"
         }
