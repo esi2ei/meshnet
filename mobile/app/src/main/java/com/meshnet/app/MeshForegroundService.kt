@@ -2152,6 +2152,9 @@ class MeshForegroundService : Service() {
         }
     }
 
+    /** True only while the current group has an attached IPv4 overlay router. */
+    internal fun isIpOverlayActive(): Boolean = ipPacketRouter != null
+
     fun stopIpOverlay() {
         // Detach the active router before waking the TUN reader so its identity check
         // cannot pass and re-enter a wait on a router that is being stopped.
