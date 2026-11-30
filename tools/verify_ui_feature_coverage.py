@@ -208,6 +208,15 @@ if "fun sendSolanaDevnetTransfer(recipientAddress: String, amountSol: String): B
     fail("Android Devnet bridge must return the actual transfer-start result")
 if "sendSolanaDevnetTransfer: (recipientAddress: string, amountSol: string) => boolean;" not in workspace:
     fail("TypeScript Devnet bridge return type must match Android Boolean result")
+blocking_helper_start = activity.find("private fun <T> runOnMainBlocking(")
+blocking_helper_end = activity.find("\n    inner class MeshNetBridge", blocking_helper_start)
+if min(blocking_helper_start, blocking_helper_end) < 0:
+    fail("The synchronous Android bridge dispatch helper was not found")
+blocking_helper = activity[blocking_helper_start:blocking_helper_end]
+if ("dispatchState.compareAndSet(0, 3)" not in blocking_helper or
+        "dispatchState.compareAndSet(0, 1)" not in blocking_helper or
+        "latch.await()" not in blocking_helper):
+    fail("A timed-out Android bridge call must cancel queued work or await the actual result once execution starts")
 if "Devnet transfer opened · approve or reject in your wallet" in workspace:
     fail("The dashboard must not announce wallet handoff before Android accepts the request")
 if ("Devnet transfer request accepted by Android; waiting for wallet authorization" not in workspace or
