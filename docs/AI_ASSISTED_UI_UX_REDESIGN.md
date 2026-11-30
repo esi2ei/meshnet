@@ -128,3 +128,12 @@ The redesigned Home screen provides:
 ## Known validation limits
 
 The source changes and static accessibility markers do not prove that the visual result is good on every OEM, display density, font scale or accessibility service. This branch needs exact-head CI, APK inspection on a phone-sized screen and a larger screen, TalkBack review, and short task-based user testing. No user testing or physical-device acceptance is claimed by this document.
+
+
+## Accessibility implementation follow-up — 2026-12-01
+
+A source-level pass after the first redesign commit found that some newly introduced helper labels fell below the project's 12 px dashboard text floor, and the collapsed Home help summary overrode the 48 px touch-target invariant. The implementation now enforces a 12 px minimum for CSS pixel font declarations and a 48 px minimum for that summary; the offline verifier rejects regressions.
+
+The More toggle announces which secondary destination is active, each More item exposes `aria-current`, and Escape closes the menu and returns keyboard focus to the toggle. The Android system-Back instrumentation now uses the redesigned More-menu flow rather than selectors from the removed eight-destination grid.
+
+This improves source-level accessibility and test alignment; it does not replace TalkBack, display/font-scale testing, device inspection or moderated user sessions. Exact-head API 36 CI remains the automated acceptance gate, and human UX acceptance remains pending.
