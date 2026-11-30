@@ -96,14 +96,14 @@ class MainActivityLaunchTest {
                 lateinit var selectSettings: Runnable
                 selectSettings = Runnable {
                     view.evaluateJavascript(
-                        "(function(){const b=document.querySelector('button[aria-label^=\\\"Settings.\\"]');if(!b||!window.MeshNetUI?.onSystemBackPressed)return false;b.click();return true;})()"
+                        """(function(){const b=document.querySelector('button[aria-label^="Settings."]');if(!b||!window.MeshNetUI?.onSystemBackPressed)return false;b.click();return true;})()"""
                     ) { ready ->
                         if (ready == "true") {
                             view.postDelayed({
                                 activity.onBackPressed()
                                 view.postDelayed({
                                     view.evaluateJavascript(
-                                        "document.querySelector('button[aria-label^=\\\"Home.\\"]')?.getAttribute('aria-pressed')"
+                                        """document.querySelector('button[aria-label^="Home."]')?.getAttribute('aria-pressed')"""
                                     ) { value ->
                                         homeSelected.set(value)
                                         completed.countDown()
@@ -124,7 +124,7 @@ class MainActivityLaunchTest {
                 "System Back should return the dashboard from Settings to Home",
                 completed.await(7, java.util.concurrent.TimeUnit.SECONDS)
             )
-            assertEquals("\\"true\\"", homeSelected.get())
+            assertEquals("\"true\"", homeSelected.get())
             scenario.onActivity { activity ->
                 assertFalse("Back from Settings must not finish the launcher Activity", activity.isFinishing)
             }
