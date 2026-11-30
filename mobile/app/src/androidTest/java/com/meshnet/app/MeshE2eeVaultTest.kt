@@ -89,6 +89,16 @@ class MeshE2eeVaultTest {
             fresh.activateAfterExplicitOptIn()
             fresh.write("new-olm-account", "new-session-after-explicit-opt-in")
             assertEquals("new-session-after-explicit-opt-in", fresh.read("new-olm-account"))
+            fresh.activateAfterExplicitOptIn()
+            assertEquals(
+                "Repeated explicit opt-in must not destroy an already active E2EE account",
+                "new-session-after-explicit-opt-in",
+                fresh.read("new-olm-account")
+            )
+            assertTrue(
+                "An older coordinator must not lift a newer generation's fence",
+                runCatching { first.activateAfterExplicitOptIn() }.isFailure
+            )
             assertTrue(
                 "The old generation must remain fenced even after a new device opt-in",
                 runCatching { first.write("late-old-session", "must-not-return") }.isFailure
