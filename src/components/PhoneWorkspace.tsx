@@ -327,7 +327,7 @@ export default function PhoneWorkspace() {
   const [pendingRevocations, setPendingRevocations] = useState<Array<{ eventId: string; deviceId: string; generation: number; signatureVerified: boolean }>>([]);
   const [ownedRevocationStatuses, setOwnedRevocationStatuses] = useState<Array<{
     eventId: string; deviceId: string; generation: number; createdAt: number;
-    state: 'PENDING' | 'COMPLETE'; complete: boolean;
+    state: 'PENDING' | 'COMPLETE' | 'NO_RECIPIENTS'; complete: boolean;
     requiredRecipientCount: number; acknowledgedCount: number; pendingCount: number;
     recipients: Array<{ deviceId: string; status: 'PENDING' | 'ACKNOWLEDGED'; acknowledged: boolean; acknowledgedAt: number | null }>;
   }>>([]);
@@ -1219,14 +1219,14 @@ export default function PhoneWorkspace() {
           {ownedRevocationStatuses.map((event) => <div key={event.eventId} className="space-y-2 rounded-lg border border-slate-800 p-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0 flex-1"><div className="break-all font-mono text-xs text-slate-200">{event.deviceId}</div><div className="text-xs text-slate-400">Generation {event.generation} · {event.acknowledgedCount}/{event.requiredRecipientCount} ACKs</div></div>
-              <span className={event.complete ? 'rounded border border-emerald-500/30 px-2 py-1 text-xs text-emerald-200' : 'rounded border border-amber-500/30 px-2 py-1 text-xs text-amber-200'}>{event.state}</span>
+              <span className={event.state === 'COMPLETE' ? 'rounded border border-emerald-500/30 px-2 py-1 text-xs text-emerald-200' : event.state === 'NO_RECIPIENTS' ? 'rounded border border-slate-700 px-2 py-1 text-xs text-slate-300' : 'rounded border border-amber-500/30 px-2 py-1 text-xs text-amber-200'}>{event.state}</span>
             </div>
-            <div className="space-y-1">
+            {event.state === 'NO_RECIPIENTS' ? <p className="text-xs text-slate-400">No active peer devices were in the required recipient snapshot; no peer ACK was expected.</p> : <div className="space-y-1">
               {event.recipients.map((recipient) => <div key={recipient.deviceId} className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="break-all font-mono text-slate-400">{recipient.deviceId}</span>
                 <span className={recipient.acknowledged ? 'text-emerald-300' : 'text-amber-200'}>{recipient.status}{recipient.acknowledgedAt ? ' · ' + new Date(recipient.acknowledgedAt * 1000).toLocaleString() : ''}</span>
               </div>)}
-            </div>
+            </div>}
           </div>)}
         </div>}
       </section></div></details>

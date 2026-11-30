@@ -708,6 +708,35 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
             row=api.DB.fetchone(conn,"SELECT state FROM devices WHERE device_id=?",(linked.device,))
         self.assertEqual(row["state"],"REVOKED")
 
+    def test_owner_revocation_status_reports_no_active_recipients(self):
+        owner, target = SignedClient(self.base), SignedClient(self.base)
+        owner.enroll(issue_enrollment_token(self.base))
+        target.enroll(issue_enrollment_token(self.base))
+        fingerprint=hashlib.sha256(base64.urlsafe_b64decode(target.public+"="*((4-len(target.public)%4)%4))).hexdigest()
+        created=int(time.time()*1000); generation=1
+        canonical="\n".join(("meshnet.owner-device-approval.v1",owner.device,target.device,fingerprint,str(generation),str(created))).encode()
+        owner.request("PUT",f"/v1/devices/{target.device}/owner-link",{
+            "fingerprint":fingerprint,"generation":generation,"createdAt":created,
+            "signature":owner.sign_detached("meshnet.owner-device-approval.v1",canonical)
+        })
+
+        preview=owner.request("GET",f"/v1/devices/{target.device}/revocation-preview")
+        self.assertEqual(preview["recipients"],[])
+        created=int(time.time()*1000); next_generation=2; event_id=b64u(secrets.token_bytes(18))
+        payload=("meshnet-device-revocation-v1\n"+target.device+"\n"+fingerprint+"\n"+
+                 str(next_generation)+"\n"+str(created)+"\n").encode()
+        revoked=owner.request("POST",f"/v1/devices/{target.device}/revoke",{
+            "eventId":event_id,"generation":next_generation,"createdAt":created,"recipients":[],
+            "signature":owner.sign_detached("meshnet-device-revocation-v1",payload)
+        })
+        self.assertEqual(revoked["deliveryPending"],0)
+        event=owner.request("GET","/v1/devices/revocations/owned")["events"][0]
+        self.assertEqual(event["eventId"],event_id)
+        self.assertEqual(event["state"],"NO_RECIPIENTS")
+        self.assertFalse(event["complete"])
+        self.assertEqual((event["requiredRecipientCount"],event["acknowledgedCount"],event["pendingCount"]),(0,0,0))
+        self.assertEqual(event["recipients"],[])
+
     def test_device_recovery_is_single_use_and_never_restores_group_membership(self):
         owner,new_device=SignedClient(self.base),SignedClient(self.base)
         owner.enroll(issue_enrollment_token(self.base))
