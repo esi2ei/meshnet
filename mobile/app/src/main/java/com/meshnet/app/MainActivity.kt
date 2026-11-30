@@ -197,6 +197,9 @@ class MainActivity : Activity() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    // Reset the consecutive-failure budget only after the current bundled
+                    // dashboard really loads; successful recovery must restore future retries.
+                    if (view === webView && url == DASHBOARD_URL) dashboardRecoveryAttempts = 0
                     publishRuntimeStatus()
                 }
 
@@ -238,7 +241,7 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(localWebView)
-        localWebView.loadUrl("https://appassets.androidplatform.net/assets/web/index.html")
+        localWebView.loadUrl(DASHBOARD_URL)
     }
 
     /** Rebuilds the bundled dashboard without terminating the native Android activity. */
@@ -2035,6 +2038,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val MAX_DASHBOARD_RECOVERIES = 2
+        private const val DASHBOARD_URL = "https://appassets.androidplatform.net/assets/web/index.html"
         private const val KEY_ONLINE_INTEGRATIONS = "online_integrations_enabled"
         private const val REQUEST_PERMISSIONS = 4102
         private const val REQUEST_FILE = 4103
