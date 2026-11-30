@@ -77,6 +77,34 @@ styles = (ROOT / "src/index.css").read_text(encoding="utf-8")
 if not re.search(r"\.meshnet-control\s+:is\(button, input, select, textarea\)\s*\{[^}]*min-height:\s*48px", styles, re.S):
     fail("Dashboard interactive controls must retain 48 px minimum targets")
 
+
+# Keep the everyday journey visible without removing advanced controls.
+if not re.search(r"useState<'home'[^>]+>\('home'\)", workspace):
+    fail("The guided Home screen must be the default control-center view")
+for required_copy in (
+    "Getting started",
+    "Open network setup",
+    "What each section is for",
+    "Latest action:",
+    "What do the technical terms mean?",
+):
+    if required_copy not in workspace:
+        fail(f"Guided UI copy is missing: {required_copy}")
+if "Live mesh topology and technical diagnostics" not in app:
+    fail("Technical telemetry must remain available in a clearly labeled diagnostics disclosure")
+for disclosure in (
+    "Advanced: group proposals and voting",
+    "Advanced: disputes and arbitration",
+    "Manage members and device roles",
+    "Advanced: device identity, recovery and revocation",
+    "Advanced: restricted Internet gateway",
+    "Delivery receipts and technical evidence",
+):
+    if disclosure not in workspace:
+        fail(f"Advanced feature grouping is missing: {disclosure}")
+if "grid-cols-2 gap-1 rounded-2xl" not in workspace or "xl:grid-cols-7" not in workspace:
+    fail("Seven navigation destinations must remain readable on phones and expanded screens")
+
 print(
     f"PASS: {len(typed_methods)}/{len(android_methods)} Android bridge methods are exposed "
     f"and called by the UI; {len(declared_tabs)} navigation sections have rendered panels."
