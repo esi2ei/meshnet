@@ -281,6 +281,19 @@ if "fun sendSolanaDevnetTransfer(recipientAddress: String, amountSol: String): B
     fail("Android Devnet bridge must return the actual transfer-start result")
 if "sendSolanaDevnetTransfer: (recipientAddress: string, amountSol: string) => boolean;" not in workspace:
     fail("TypeScript Devnet bridge return type must match Android Boolean result")
+router = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshRouter.kt").read_text(encoding="utf-8")
+receive_commit_start = router.find("val handled = onFramePayload(frame.origin, plaintext) || onPayload(plaintext)")
+receive_commit_end = router.find("private fun sendReceipt(", receive_commit_start)
+if min(receive_commit_start, receive_commit_end) < 0:
+    fail("Fresh message receive/receipt boundaries were not found")
+fresh_receive = router[receive_commit_start:receive_commit_end]
+replay_commit = fresh_receive.find("markReceived(frame.id, frame.createdAt)")
+receipt_dispatch = fresh_receive.find("sendReceipt(frame.id, frame.origin)")
+relay_dispatch = fresh_receive.find("relayIfNeeded(frame, plaintext, viaPeer)")
+if min(replay_commit, receipt_dispatch, relay_dispatch) < 0 or not replay_commit < receipt_dispatch < relay_dispatch:
+    fail("A fresh frame must persist its replay marker before sending a delivery receipt or relaying")
+if "no delivery receipt was sent" not in fresh_receive or "return false" not in fresh_receive:
+    fail("Replay-marker persistence failure must fail closed without acknowledging the message")
 blocking_helper_start = activity.find("private fun <T> runOnMainBlocking(")
 blocking_helper_end = activity.find("\n    inner class MeshNetBridge", blocking_helper_start)
 if min(blocking_helper_start, blocking_helper_end) < 0:
