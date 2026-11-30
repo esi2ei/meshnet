@@ -2,20 +2,20 @@
 
 **Audit date:** 2026-11-30  
 **Repository:** `esi2ei/meshnet`  
-**Audited main SHA:** `9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4`  
+**Audited main SHA:** `401c21c88b3c55e9623855fffcf90d153bcfc182`  
 **Purpose:** Keep the GitHub tracker aligned with verified source state. This is a triage register, not a second implementation backlog. Detailed task sequencing and exit evidence remain in [ROADMAP_BACKLOG.md](../ROADMAP_BACKLOG.md).
 
 ## Repository snapshot
 
 | Item | Verified state |
 |---|---|
-| Open issues | 14 substantive issues: #17–#28, #31 and #32; merged test-only PR #62 is not counted as an open issue |
-| Closed issues | No closed issues returned by the repository issue search |
-| Open pull requests | 1 Draft PR: [#63](https://github.com/esi2ei/meshnet/pull/63), documentation/issue-organization update |
-| Latest functional merges | #57 (queue migration rollback tests), #60 (Android startup/settings and lifecycle), #61 (v7 delivery evidence retention); #62 is a test-only merge with no runtime changes |
-| Main CI | Main #587 and native #265 passed before PR #62. Post-merge main CI [#591](https://github.com/esi2ei/meshnet/actions/runs/46476217165) had offline, Node and APK/signature steps passed; API 36 instrumentation was running. Main native [#268](https://github.com/esi2ei/meshnet/actions/runs/46476216997) passed. |
-| Native E2EE CI | PR #62 native #266 passed; docs PR #63 native #267 passed. Post-merge main native #268 was running. |
-| Last full API 36 exact-head results | PR #61 CI #581: 448/448; PR #62 CI #588: 449-test suite completed with no failures/skips reported in progress output |
+| Open issues | 14 substantive issues: #17–#28, #31 and #32; PR #64 resolves one receiver-replay sub-gap but does not satisfy broader #32 / NET-03 acceptance |
+| Closed issues | No requirement issue has been closed based on PR #64; all 14 substantive issues remain open |
+| Open pull requests | 0. PR [#63](https://github.com/esi2ei/meshnet/pull/63) (docs) and PR [#64](https://github.com/esi2ei/meshnet/pull/64) (VPN receiver deduplication) are merged |
+| Latest functional merges | #57 (queue migration rollback tests), #60 (Android startup/settings and lifecycle), #61 (v7 delivery evidence retention), #64 (persistent VPN receiver deduplication); #62 remains a test-only merge |
+| Main CI | Exact-head PR #64 MeshNet CI [#601](https://github.com/esi2ei/meshnet/actions/runs/46481567207) passed. Post-merge main CI [#603](https://github.com/esi2ei/meshnet/actions/runs/46483596240) was in progress when this snapshot was prepared. |
+| Native E2EE CI | Exact-head PR #64 native E2EE #277 passed. Post-merge main native E2EE [#278](https://github.com/esi2ei/meshnet/actions/runs/46483596217) was in progress when this snapshot was prepared. |
+| Last full API 36 exact-head result | PR #64 CI #601 completed the API 36 instrumentation task successfully; exact test count was not separately recorded in this snapshot. Earlier PR #61 CI #581 reported 448 passed, 0 failed, 0 skipped. |
 | Main branch protection | Branch API says `protected=false`; detailed protection read returned 403 to the connected integration |
 
 The current source baseline is not release-ready. Emulator tests do not establish physical-device radio, OEM background, VPN, battery/performance or real multi-device behavior.
@@ -29,7 +29,7 @@ Priority follows the active roadmap, not the age or number of comments on an iss
 | P0 | [#18](https://github.com/esi2ei/meshnet/issues/18) | Identity, device trust and E2EE | Partial / security gate open. Device-key loss now fails closed and an Olm/Megolm source path exists; the legacy/default and active v7 group path still has shared-key boundaries. Vault fencing is not identity recovery. | Approved threat model and protocol; authenticated enrollment, recovery, revocation and key rotation; per-device sessions/forward secrecy; Android/JNI and physical multi-device negative tests; independent cryptographic review. |
 | P0 | [#19](https://github.com/esi2ei/meshnet/issues/19) | Messaging, private groups and group delivery | Partial. Experimental v7 sender/receiver, immutable snapshots and signed per-member receipts are connected behind per-group opt-in; v6 remains default and v7 is not release-approved. | Physical 2–3+ device disconnect/reconnect, process-death, replay and membership-change tests; capacity/export/recovery UX; private per-device E2EE; security review. |
 | P0 / cross-cutting | [#31](https://github.com/esi2ei/meshnet/issues/31) | Persistence, protocol compatibility, security, Android reliability and performance | Open risk register. PRs #57/#60/#61 resolve specific regressions, not the full inventory. SQLite metadata is not SQLCipher-protected; export/restore and cross-store atomicity remain open. | Close each enumerated risk with exact-head test evidence; SQLCipher/data-preserving migration; branch rules; device evidence; independent review and resource baselines. |
-| P0 / cross-cutting | [#32](https://github.com/esi2ei/meshnet/issues/32) | Data-loss, group-delivery, identity and network reliability | Open evidence register. Tested legacy queue migration and identity-loss paths are hardened; v7 partial/expired/quarantined delivery evidence is retained after PR #61. | Authenticated export/restore and capacity warnings; partial-packet delivery/backpressure; membership recovery; physical network and multi-device validation; independent crypto review. |
+| P0 / cross-cutting | [#32](https://github.com/esi2ei/meshnet/issues/32) | Data-loss, group-delivery, identity and network reliability | Open evidence register. Tested legacy queue migration and identity-loss paths are hardened; v7 partial/expired/quarantined delivery evidence is retained after PR #61. PR #64 now persists receiver VPN deduplication across restart after the completion record commits. | Authenticated export/restore and capacity warnings; remaining TUN-delivery/ledger-commit crash window; partial-packet delivery/backpressure; membership recovery; physical network and multi-device validation; independent crypto review. |
 | P1 | [#17](https://github.com/esi2ei/meshnet/issues/17) | Offline-first discovery and routing | Partial. BLE/GATT, Wi-Fi Direct/Aware, router and overlay source exists; route advertisements and loop/TTL controls do not establish radio convergence. | Two/three-device relay and churn tests, transport capability fallback, route-loss recovery, background/OEM acceptance and measured resource limits. |
 | P1 | [#20](https://github.com/esi2ei/meshnet/issues/20) | Public-channel governance | Design-only / not implemented end-to-end. Signed policy and governance concepts are not proof of an authoritative, Sybil-resistant membership system. | Trusted user/device authority, deterministic eligibility, quorum/offline recovery, reversible suspension, auditable votes and adversarial tests. |
 | P1 | [#21](https://github.com/esi2ei/meshnet/issues/21) | Reputation and abuse resistance | Design-only / not implemented end-to-end. Device signatures are not a Sybil-resistant reputation system. | Attributable endorsements, scoring/decay, reports/appeals, privacy controls, collusion/Sybil simulations and policy review. |
@@ -57,15 +57,15 @@ Priority follows the active roadmap, not the age or number of comments on an iss
 
 ## Remote branch disposition
 
-| Branch | Relation to current main | Disposition |
-|---|---|---|
-| `docs/reconcile-mainline-roadmap-20261130` | 0 ahead / 11 behind; no unique commits | Superseded snapshot. Do not merge; retain until owner-authorized cleanup. |
-| `fix/android-crash-settings-ux-20261130` | 104 ahead / 12 behind; divergent | Contains a large Android/UI/test/doc diff overlapping later mainline integration. Do not merge wholesale or cherry-pick without rebase and per-file test review. |
-| `fix/android-startup-settings-20261130` | 6 ahead / 12 behind; divergent | Small overlapping Android/UI diff. Do not merge until compared against the merged PR #60 behavior and rebased against current main. |
-| `test/group-cancelled-evidence-retention-20261130` | PR #62 merged; branch auto-deleted by GitHub | One focused instrumentation regression; test-only change. The remote branch is no longer present. |
-| `docs/issue-triage-audit-20261130` | PR #63 Draft; synced with current main `9eaf4f9` | Documentation/issue organization only; no runtime behavior change. After the final issue-count correction, CI #596 and native #273 were queued; earlier #589/#592/#593/#594/#595 runs were superseded/cancelled by branch updates. |
+| Branch | Current disposition |
+|---|---|
+| `docs/reconcile-mainline-roadmap-20261130` | Legacy reconciliation ref; no open PR. Retain pending an explicit comparison/rebase review; not merged or deleted. |
+| `fix/android-crash-settings-ux-20261130` | Divergent Android/UI ref; no open PR. Do not merge wholesale or cherry-pick without per-file comparison against current `main`. |
+| `fix/android-startup-settings-20261130` | Legacy Android ref overlaps the startup/settings work merged by PR #60; no open PR. Retain pending comparison; do not merge blindly. |
+| `fix/vpn-receiver-dedupe-persistence-20261130` | PR #64 merged as `401c21c`; this branch is no longer present in the current branch listing. |
+| `docs/issue-triage-audit-20261130` | PR #63 merged as `9f571cd`; this branch is no longer present in the current branch listing. |
 
-Draft PR #63 is the only open PR at this snapshot. PR #62 is merged and GitHub auto-deleted its test branch. This audit branch contains only documentation/issue organization changes and is synced with main. The connected integration does not expose a branch-delete action for the remaining stale/divergent refs; owner-directed cleanup is still required. Main also reports `protected=false`; an administrator must verify and apply the release-required PR/check/ruleset policy.
+There are currently 0 open pull requests. The current Branches API lists the three legacy refs above plus `main`; no legacy branch has been deleted as part of this reconciliation. `main` reports `protected=false`; the connected integration cannot read protection details, so an administrator must verify and apply the required PR/check/ruleset policy.
 
 ## Documentation ownership
 
