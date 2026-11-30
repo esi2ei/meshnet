@@ -464,16 +464,18 @@ class MeshFileTransferTest {
             writeBytes(com.meshnet.app.roadmap.PrivateContentEnvelopeCodec.encode(envelope)!!)
         }
         val emitted = mutableListOf<String>()
+        val publicEvents = mutableListOf<String>()
         val sender = track(MeshFileTransfer(
             context = context,
             sendMessage = { emitted.add(it); true },
-            onEvent = {},
+            onEvent = { publicEvents.add(it) },
             sendMessageTo = { _, message -> emitted.add(message); true },
             localNodeId = senderId
         ))
         try {
             assertFalse(sender.sendPrivateTo(requestedRecipient, fileId, Uri.fromFile(envelopeFile), "private.bin"))
             assertTrue("No manifest or chunk may escape for a misbound envelope", emitted.isEmpty())
+            assertTrue("Private errors must fail closed instead of falling back to public events", publicEvents.isEmpty())
         } finally {
             envelopeFile.delete()
             clear.fill(0)
