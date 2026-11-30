@@ -280,9 +280,11 @@ export default function PhoneWorkspace() {
   const [runtime, setRuntime] = useState(initialStatus);
   const [activeTab, setActiveTab] = useState<'home' | 'settings' | 'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity'>('home');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuOpenRef = useRef(moreMenuOpen);
   const activeTabRef = useRef(activeTab);
   const navigateToTab = (tab: typeof activeTab) => {
     activeTabRef.current = tab;
+    moreMenuOpenRef.current = false;
     setActiveTab(tab);
     setMoreMenuOpen(false);
   };
@@ -363,6 +365,10 @@ export default function PhoneWorkspace() {
     activeTabRef.current = activeTab;
   }, [activeTab]);
 
+  useEffect(() => {
+    moreMenuOpenRef.current = moreMenuOpen;
+  }, [moreMenuOpen]);
+
   const refresh = () => {
     try {
       if (window.MeshNetNative) {
@@ -391,6 +397,11 @@ export default function PhoneWorkspace() {
         if (event.message) setLastEvent(event.message);
       },
       onSystemBackPressed: () => {
+        if (moreMenuOpenRef.current) {
+          moreMenuOpenRef.current = false;
+          setMoreMenuOpen(false);
+          return true;
+        }
         if (activeTabRef.current !== 'home') {
           navigateToTab('home');
           return true;
