@@ -80,6 +80,60 @@ class MainActivityLaunchTest {
     }
 
     @Test
+    fun systemBackReturnsFromSettingsToHomeWithoutFinishingActivity() {
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        val homeSelected = java.util.concurrent.atomic.AtomicReference<String?>()
+        val completed = java.util.concurrent.CountDownLatch(1)
+        try {
+            scenario.onActivity { activity ->
+                val content = activity.findViewById<ViewGroup>(android.R.id.content)
+                val dashboard = (0 until content.childCount)
+                    .mapNotNull { content.getChildAt(it) as? WebView }
+                    .firstOrNull()
+                assertNotNull("Bundled dashboard must be available for Back navigation", dashboard)
+                val view = dashboard ?: return@onActivity
+                val deadline = android.os.SystemClock.uptimeMillis() + 5_000L
+                lateinit var selectSettings: Runnable
+                selectSettings = Runnable {
+                    view.evaluateJavascript(
+                        "(function(){const b=document.querySelector('button[aria-label^=\\\"Settings.\\"]');if(!b||!window.MeshNetUI?.onSystemBackPressed)return false;b.click();return true;})()"
+                    ) { ready ->
+                        if (ready == "true") {
+                            view.postDelayed({
+                                activity.onBackPressed()
+                                view.postDelayed({
+                                    view.evaluateJavascript(
+                                        "document.querySelector('button[aria-label^=\\\"Home.\\"]')?.getAttribute('aria-pressed')"
+                                    ) { value ->
+                                        homeSelected.set(value)
+                                        completed.countDown()
+                                    }
+                                }, 250)
+                            }, 150)
+                        } else if (android.os.SystemClock.uptimeMillis() < deadline) {
+                            view.postDelayed(selectSettings, 100)
+                        } else {
+                            homeSelected.set("dashboard_not_ready")
+                            completed.countDown()
+                        }
+                    }
+                }
+                view.post(selectSettings)
+            }
+            assertTrue(
+                "System Back should return the dashboard from Settings to Home",
+                completed.await(7, java.util.concurrent.TimeUnit.SECONDS)
+            )
+            assertEquals("\\"true\\"", homeSelected.get())
+            scenario.onActivity { activity ->
+                assertFalse("Back from Settings must not finish the launcher Activity", activity.isFinishing)
+            }
+        } finally {
+            scenario.close()
+        }
+    }
+
+    @Test
     fun launchesActivityWithBundledDashboardAndKeepsNativeHostAlive() {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
