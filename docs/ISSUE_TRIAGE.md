@@ -13,7 +13,7 @@
 | Closed issues | No closed issues returned by the repository issue search |
 | Open pull requests | 1 Draft PR: [#63](https://github.com/esi2ei/meshnet/pull/63), documentation/issue-organization update |
 | Latest functional merges | #57 (queue migration rollback tests), #60 (Android startup/settings and lifecycle), #61 (v7 delivery evidence retention); #62 is a test-only merge with no runtime changes |
-| Main CI | Main #587 and native #265 passed before PR #62. Post-merge main CI [#591](https://github.com/esi2ei/meshnet/actions/runs/46476217165) and native [#268](https://github.com/esi2ei/meshnet/actions/runs/46476216997) were in progress at this update. |
+| Main CI | Main #587 and native #265 passed before PR #62. Post-merge main CI [#591](https://github.com/esi2ei/meshnet/actions/runs/46476217165) had offline, Node and APK/signature steps passed; API 36 instrumentation was running. Main native [#268](https://github.com/esi2ei/meshnet/actions/runs/46476216997) passed. |
 | Native E2EE CI | PR #62 native #266 passed; docs PR #63 native #267 passed. Post-merge main native #268 was running. |
 | Last full API 36 exact-head results | PR #61 CI #581: 448/448; PR #62 CI #588: 449-test suite completed with no failures/skips reported in progress output |
 | Main branch protection | Branch API says `protected=false`; detailed protection read returned 403 to the connected integration |
@@ -63,7 +63,7 @@ Priority follows the active roadmap, not the age or number of comments on an iss
 | `fix/android-crash-settings-ux-20261130` | 104 ahead / 12 behind; divergent | Contains a large Android/UI/test/doc diff overlapping later mainline integration. Do not merge wholesale or cherry-pick without rebase and per-file test review. |
 | `fix/android-startup-settings-20261130` | 6 ahead / 12 behind; divergent | Small overlapping Android/UI diff. Do not merge until compared against the merged PR #60 behavior and rebased against current main. |
 | `test/group-cancelled-evidence-retention-20261130` | PR #62 merged as `9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4` | One focused instrumentation regression; test-only change. Branch retained; no branch-delete operation exposed. |
-| `docs/issue-triage-audit-20261130` | PR #63 Draft; synced with current main `9eaf4f9` | Documentation/issue organization only; no runtime behavior change. CI #589 Android job was running; native #267 passed. |
+| `docs/issue-triage-audit-20261130` | PR #63 Draft; synced with current main `9eaf4f9` | Documentation/issue organization only; no runtime behavior change. Final-head CI #593 had Node passed, offline validation and Android job running; native #270 was running. Earlier #589/#592 runs were superseded/cancelled by branch updates. |
 
 Draft PR #63 is the only open PR at this snapshot. PR #62 is merged. This audit branch contains only documentation/issue organization changes and is synced with main; no stale branch has been deleted because the connected integration does not expose a branch-delete action and the divergent Android branches require owner-directed cleanup. Main also reports `protected=false`; an administrator must verify and apply the release-required PR/check/ruleset policy.
 
