@@ -230,6 +230,20 @@ class SqliteGroupOutboxTest {
         assertEquals(0, scalar("SELECT COUNT(*) FROM v7_group_receipt_events WHERE message_id = 'group_message_001'"))
     }
 
+    @Test fun preDispatchCancelledGroupEvidenceRemainsEligibleForNinetyDayRetention() {
+        assertTrue(outbox.enqueue(record))
+        assertTrue(outbox.cancel(groupId, record.frame.messageId, now + 2))
+        assertEquals(SqliteAtomicGroupOutbox.STATUS_CANCELLED, outbox.status(record.frame.messageId))
+
+        // Cancellation is only allowed before the first dispatch attempt. Its evidence is
+        // therefore eligible for the same 90-day terminal retention policy as COMPLETE rows.
+        assertTrue(outbox.pendingReady(16, now + 91L * 24 * 60 * 60 * 1000, 0).isEmpty())
+        assertNull(outbox.status(record.frame.messageId))
+        assertEquals(0, scalar("SELECT COUNT(*) FROM v7_group_outbox WHERE message_id = 'group_message_001'"))
+        assertEquals(0, scalar("SELECT COUNT(*) FROM v7_group_recipients WHERE message_id = 'group_message_001'"))
+        assertEquals(0, scalar("SELECT COUNT(*) FROM v7_group_receipt_events WHERE message_id = 'group_message_001'"))
+    }
+
     private fun testDigestBytes(bytes: ByteArray): ByteArray = RoadmapPrimitives.sha256(bytes).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
     private fun scalar(sql: String): Int = store.readableDatabase.rawQuery(sql, null).use { if (it.moveToFirst()) it.getInt(0) else -1 }
 }
