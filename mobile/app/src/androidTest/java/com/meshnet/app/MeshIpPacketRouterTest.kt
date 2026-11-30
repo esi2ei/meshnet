@@ -416,7 +416,7 @@ class MeshIpPacketRouterTest {
         )
 
         now += 400L
-        receiver.accept(senderId, fragment)
+        receiver.accept(senderId, retryTransmission.single())
         assertEquals("A committed duplicate must be re-ACKed without another TUN write", 2, tunWriteAttempts.size)
         assertEquals(2, acknowledgements.size)
     }
