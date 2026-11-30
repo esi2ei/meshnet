@@ -1166,7 +1166,7 @@ export default function PhoneWorkspace() {
         </div>)}
         {pendingRevocations.map((event) => <div key={event.eventId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/20 bg-slate-950 p-2">
           <div className="min-w-0 flex-1"><div className="break-all font-mono text-xs text-slate-200">{event.deviceId}</div><div className="text-xs text-emerald-300">Owner signature verified · generation {event.generation}</div></div>
-          <button type="button" className={actionClass} onClick={() => {
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => {
             try {
               const result = JSON.parse(native?.acknowledgeDeviceRevocation(event.eventId) || '{}') as { acknowledged?: boolean; reason?: string };
               setLastEvent(result.acknowledged === true
@@ -1360,7 +1360,7 @@ export default function PhoneWorkspace() {
         {!runtime.groupPolicyJournalStatus.available ? <p className="text-xs text-amber-200">Journal unavailable: {runtime.groupPolicyJournalStatus.reason || 'unknown error'}</p> : runtime.groupPolicyJournalStatus.rows.length === 0 ? <p className="text-xs text-slate-400">No signed group policy records have been stored on this device.</p> : (
           <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950 px-3">
             {runtime.groupPolicyJournalStatus.rows.map((row) => <li key={row.commandId} className="space-y-1 py-3">
-              <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-cyan-200">{row.kind.replaceAll('_',' ')}</span><button type="button" className="text-xs text-sky-300 underline" onClick={() => {
+              <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-cyan-200">{row.kind.replaceAll('_',' ')}</span><button type="button" className="text-xs text-sky-300 underline" disabled={!runtime.native || !runtime.running} onClick={() => {
                 const retried = native?.retryGroupPolicyCommand(row.commandId) === true;
                 setLastEvent(retried ? 'Signed group policy command rebroadcast' : 'Could not rebroadcast this group policy command');
               }}>Rebroadcast</button></div>

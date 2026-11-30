@@ -108,3 +108,9 @@ A device logcat is needed to identify the original force-close stack trace with 
 - The Group policy rebroadcast action now reports the Boolean returned by Native instead of silently ignoring it.
 - The device-revocation ACK action now parses the control-plane result and reports success only when the server returns `acknowledged: true`; it refreshes pending events after a confirmed acknowledgement. A failed or rejected ACK is no longer shown as success.
 - The offline verifier guards both active-mesh prerequisites and truthful operation-result handling.
+
+
+### Follow-up: group-action availability
+
+- Group policy rebroadcast and server-acknowledgement of owner-signed device revocation both require the active local group/control-plane context in the Android service. Their UI buttons are now disabled while the mesh is stopped, matching the native prerequisites.
+- The offline verifier guards both active-mesh conditions.

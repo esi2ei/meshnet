@@ -131,6 +131,12 @@ if "result.acknowledged === true" not in workspace:
     fail("Device revocation acknowledgement must be confirmed by the native/server response")
 if "const retried = native?.retryGroupPolicyCommand(row.commandId) === true" not in workspace:
     fail("Group policy rebroadcast must report whether the native retry was accepted")
+for guarded_group_action in (
+    'className="text-xs text-sky-300 underline" disabled={!runtime.native || !runtime.running}',
+    'className={actionClass} disabled={!runtime.native || !runtime.running}',
+):
+    if guarded_group_action not in workspace:
+        fail(f"Group policy / revocation action must require an active local mesh: {guarded_group_action}")
 
 # Verify two-way state synchronization and complete disconnected defaults.
 settings_write = activity[activity.index("fun setOnlineIntegrationsEnabled"):activity.index("fun copyOfflineWalletAddress")]
