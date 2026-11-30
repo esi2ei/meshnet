@@ -280,6 +280,10 @@ export default function PhoneWorkspace() {
   const [runtime, setRuntime] = useState(initialStatus);
   const [activeTab, setActiveTab] = useState<'home' | 'settings' | 'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity'>('home');
   const activeTabRef = useRef(activeTab);
+  const navigateToTab = (tab: typeof activeTab) => {
+    activeTabRef.current = tab;
+    setActiveTab(tab);
+  };
   const [passphrase, setPassphrase] = useState('');
   const [e2eeControlPlaneUrl, setE2eeControlPlaneUrl] = useState('');
   const e2eeUrlInitialized = useRef(false);
@@ -386,7 +390,7 @@ export default function PhoneWorkspace() {
       },
       onSystemBackPressed: () => {
         if (activeTabRef.current !== 'home') {
-          setActiveTab('home');
+          navigateToTab('home');
           return true;
         }
         return false;
@@ -461,7 +465,7 @@ export default function PhoneWorkspace() {
               aria-pressed={activeTab === tab.id}
               aria-label={`${tab.label}. ${tab.summary}`}
               title={tab.summary}
-              onClick={() => setActiveTab(tab.id as typeof activeTab)}
+              onClick={() => navigateToTab(tab.id as typeof activeTab)}
               className={`w-full flex min-h-14 flex-col items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold leading-tight transition ${activeTab === tab.id
                 ? 'bg-teal-500/15 text-teal-100 ring-1 ring-inset ring-teal-400/35'
                 : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'}`}
@@ -593,9 +597,9 @@ export default function PhoneWorkspace() {
         <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
           <h3 className="text-sm font-semibold text-white">Quick access</h3>
           <div className="grid grid-cols-2 gap-2">
-            <button type="button" className={actionClass} onClick={() => setActiveTab('network')}>Network setup</button>
-            <button type="button" className={actionClass} onClick={() => setActiveTab('group')}>Group and safety</button>
-            <button type="button" className={actionClass} onClick={() => setActiveTab('wallet')}>Wallet tools</button>
+            <button type="button" className={actionClass} onClick={() => navigateToTab('network')}>Network setup</button>
+            <button type="button" className={actionClass} onClick={() => navigateToTab('group')}>Group and safety</button>
+            <button type="button" className={actionClass} onClick={() => navigateToTab('wallet')}>Wallet tools</button>
             <button type="button" className={actionClass} onClick={() => setActiveTab('activity')}>Activity and diagnostics</button>
           </div>
         </section>
@@ -628,8 +632,8 @@ export default function PhoneWorkspace() {
               <span className="text-sm font-semibold text-white">3. Choose what you want to do</span>
               <p className="mt-1 text-xs leading-relaxed text-slate-400">The mesh must be running before most device-to-device actions become available.</p>
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <button type="button" className={actionClass} onClick={() => setActiveTab('messages')}>Send a message</button>
-                <button type="button" className={actionClass} onClick={() => setActiveTab('library')}>Share or find files</button>
+                <button type="button" className={actionClass} onClick={() => navigateToTab('messages')}>Send a message</button>
+                <button type="button" className={actionClass} onClick={() => navigateToTab('library')}>Share or find files</button>
                 <button type="button" className={actionClass} onClick={() => setActiveTab('group')}>Manage a group</button>
                 <button type="button" className={actionClass} onClick={() => setActiveTab('wallet')}>Open wallet tools</button>
               </div>
