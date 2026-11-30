@@ -1219,9 +1219,8 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun sendSolanaDevnetTransfer(recipientAddress: String, amountSol: String) {
-            runOnUiThread { submitSolanaDevnetTransfer(recipientAddress, amountSol) }
-        }
+        fun sendSolanaDevnetTransfer(recipientAddress: String, amountSol: String): Boolean =
+            runOnMainBlocking { submitSolanaDevnetTransfer(recipientAddress, amountSol) } ?: false
 
         @JavascriptInterface
         fun disconnectWallet() {
@@ -1407,33 +1406,33 @@ class MainActivity : Activity() {
      * Sends a native SOL transfer on Devnet through the connected wallet.
      * The wallet displays the transaction and controls signing/submission; the app never sees keys.
      */
-    private fun submitSolanaDevnetTransfer(recipientAddress: String, amountSol: String) {
+    private fun submitSolanaDevnetTransfer(recipientAddress: String, amountSol: String): Boolean {
         try {
             SolanaDevnetTransfer.requireSupportedCluster()
         } catch (error: Exception) {
             toast(error.message ?: "Unsupported Solana cluster")
-            return
+            return false
         }
         if (!appPreferences.getBoolean(KEY_ONLINE_INTEGRATIONS, false)) {
             toast("Enable optional online integrations before sending a Devnet transaction")
-            return
+            return false
         }
         if (walletBusy) {
             toast("A wallet operation is already in progress")
-            return
+            return false
         }
         val saved = runCatching { walletAuthStore.load() }.getOrNull()
         val authToken = walletAuthToken ?: saved?.authToken
         val savedAddress = walletAddress ?: saved?.address
         if (authToken.isNullOrBlank() || savedAddress.isNullOrBlank()) {
             toast("Connect a Solana Devnet wallet first")
-            return
+            return false
         }
         val lamports = try {
             SolanaDevnetTransfer.parseLamports(amountSol)
         } catch (error: Exception) {
             toast(error.message ?: "Invalid SOL amount")
-            return
+            return false
         }
         val recipient = try {
             SolanaDevnetTransfer.decodeBase58(recipientAddress.trim()).also {
@@ -1444,7 +1443,7 @@ class MainActivity : Activity() {
             }
         } catch (error: Exception) {
             toast(error.message ?: "Invalid Solana recipient address")
-            return
+            return false
         }
         walletBusy = true
         walletStatus.text = "Preparing Solana Devnet transfer…"
@@ -1455,7 +1454,7 @@ class MainActivity : Activity() {
             walletBusy = false
             toast(error.message ?: "Unable to create wallet association")
             publishRuntimeStatus()
-            return
+            return false
         }
         walletScenario = scenario
         try {
@@ -1518,12 +1517,14 @@ class MainActivity : Activity() {
                     }
                 }
             }, "meshnet-solana-devnet-transfer").apply { isDaemon = true; start() }
+            return true
         } catch (error: Exception) {
             runCatching { scenario.close() }
             walletScenario = null
             walletBusy = false
             toast(error.message ?: "Unable to open the Devnet wallet")
             publishRuntimeStatus()
+            return false
         }
     }
 
