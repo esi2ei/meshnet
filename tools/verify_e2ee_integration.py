@@ -91,10 +91,12 @@ need("credential removal fences old E2EE coordinator generations and requires ex
      "coordinator.initializeAndPublishPrekeys(client)" in service and
      "credentialRemovalDeletesEncryptedStateAndFencesStaleCoordinators" in vault_tests and
      "hasPersistedStateArtifacts()" in vault)
+forget_helper_start = service.find("private fun clearE2eeStateForForget()")
+forget_helper_prefix = service[max(0, forget_helper_start - 80):forget_helper_start]
 need("credential forgetting waits for any in-flight E2EE coordinator operation before deleting its vault",
+     forget_helper_start >= 0 and "@Synchronized" in forget_helper_prefix and
      "@Volatile private var e2eeCoordinator" in service and
      "clearE2eeStateForForget()" in service and
-     "@Synchronized\n    private fun clearE2eeStateForForget()" in service and
      "fun clearAllState() = synchronized(lock)" in coordinator)
 explicit_optin = service[service.index("fun setGroupE2eeEnabled"):service.index("fun sendE2eeGroupMessage(")]
 if ("val coordinator = e2eeCoordinatorFor(identity)" not in explicit_optin or
