@@ -2,6 +2,8 @@
 
 **Reviewed:** 2026-11-30  
 **Code baseline:** `main` at `cd7af1ce7088353e1b613b8329796e5efd7b81a6` (PR #54 merged). The inventory describes mainline storage owners and is not evidence that the unmerged Draft PR #55 closes any persistence or encryption acceptance gate.  
+
+**Draft PR #55 startup-recovery note:** The offline-library loader validates catalogue entries and content-addressed blobs before rebuilding its in-memory view. If the best-effort repaired catalogue write fails, verified entries remain available in memory and the failure is logged; this does not prove the repaired index was persisted. Pending offline-wallet chunk restoration similarly tolerates a failed startup rewrite while retaining its validated in-memory state for later retry. Neither change closes the separate encryption-at-rest, backup/restore, key-loss or migration acceptance gates.  
 **Purpose:** record the actual production storage owners, transaction boundaries, encryption properties and recovery limits. This is an inventory, not a claim that DATA-01 is complete.
 
 ## Android backup policy
