@@ -413,6 +413,7 @@ export default function PhoneWorkspace() {
         if (moreMenuOpenRef.current) {
           moreMenuOpenRef.current = false;
           setMoreMenuOpen(false);
+          moreMenuButtonRef.current?.focus();
           return true;
         }
         if (activeTabRef.current !== 'home') {
