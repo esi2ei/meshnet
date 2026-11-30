@@ -138,3 +138,9 @@ A device logcat is needed to identify the original force-close stack trace with 
 - The Home overview now explains all eight primary destinations, including Home and Settings, rather than omitting two entries from the section guide.
 - Android system Back is routed through the bundled dashboard. From any secondary destination it returns to Home; when Home is already selected (or the WebView bridge is unavailable), Android retains the normal Activity Back behavior. A bounded 750 ms fallback ensures an unresponsive WebView cannot trap Back indefinitely. The foreground mesh service is not stopped by leaving the dashboard.
 - Added an API 36 instrumentation regression that selects Settings, invokes the Activity Back callback, verifies that Home becomes selected and checks that the Activity remains open. The source verifier also guards the React callback, Android delegation and complete Home overview.
+
+### Message receipt durability follow-up
+
+- Fresh v6 message delivery now commits its replay marker to the durable receiver store before generating an ACK or forwarding the frame. If the replay-marker write fails, the router returns a retryable failure and does not issue a receipt that could cause the sender to retire its durable copy.
+- Added Android instrumentation regressions proving the receipt is queued only after the marker commit and that an injected storage failure withholds the receipt. The source verifier guards the persist → ACK → relay ordering.
+- Boundary: this protects the router's replay/receipt ordering; application payload handlers still need their own idempotency/atomicity contracts for side effects that span other stores.
