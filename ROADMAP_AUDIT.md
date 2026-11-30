@@ -21,14 +21,16 @@ PR #51 was merged. Its historical exact-head CI evidence included:
 - Native E2EE Rust tests: 6 passed.
 - Focused Android API 36 instrumentation: 236 passed, 0 failed.
 
-The unmerged Draft PR #55 (branch fix/android-crash-settings-ux-20261130) has separate, newer exact-head evidence at `d1fb89d2dd4d76229bc9e2e3c15f12a8c39a5ae3`:
-- Node 22 typecheck and production build passed.
-- Offline infrastructure and roadmap validation passed; the Python suite reported 23 tests passed.
-- Native E2EE Rust tests: 6 passed; Android native libraries built and ABI verification passed.
-- Android debug APK assembled; APK signature and checksum verification passed.
-- The full API 36 emulator instrumentation suite completed **443 tests, 0 skipped, 0 failed**.
+The unmerged Draft PR #55 (branch `fix/android-crash-settings-ux-20261130`) has newer exact-head evidence at `add1736c2a224a11f1c56df753e00581ba375128`, CI run [#551](https://github.com/esi2ei/meshnet/actions/runs/46436204345), completed successfully on 2026-11-30:
+- Node **22.23.5** / npm **10.9.9**: dependency installation with `npm ci`, TypeScript typecheck and Vite production build passed.
+- Offline infrastructure and roadmap validation passed; the Python verifier reported **23 tests**.
+- Native E2EE host tests: **6 passed, 0 failed, 0 ignored**; Android native library builds completed in the paired run [#235](https://github.com/esi2ei/meshnet/actions/runs/46436204342).
+- Android debug APK assembled; APK signature and SHA-256 verification passed.
+- Full API 36 emulator instrumentation: **443 tests completed, 0 skipped, 0 failed**.
 
-These results apply to the Draft branch, not the current main baseline, and do not close physical-device interoperability, independent security review, production-service, legal, or release gates. The 443 tests ran on an emulator; they do not prove BLE/Wi-Fi behavior or OEM lifecycle reliability on real hardware.
+The preceding run #550 on commit `654e2572c28dae4e8c4533f1244a353f355640b2` exposed one instrumentation timeout while querying the Settings tab state. The test retains its Settings → Android Back → Home and Activity-alive assertions; its WebView query timeout was raised from 5 to 10 seconds and the overall navigation deadline from 20 to 60 seconds. The corrected test passed in run #551. This is a bounded test synchronization adjustment, not evidence that all WebView/Android lifecycle behavior is reliable on physical hardware.
+
+These results apply to the Draft branch, not the current `main` baseline, and do not close physical-device interoperability, independent security review, production-service, legal, or release gates. The 443 tests ran on an API 36 emulator; they do not prove BLE/Wi-Fi behavior or OEM lifecycle reliability on real hardware. The successful web job also generated a lockfile-v3 candidate from the exact manifest and validated `npm ci`; the candidate remains a CI artifact pending committed/reviewed source control, so the reproducible-offline-build backlog item remains open.
 
 ## Remaining acceptance work
 
