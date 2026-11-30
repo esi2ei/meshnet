@@ -507,6 +507,11 @@ export default function PhoneWorkspace() {
             type="button"
             aria-expanded={moreMenuOpen}
             aria-controls="meshnet-more-menu"
+            aria-label={
+              ['group', 'wallet', 'settings', 'activity'].includes(activeTab)
+                ? `More sections, current section ${activeTab === 'group' ? 'Group & safety' : activeTab === 'wallet' ? 'Wallet' : activeTab === 'settings' ? 'Settings' : 'Activity'}`
+                : 'More sections'
+            }
             aria-current={['group', 'wallet', 'settings', 'activity'].includes(activeTab) ? 'page' : undefined}
             onClick={() => setMoreMenuOpen((open) => !open)}
             className={'mn-nav-item mn-more-button ' + (['group', 'wallet', 'settings', 'activity'].includes(activeTab) ? 'is-active' : '')}
@@ -525,7 +530,7 @@ export default function PhoneWorkspace() {
             ].map((tab) => {
               const TabIcon = tab.icon;
               return (
-                <button key={tab.id} type="button" onClick={() => navigateToTab(tab.id as typeof activeTab)}
+                <button key={tab.id} type="button" aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => navigateToTab(tab.id as typeof activeTab)}
                   className={'mn-more-item ' + (activeTab === tab.id ? 'is-active' : '')}>
                   <TabIcon aria-hidden="true" />
                   <span><strong>{tab.label}</strong><small>{tab.description}</small></span>
