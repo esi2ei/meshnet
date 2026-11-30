@@ -161,6 +161,19 @@ if "onRenderProcessGone" not in activity or "runtimeStatusUnavailableJson" not i
     fail("Android WebView renderer recovery and safe runtime status fallback are required")
 if "if (view === webView && url == DASHBOARD_URL) dashboardRecoveryAttempts = 0" not in activity:
     fail("A successfully loaded bundled dashboard must reset the consecutive WebView recovery budget")
+launcher_start = activity.find("override fun onStart()")
+launcher_end = activity.find("private fun render()", launcher_start)
+if min(launcher_start, launcher_end) < 0:
+    fail("Android launcher binding boundaries were not found")
+launcher_binding = activity[launcher_start:launcher_end]
+if "bindService(Intent(this, MeshForegroundService::class.java), connection, 0)" not in launcher_binding:
+    fail("Opening the dashboard must not create a stopped MeshForegroundService")
+explicit_start = activity.find("private fun startMeshService()")
+explicit_start_end = activity.find("private fun runWifiAction", explicit_start)
+if min(explicit_start, explicit_start_end) < 0:
+    fail("Explicit mesh-start service boundaries were not found")
+if "bindService(Intent(this, MeshForegroundService::class.java), connection, BIND_AUTO_CREATE)" not in activity[explicit_start:explicit_start_end]:
+    fail("An explicit user-initiated mesh start must still create and bind the foreground service")
 if "localWebView.loadUrl(DASHBOARD_URL)" not in activity:
     fail("The WebView recovery target must use the single bundled-dashboard URL constant")
 if "Runtime status event snapshot failed" not in activity or "getOrElse { JSONObject(runtimeStatusUnavailableJson()) }" not in activity:
