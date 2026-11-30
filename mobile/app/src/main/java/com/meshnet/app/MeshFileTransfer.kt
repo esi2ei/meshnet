@@ -32,8 +32,8 @@ class MeshFileTransfer(
     private val authorizePrivateIncoming: (origin: String?, fileId: String, permission: String) -> Boolean = { _, _, _ -> false },
     /** Converts a validated recipient envelope into plaintext only after the current READ/DOWNLOAD grant is checked. */
     private val decryptPrivateEnvelope: (fileId: String, origin: String?, envelope: ByteArray) -> ByteArray? = { _, _, _ -> null },
-    /** Private transfers use a separate event channel so filenames never reach OS notifications. */
-    private val onPrivateEvent: (String) -> Unit = onEvent
+    /** Private transfers never fall back to the public event callback. */
+    private val onPrivateEvent: (String) -> Unit = {}
 ) {
     private fun reportEvent(message: String, privateContent: Boolean = false) {
         if (privateContent) onPrivateEvent(message) else onEvent(message)
