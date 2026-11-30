@@ -72,7 +72,7 @@ These cannot be truthfully closed by wiring a callback to an absent server, fabr
 
 ## Validation status — exact merged PR head
 
-PR #51 was merged into `main` at `d423e462f782fdc7d02348a1321a9c3d0f5da412`. Exact-head CI passed web typecheck/production build and offline infrastructure/roadmap validation. Native E2EE Rust tests passed 6/6; focused Android API 36 instrumentation passed 236/236 with zero failures. APK signature/checksum and both `arm64-v8a` and `x86_64` native artifacts were verified. The complete Android instrumentation suite was not run. These results supersede the pre-CI statements elsewhere in this historical audit.
+PR #51 was merged into `main` at `d423e462f782fdc7d02348a1321a9c3d0f5da412`; its exact-head CI passed web typecheck/production build, offline infrastructure/roadmap validation, native E2EE Rust tests (6/6), focused Android API 36 instrumentation (236/236), APK signature/checksum and both `arm64-v8a`/`x86_64` native artifact checks. Later, test-only PR #57 was merged into `main` as `db5c472decd73fe0dfe6e842010a58a296ae3972`. Its exact-head CI passed the full API 36 emulator instrumentation suite (435/435; zero failures/skips), Node 22 typecheck/Vite build, offline infrastructure validation, APK signature/checksum, Rust E2EE tests (6/6) and native ABI checks. This updates the earlier 'full suite not run' boundary for emulator CI only; physical-device acceptance and independent cryptographic review remain open.
 
 Physical-device interoperability, owner recovery/revocation acceptance, production multi-gateway deployment, chain/financial finality, legal authority and independent security/financial audits remain open.
 

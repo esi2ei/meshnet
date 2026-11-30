@@ -2,8 +2,8 @@
 
 **Audited:** 2026-11-30  
 **Repository:** `esi2ei/meshnet`  
-**Baseline:** `main` at `cd62d608b3773513825c032525975dd2ff79e3eb`  
-**Previous merged baseline:** PR #51, merge commit `d423e462f782fdc7d02348a1321a9c3d0f5da412`
+**Baseline:** `main` at `db5c472decd73fe0dfe6e842010a58a296ae3972` (2026-11-30)  
+**Previous relevant merges:** PR #51 (`d423e462f782fdc7d02348a1321a9c3d0f5da412`) and test-only PR #57 (`db5c472decd73fe0dfe6e842010a58a296ae3972`).
 
 ## Current source and evidence
 
@@ -15,13 +15,14 @@ The roadmap workspace contains 241 registered work products and retains all 151 
 
 ## Verified and unverified boundaries
 
-PR #51 was merged. Its exact-head CI evidence includes:
-- Web typecheck and production build.
-- Offline infrastructure/roadmap validation.
-- Native E2EE Rust tests: 6 passed.
-- Focused Android API 36 instrumentation: 236 passed, 0 failed.
+PR #51 was merged; its exact-head CI evidence remains the earlier focused run (236 Android API 36 tests). Test-only PR #57 was subsequently merged as `db5c472decd73fe0dfe6e842010a58a296ae3972` after exact-head CI completed successfully:
+- Node 22 dependency installation, TypeScript typecheck and Vite production build.
+- Offline infrastructure, security and roadmap validation.
+- Android debug APK assembly and signature/checksum verification.
+- Full API 36 emulator instrumentation: **435 passed, 0 failed, 0 skipped**.
+- Native E2EE Rust Olm/Megolm tests: **6 passed, 0 failed**; Android native library build and both ABI artifact checks passed.
 
-The full Android instrumentation suite was not run. The v27 follow-up tests for local wallet reconciliation and device-trust cache were added after that CI evidence and must not be described as tested until exact-head validation runs.
+The full emulator suite now has CI evidence at PR #57's exact head. Physical-device BLE/Wi-Fi/VPN behavior, production recovery and independent cryptographic review remain unverified.
 
 ## Remaining acceptance work
 
