@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Bluetooth, FileUp, FileDown, Mic, MicOff, Network, Power, Radio, Settings2, ShieldCheck, Wifi, Wallet, Users, MessageCircle, FolderOpen } from 'lucide-react';
+import { Activity, Bluetooth, FileUp, FileDown, Home, Mic, MicOff, Network, Power, Radio, Settings2, ShieldCheck, Wifi, Wallet, Users, MessageCircle, FolderOpen } from 'lucide-react';
 
 type GroupCapabilityStatus = {
   active: boolean;
@@ -276,7 +276,7 @@ const primaryClass = 'inline-flex min-h-11 items-center justify-center gap-2 rou
 
 export default function PhoneWorkspace() {
   const [runtime, setRuntime] = useState(initialStatus);
-  const [activeTab, setActiveTab] = useState<'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity'>('network');
+  const [activeTab, setActiveTab] = useState<'home' | 'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity'>('home');
   const [passphrase, setPassphrase] = useState('');
   const [e2eeControlPlaneUrl, setE2eeControlPlaneUrl] = useState('');
   const e2eeUrlInitialized = useRef(false);
@@ -420,8 +420,9 @@ export default function PhoneWorkspace() {
         </div>
       )}
 
-      <nav aria-label="MeshNet control sections" className="grid grid-cols-3 gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1 sm:grid-cols-6">
+      <nav aria-label="MeshNet control sections" className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1 sm:grid-cols-4 xl:grid-cols-7">
         {[
+          { id: 'home', label: 'Home', icon: Home, summary: 'Start here: check readiness, follow the setup steps and jump to common tasks.' },
           { id: 'network', label: 'Network', icon: Radio, summary: 'Mesh session, radio transports, IP network and protocol readiness.' },
           { id: 'messages', label: 'Messages', icon: MessageCircle, summary: 'Group and direct chat, voice, video, file transfer and delivery receipts.' },
           { id: 'group', label: 'Group & safety', icon: Users, summary: 'Membership, device trust, managers, moderation, governance and disputes.' },
@@ -450,6 +451,7 @@ export default function PhoneWorkspace() {
       </nav>
       <p className="min-h-10 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs leading-relaxed text-slate-400" aria-live="polite">
         {({
+          home: 'Your starting point: check device readiness, follow the setup steps and choose a task.',
           network: 'Local connectivity, radio links, IP routing and protocol status.',
           messages: 'Chat and media tools. Experimental delivery and encryption states are labelled separately.',
           group: 'Identity, access, governance and dispute controls. Authority boundaries remain visible.',
@@ -457,12 +459,71 @@ export default function PhoneWorkspace() {
           wallet: 'Local vouchers are non-monetary. Devnet actions require the separate online-integration setting.',
           activity: 'Events are emitted by the native Android service; browser preview cannot read radio telemetry.',
         } as Record<typeof activeTab, string>)[activeTab]}
+        <span className="mt-1 block border-t border-slate-800 pt-1 text-slate-300">Latest action: {lastEvent}</span>
       </p>
+
+      <div hidden={activeTab !== 'home'} className="space-y-3">
+        <section className="space-y-4 rounded-2xl border border-teal-500/25 bg-gradient-to-br from-teal-500/10 via-slate-950/70 to-slate-950 p-4">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-teal-200">Getting started</p>
+            <h3 className="mt-1 text-xl font-semibold text-white">Welcome to MeshNet</h3>
+            <p className="mt-2 text-sm leading-relaxed text-slate-300">MeshNet connects nearby devices for private messaging, file sharing and local networking. Start with the steps below; advanced tools are kept in their own sections.</p>
+          </div>
+          <div className="grid gap-2">
+            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-white">1. Open the Android app</span>
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${runtime.native ? 'bg-emerald-500/10 text-emerald-200' : 'bg-amber-500/10 text-amber-200'}`}>{runtime.native ? 'Ready' : 'Required for device controls'}</span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">Bluetooth, Wi-Fi and Android permissions are available in the installed APK. A browser preview can show the dashboard but cannot control the phone radios.</p>
+            </div>
+            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-white">2. Start your local mesh</span>
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${runtime.running ? 'bg-emerald-500/10 text-emerald-200' : 'bg-slate-800 text-slate-300'}`}>{runtime.running ? 'Running' : 'Not started'}</span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">Start or resume the mesh on this device. Use the same strong group passphrase on devices that should join the same local group.</p>
+              <button type="button" className={primaryClass + ' mt-3 w-full'} onClick={() => setActiveTab('network')}>Open network setup</button>
+            </div>
+            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-3">
+              <span className="text-sm font-semibold text-white">3. Choose what you want to do</span>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">The mesh must be running before most device-to-device actions become available.</p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button type="button" className={actionClass} onClick={() => setActiveTab('messages')}>Send a message</button>
+                <button type="button" className={actionClass} onClick={() => setActiveTab('library')}>Share or find files</button>
+                <button type="button" className={actionClass} onClick={() => setActiveTab('group')}>Manage a group</button>
+                <button type="button" className={actionClass} onClick={() => setActiveTab('wallet')}>Open wallet tools</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+          <h3 className="text-sm font-semibold text-white">What each section is for</h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div><div className="text-sm font-medium text-teal-100">Network</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Start and stop your nearby-device mesh, choose radio connections and set up the private IP network.</p></div>
+            <div><div className="text-sm font-medium text-teal-100">Messages</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Send direct or group messages, transfer files and use voice features.</p></div>
+            <div><div className="text-sm font-medium text-teal-100">Group & safety</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Review group membership, device trust and optional security or governance controls.</p></div>
+            <div><div className="text-sm font-medium text-teal-100">Library</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Keep files on this device, discover shared content or grant a verified member access.</p></div>
+            <div><div className="text-sm font-medium text-teal-100">Wallet</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Use local-unit vouchers and spending limits. These are not real money or bank transfers.</p></div>
+            <div><div className="text-sm font-medium text-teal-100">Activity</div><p className="mt-1 text-xs leading-relaxed text-slate-400">See the latest result from an action and native Android service events.</p></div>
+          </div>
+          <details className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+            <summary className="cursor-pointer text-sm font-medium text-slate-200">What do the technical terms mean?</summary>
+            <div className="mt-2 space-y-2 text-xs leading-relaxed text-slate-400">
+              <p><strong className="text-slate-200">Mesh:</strong> a local network where nearby devices can communicate without relying on a central messaging server.</p>
+              <p><strong className="text-slate-200">End-to-end encryption (E2EE):</strong> message content is encrypted for participating devices. It is optional and may require every active group device to be ready.</p>
+              <p><strong className="text-slate-200">Control plane:</strong> an optional service used for authenticated group coordination; it is not the same as the local radio network.</p>
+              <p><strong className="text-slate-200">Devnet:</strong> a blockchain test network. Actions there are separate from the offline local-unit wallet.</p>
+            </div>
+          </details>
+        </section>
+      </div>
 
 <div hidden={activeTab !== 'network'}>
       <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
-        <div className="flex items-center gap-2 text-sm font-semibold text-white"><Power className="h-4 w-4 text-cyan-400" /> Mesh controls</div>
-        <label className="block text-xs text-slate-400" htmlFor="mesh-passphrase">Shared group passphrase (24+ characters)</label>
+        <div className="flex items-center gap-2 text-sm font-semibold text-white"><Power className="h-4 w-4 text-cyan-400" /> Start or stop your local mesh</div>
+        <p className="text-xs leading-relaxed text-slate-400">This turns nearby-device discovery and local messaging on or off for this phone. It does not turn on public Internet sharing.</p>
+        <label className="block text-xs text-slate-400" htmlFor="mesh-passphrase">Group passphrase (24+ characters, same on each device)</label>
         <input id="mesh-passphrase" type="password" autoComplete="new-password" value={passphrase}
           onChange={(event) => setPassphrase(event.target.value)} placeholder="Leave blank to reuse the saved key"
           className="min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white outline-none focus:border-cyan-400" />
@@ -475,18 +536,18 @@ export default function PhoneWorkspace() {
           </button>
           <button className={actionClass + ' col-span-2'} disabled={!runtime.native}
             onClick={() => native?.forgetGroupCredentials()}>
-            Forget saved group credentials and queue
+            Reset saved group credentials and message queue
           </button>
         </div>
-        <p className="text-xs leading-relaxed text-slate-400">The passphrase is sent directly to Android and is not saved in the web dashboard or browser storage. Enter the same high-entropy secret on every participating phone.</p>
+        <p className="text-xs leading-relaxed text-slate-400">The passphrase is sent directly to Android and is not saved in the web dashboard or browser storage. Use the same strong passphrase on phones that should join the same group. Leave it blank only when you want to reuse credentials already saved on this device.</p>
       </div>
-      <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: export device identity proof</summary><div className="mt-2 space-y-3"><section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="text-sm font-semibold text-white">Device identity proof</div>
         <p className="text-xs leading-relaxed text-slate-400">Export an AES-256-GCM encrypted, passphrase-protected proof containing the signed public key and device fingerprint. The non-exportable Android Keystore private key is never copied.</p>
         <button type="button" className={actionClass} disabled={!runtime.native}
           onClick={() => native?.exportPublicDeviceIdentity()}>Export encrypted public identity</button>
-      </section>
-      <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+      </section></div></details>
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: private overlay traffic diagnostics</summary><div className="mt-2 space-y-3"><section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-white">Private overlay traffic</h3><span className="rounded-md border border-slate-700 px-2 py-1 text-xs text-slate-400">diagnostic · not billable</span></div>
         {!runtime.overlayTrafficStatus.available ? (
           <p className="text-xs text-slate-400">Traffic counters unavailable: {runtime.overlayTrafficStatus.reason || 'start a group session'}</p>
@@ -500,11 +561,11 @@ export default function PhoneWorkspace() {
             {runtime.overlayTrafficStatus.rows.slice(0, 5).map((row) => <div key={`${row.peerId}:${row.sessionId}`} className="flex justify-between gap-2 text-xs text-slate-400"><span className="min-w-0 break-all font-mono">{row.peerId}</span><span className="shrink-0">↑ {row.bytesUp} B · ↓ {row.bytesDown} B</span></div>)}
           </>
         )}
-      </section>
+      </section></div></details>
       </div>
 
       <div hidden={activeTab !== 'network'}>
-        <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+        <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Group protocol compatibility and experimental delivery</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-white">Group protocol compatibility</h3>
@@ -550,7 +611,7 @@ export default function PhoneWorkspace() {
               ) : <p className="text-xs text-slate-400">No other ACTIVE members are present in the local roster.</p>}
             </>
           )}
-        </section>
+        </section></div></details>
       </div>
 
 <div hidden={activeTab !== 'group'}>
@@ -621,7 +682,7 @@ export default function PhoneWorkspace() {
         }}>Sign and store record</button>
         <p className="text-xs leading-relaxed text-amber-100/80">This is a signed replicated event log, not global consensus: it cannot change owner/manager/member roles or finalize arbitration. Reports and appeals should include evidence hashes only, not private files, passwords, seed phrases or keys.</p>
       </section>
-      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: group proposals and voting</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Server-recorded signed group proposals</h3>
           <span className={`rounded-md border px-2 py-1 text-xs ${runtime.authoritativeGovernance.busy ? 'border-amber-500/30 text-amber-200' : runtime.authoritativeGovernance.available ? 'border-emerald-500/30 text-emerald-200' : 'border-slate-700 text-slate-400'}`}>
@@ -700,10 +761,10 @@ export default function PhoneWorkspace() {
           </ul>
         )}
         <p className="text-xs leading-relaxed text-amber-200/80">A vote is signed by this device identity and immutable once accepted. The server finalizes only after the frozen voter set has voted or the deadline passes. The result is a server-recorded group decision record, not automatic execution of administrative, financial or legal actions. This path requires the control-plane service to be deployed and reachable; no network check is run automatically.</p>
-      </section>
+      </section></div></details>
 
 
-      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: disputes and arbitration</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <h3 className="text-sm font-semibold text-white">Private dispute evidence, appeals and arbitration rounds</h3>
         <p className="text-xs leading-relaxed text-slate-400">Upload only client-encrypted ciphertext. The control plane verifies the ciphertext digest and limits retrieval to the named case parties and current frozen panel. Appeals are signed by a named party. Round replacement is accepted only after the previous round timed out without quorum and the owner/manager wins the generation check.</p>
         <div className="grid grid-cols-2 gap-2">
@@ -790,9 +851,9 @@ export default function PhoneWorkspace() {
             setLastEvent(result.pendingConfirmation ? 'Confirm replacement of the timed-out arbitration panel on Android' : 'Arbitration replacement was not accepted');
           } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Arbitration replacement failed'); }
         }}>Replace timed-out panel</button>
-      </section>
+      </section></div></details>
 
-      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: group manager administration</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Owner-authorized manager lifecycle</h3>
           <span className={`rounded-md border px-2 py-1 text-xs ${managerRegistry.isOwner ? 'border-emerald-500/30 text-emerald-200' : 'border-slate-700 text-slate-400'}`}>{managerRegistry.isOwner ? 'OWNER' : 'READ ONLY'}</span>
@@ -852,9 +913,9 @@ export default function PhoneWorkspace() {
             ))}
           </div>
         )}
-      </section>
+      </section></div></details>
 
-      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Manage members and device roles</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Owner-approved group devices and roles</h3>
           <span className={`rounded-md border px-2 py-1 text-xs ${memberRegistry.isOwner ? 'border-emerald-500/30 text-emerald-200' : 'border-slate-700 text-slate-400'}`}>{memberRegistry.isOwner ? 'OWNER' : 'READ ONLY'}</span>
@@ -910,10 +971,10 @@ export default function PhoneWorkspace() {
             }}>Revoke group access</button>}
           </div>)}
         </div> : <p className="text-xs text-slate-400">Refresh the signed roster to see current group membership.</p>}
-      </section>
+      </section></div></details>
 
 
-      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: device identity, recovery and revocation</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Root-device identity, recovery and global revocation</h3>
           <span className="text-xs text-slate-400">{ownedDevices.length} linked device(s)</span>
@@ -1000,9 +1061,9 @@ export default function PhoneWorkspace() {
             catch (error) { setLastEvent(error instanceof Error ? error.message : 'Revocation acknowledgement failed'); }
           }}>ACK verified event</button>
         </div>)}
-      </section>
+      </section></div></details>
 
-      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: restricted Internet gateway</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Restricted Internet gateway</h3>
           <span className={`rounded-md border px-2 py-1 text-xs ${runtime.internetGatewayStatus.enabled ? 'border-emerald-500/30 text-emerald-200' : 'border-slate-700 text-slate-400'}`}>{runtime.internetGatewayStatus.enabled ? 'GROUP ENABLED' : 'GROUP OFF'}</span>
@@ -1048,10 +1109,10 @@ export default function PhoneWorkspace() {
           </div>
         ) : null}
         <p className="text-xs leading-relaxed text-amber-200/80">The quota controls and session credentials require a reachable HTTPS control plane. Enabling the group setting does not deploy the operator gateway. Do not expose a plaintext proxy to a public interface.</p>
-      </section>
+      </section></div></details>
 
 
-      <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: relay offers and gateway capacity</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <h3 className="text-sm font-semibold text-white">Signed relay offers and multi-gateway capacity</h3>
         <p className="text-xs leading-relaxed text-slate-400">Provider offers require explicit native consent and can be withdrawn. Capacity leases are owner/manager signed and allocations are reserved atomically with exact byte conservation. This allocates the control-plane schedule only: no multi-gateway data-plane workers are deployed by this operation.</p>
         <div className="grid grid-cols-2 gap-2">
@@ -1122,9 +1183,9 @@ export default function PhoneWorkspace() {
             setLastEvent(result.pendingConfirmation ? 'Confirm atomically reserved gateway capacity on Android' : 'Gateway allocation request was not accepted');
           } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Gateway allocation failed'); }
         }}>Reserve transfer across gateways</button>
-      </section>
+      </section></div></details>
 
-      <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: local governance tallies</summary><div className="mt-2 space-y-3"><section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <h3 className="text-sm font-semibold text-white">Local proposal tallies</h3>
         <p className="text-xs leading-relaxed text-slate-400">Tallies use the locally observed ACTIVE roster and latest signed vote from each active device. They are advisory only, not owner-authoritative consensus.</p>
         {!runtime.groupPolicyTally.available ? <p className="text-xs text-slate-400">Tally unavailable: {runtime.groupPolicyTally.reason || 'unknown error'}</p> : runtime.groupPolicyTally.proposals.length === 0 ? <p className="text-xs text-slate-400">No proposals have been recorded.</p> : (
@@ -1136,8 +1197,8 @@ export default function PhoneWorkspace() {
             </li>)}
           </ul>
         )}
-      </section>
-      <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+      </section></div></details>
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: policy and reputation status</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <h3 className="text-sm font-semibold text-white">Connected policy feature projections</h3>
         {!runtime.groupPolicyFeatures.available ? (
           <p className="text-xs text-slate-400">Feature projections unavailable: {runtime.groupPolicyFeatures.reason || 'unknown error'}</p>
@@ -1178,8 +1239,8 @@ export default function PhoneWorkspace() {
             )}
           </>
         )}
-      </section>
-      <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+      </section></div></details>
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: signed group record history</summary><div className="mt-2 space-y-3"><section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-white">Recent signed records</h3><span className="text-xs text-slate-400">{runtime.groupPolicyJournalStatus.rows.length} shown</span></div>
         {!runtime.groupPolicyJournalStatus.available ? <p className="text-xs text-amber-200">Journal unavailable: {runtime.groupPolicyJournalStatus.reason || 'unknown error'}</p> : runtime.groupPolicyJournalStatus.rows.length === 0 ? <p className="text-xs text-slate-400">No signed group policy records have been stored on this device.</p> : (
           <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950 px-3">
@@ -1192,7 +1253,7 @@ export default function PhoneWorkspace() {
             </li>)}
           </ul>
         )}
-      </section>
+      </section></div></details>
       </div>
 
 <div hidden={activeTab !== 'messages'}>
@@ -1283,7 +1344,7 @@ export default function PhoneWorkspace() {
             }}>Send to node</button>
         </div>
       </div>
-      <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
+      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Delivery receipts and technical evidence</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-white">Group delivery evidence</h3>
@@ -1327,7 +1388,7 @@ export default function PhoneWorkspace() {
           </ul>
         )}
         <p className="text-xs leading-relaxed text-amber-100/70">Only signed receipts committed to the local database count as delivery evidence. Missing receipts are unconfirmed, not proof that a member is offline.</p>
-      </section>
+      </section></div></details>
       </div>
 
 <div hidden={activeTab !== 'messages'}>
