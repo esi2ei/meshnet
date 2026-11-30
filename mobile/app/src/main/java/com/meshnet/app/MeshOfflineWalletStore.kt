@@ -447,13 +447,28 @@ class MeshOfflineWalletStore(context: Context, walletId: String = "primary") {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val privateKey = keyStore.getKey(keyAlias, null) as? java.security.PrivateKey
         val certificate = keyStore.getCertificate(keyAlias)
-        if (privateKey != null && certificate != null) return KeyPair(certificate.publicKey, privateKey)
+        if (privateKey != null && certificate != null) {
+            val pair = KeyPair(certificate.publicKey, privateKey)
+            val fingerprint = signingKeyFingerprint(certificate.publicKey.encoded)
+            val recordedFingerprint = preferences.getString(KEY_IDENTITY_FINGERPRINT, null)
+            if (recordedFingerprint != null && recordedFingerprint != fingerprint) {
+                throw IllegalStateException(
+                    "Offline wallet signing key does not match its recorded identity; recovery is required"
+                )
+            }
+            if (recordedFingerprint == null) {
+                check(preferences.edit().putString(KEY_IDENTITY_FINGERPRINT, fingerprint).commit()) {
+                    "Unable to persist offline wallet signing identity"
+                }
+            }
+            return pair
+        }
 
-        // Signed receipts/vouchers are bound to this wallet's Keystore public key. Creating a
-        // fresh key while that journal remains would silently fork the wallet identity and
-        // detach retained history from the signer that created it.
+        // Signed receipts/vouchers and the explicit fingerprint marker are bound to this
+        // wallet's Keystore public key. Never create a new key over retained identity state.
         val hasPersistedWalletRecords =
-            preferences.contains(KEY_RECEIVED_IDS) ||
+            preferences.contains(KEY_IDENTITY_FINGERPRINT) ||
+                preferences.contains(KEY_RECEIVED_IDS) ||
                 preferences.contains(KEY_HISTORY) ||
                 preferences.contains(KEY_OUTGOING)
         if (keyStore.containsAlias(keyAlias) || hasPersistedWalletRecords) {
@@ -474,8 +489,18 @@ class MeshOfflineWalletStore(context: Context, walletId: String = "primary") {
                 .setDigests(android.security.keystore.KeyProperties.DIGEST_SHA256)
                 .build()
         )
-        return generator.generateKeyPair()
+        val pair = generator.generateKeyPair()
+        val fingerprint = signingKeyFingerprint(pair.public.encoded)
+        if (!preferences.edit().putString(KEY_IDENTITY_FINGERPRINT, fingerprint).commit()) {
+            keyStore.deleteEntry(keyAlias)
+            throw IllegalStateException("Unable to persist offline wallet signing identity")
+        }
+        return pair
     }
+
+    private fun signingKeyFingerprint(publicKey: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(publicKey)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     /**
      * Verify the exact signed voucher before either accepting it or placing it in the
@@ -547,6 +572,7 @@ class MeshOfflineWalletStore(context: Context, walletId: String = "primary") {
         private const val KEY_ALERT_PERCENT = "daily_budget_alert_percent"
         private const val KEY_SPEND_DAY = "daily_budget_spend_day"
         private const val KEY_SPENT_TODAY = "daily_budget_spent_minor"
+        private const val KEY_IDENTITY_FINGERPRINT = "signing_identity_fingerprint"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALGORITHM = "EC"
         private const val SIGNATURE_ALGORITHM = "SHA256withECDSA"
