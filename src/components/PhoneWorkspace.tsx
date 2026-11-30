@@ -1157,7 +1157,7 @@ export default function PhoneWorkspace() {
               setOwnedRevocationStatuses(Array.isArray(parsed.events) ? parsed.events : []);
               setLastEvent(parsed.available === false ? (parsed.reason || 'Owner revocation status unavailable') : 'Loaded owner-visible per-device revocation ACK status');
             } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Owner revocation status unavailable'); }
-          }}>Refresh global revocation status</button>          }}>Refresh verified revocation inbox</button>
+          }}>Refresh global revocation status</button>
         </div>
         <div className="grid gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
           <div className="text-xs font-semibold text-slate-200">Link another already-enrolled device</div>
@@ -1231,7 +1231,6 @@ export default function PhoneWorkspace() {
         </div>}
       </section></div></details>
 
-      <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: restricted Internet gateway</summary>      </section></div></details>
 
       <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: restricted Internet gateway</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2">
