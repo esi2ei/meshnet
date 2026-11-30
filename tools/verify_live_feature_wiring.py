@@ -258,4 +258,5 @@ for relative, content, token in (
         raise SystemExit(f"FAIL: owner-visible revocation ACK status is not wired in {relative}")
     assertions += 1
 
-print(f"PASS: {assertions} live-feature source wiring assertions across {len(checks)} files")print(f"PASS: {assertions} live-feature source wiring assertions across {len(checks)} files")
+print(f"PASS: {assertions} live-feature source wiring assertions across {len(checks)} files")
+
