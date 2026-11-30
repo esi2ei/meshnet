@@ -91,6 +91,10 @@ need("credential removal fences old E2EE coordinator generations and requires ex
      "coordinator.initializeAndPublishPrekeys(client)" in service and
      "credentialRemovalDeletesEncryptedStateAndFencesStaleCoordinators" in vault_tests and
      "hasPersistedStateArtifacts()" in vault)
+need("credential forgetting waits for any in-flight E2EE coordinator operation before deleting its vault",
+     "@Volatile private var e2eeCoordinator" in service and
+     "e2eeCoordinator?.clearAllState() ?: MeshE2eeStateStore(applicationContext).clearAll()" in service and
+     "fun clearAllState() = synchronized(lock)" in coordinator)
 need("Kotlin compile and state-transition harnesses are reproducible from the source bundle",
      "test_e2ee_coordinator_compile.sh" in read("infra/scripts/validate-offline.sh") and
      "test_e2ee_epoch_gate.sh" in read("infra/scripts/validate-offline.sh") and
