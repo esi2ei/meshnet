@@ -10,7 +10,8 @@
 
 ### SEC-01 — device lifecycle and cryptographic acceptance
 - Complete the owner recovery lifecycle: recover access without claiming transfer/export of a lost Android Keystore root key; define how existing group memberships are re-established and prove it with restart, loss and replay tests.
-- Make global device revocation delivery resilient beyond peer polling: durable retry scheduling, offline-peer expiry/reconciliation and observable per-recipient ACK completion.
+- **Owner-visible per-recipient ACK status implemented in PR #79; exact-head validation pending:** the owner dashboard can read the latest 100 revocation events and each required recipient's `PENDING` / `ACKNOWLEDGED` status and ACK timestamp. `COMPLETE` is shown only when every required recipient row has an ACK; a missing ACK is not reported as proof of offline state.
+- Keep global device revocation delivery resilient beyond peer polling: add durable retry scheduling, an explicit offline-peer expiry/reconciliation policy, and physical multi-device/process-death acceptance. The current client still fetches pending notices when the revocation inbox is refreshed; PR #79 does not add background retry scheduling.
 - Complete real Android Keystore/JNI integration and multi-device interoperability for the opt-in Olm/Megolm path; commission an independent cryptographic review and close its findings.
 - Establish the trust/identity policy boundary: the owner-root device registry and ten-device cap do not prove one physical human per identity.
 

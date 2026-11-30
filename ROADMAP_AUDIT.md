@@ -83,6 +83,12 @@ Exact-head MeshNet CI #581 passed Node 22 dependency installation/typecheck/prod
 
 The fix does not implement export/import or restore. Retained EXPIRED/QUARANTINED evidence can still consume capacity; enqueue remains fail-closed when limits are reached. Physical multi-device acceptance, independent review, capacity-warning UX and authenticated export/recovery remain open.
 
+## PR #79 — owner-visible global device revocation ACK status (2026-12-01)
+
+PR [#79](https://github.com/esi2ei/meshnet/pull/79) adds an owner-authenticated control-plane view of the latest 100 global device revocations, including per-required-recipient `PENDING` / `ACKNOWLEDGED` state and ACK timestamps. The Android service/native bridge and dashboard expose the owner view. The status is derived only from durable `device_revocation_deliveries` rows; `COMPLETE` requires every required recipient row to be acknowledged. Non-owners see no owner event history. The integration test exercises two recipients, non-owner isolation, and the PENDING-to-COMPLETE transition.
+
+This is observability, not delivery assurance: an ACK is a recipient device's acknowledgement after locally verifying the owner-signed notice, not human review or successful message delivery to another service. A missing ACK does not prove a device is offline. Durable background retry scheduling, offline-peer expiry/reconciliation and physical multi-device acceptance remain open. Exact-head CI is pending; this PR is still Draft.
+
 ## Remaining acceptance work
 
 The product is not roadmap-complete or release-ready. The active queue records only unfinished work, including:
