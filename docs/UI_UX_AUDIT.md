@@ -154,3 +154,9 @@ A device logcat is needed to identify the original force-close stack trace with 
 
 - A replacement group passphrase is now committed before the previous group's membership/outbox data is deleted. The service snapshots verified membership events first; if the following SQLite outbox transaction fails, it restores those events and the prior saved credential. If credential rollback itself fails, it clears the old encrypted outbox best-effort so old-key ciphertext cannot be replayed under the new key.
 - Added `MeshGroupMembershipStore.allEvents()` for a verified all-group snapshot and an instrumentation test proving a snapshot survives clear/restore across multiple groups. The source verifier guards the save → membership clear → outbox clear order and compensating paths.
+
+### Encrypted E2EE vault credential-removal boundary
+
+- The destructive Settings action now deletes the encrypted `MeshE2eeStateStore` record and Android Keystore AES key as well as native group credentials, the mesh outbox, membership, and offline-library namespaces. It also clears the local E2EE opt-in/control-plane preferences and reports incomplete deletion rather than success if any part fails.
+- E2EE state removal increments a durable generation and installs a forgotten-state fence. Existing coordinators cannot write into the new generation, even after a later explicit opt-in. A new coordinator can activate only after the encrypted AtomicFile base, backup and staging copies are all confirmed absent.
+- Added instrumentation coverage for deletion, stale-writer rejection and explicit re-activation. The source verifier guards the Settings deletion path and the vault lifecycle fence.
