@@ -312,16 +312,16 @@ class SqliteAtomicGroupOutbox(
         return updated == 1
     }
 
-    /** Terminal evidence is retained for 90 days; open/unacknowledged messages are never evicted. */
+    /** Only fully delivered and never-dispatched cancelled history is eligible for 90-day retention. Expired/partial and quarantined evidence is retained until an explicit recovery/export policy exists. */
     private fun pruneTerminal(db: android.database.sqlite.SQLiteDatabase, cutoff: Long) {
         // Keep a full retention window from record creation even when terminal metadata is
         // malformed, missing, or supplied by a caller with a skewed clock. The terminal
         // timestamp adds a second guard; neither condition alone may delete fresh evidence.
-        val terminal = "message_id IN (SELECT message_id FROM v7_group_outbox WHERE status IN ('COMPLETE','EXPIRED','CANCELLED','QUARANTINED') AND created_at < ? AND COALESCE(completed_at, expires_at, created_at) < ?)"
+        val terminal = "message_id IN (SELECT message_id FROM v7_group_outbox WHERE status IN ('COMPLETE','CANCELLED') AND created_at < ? AND COALESCE(completed_at, expires_at, created_at) < ?)"
         val args = arrayOf(cutoff.toString(), cutoff.toString())
         db.delete("v7_group_receipt_events", terminal, args)
         db.delete("v7_group_recipients", terminal, args)
-        db.delete("v7_group_outbox", "status IN ('COMPLETE','EXPIRED','CANCELLED','QUARANTINED') AND created_at < ? AND COALESCE(completed_at, expires_at, created_at) < ?", args)
+        db.delete("v7_group_outbox", "status IN ('COMPLETE','CANCELLED') AND created_at < ? AND COALESCE(completed_at, expires_at, created_at) < ?", args)
     }
 
     private fun decodeSnapshot(payload: ByteArray, signature: ByteArray): ImmutableGroupSnapshot? {
