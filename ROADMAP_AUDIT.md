@@ -2,12 +2,27 @@
 
 **Audited:** 2026-11-30  
 **Repository:** `esi2ei/meshnet`  
-**Baseline:** `main` at `a70a20c900992eb0deb70c6a97e14eed95db92a9` (2026-11-30; squash-merged PR #61)  
-**Previous relevant merges:** PR #51 (`d423e462f782fdc7d02348a1321a9c3d0f5da412`), test-only PR #57 (`db5c472decd73fe0dfe6e842010a58a296ae3972`), PR #60 (`6555b75f213d5664967b3720fe354d83b1734119`) and PR #61 (`4f7372462461afb1d93482747b7f684d4d7d4786`).
+**Baseline:** `main` at `9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4` (2026-11-30; latest mainline test-only merge PR #62 after the code audit at 4ba6a13; PR #61 remains the latest functional runtime merge)  
+**Previous relevant merges:** PR #51 (`d423e462f782fdc7d02348a1321a9c3d0f5da412`), test-only PR #57 (`db5c472decd73fe0dfe6e842010a58a296ae3972`), PR #60 (`6555b75f213d5664967b3720fe354d83b1734119`), PR #61 (`4f7372462461afb1d93482747b7f684d4d7d4786`) and test-only PR #62 (`9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4`).
+
+## GitHub issue and branch organization audit — 2026-11-30
+
+The live tracker and branch inventory were re-checked against the current remote repository, not inferred from older branch-local notes.
+
+- **Open issues:** 14 substantive issues — #17–#28, #31 and #32. Merged test-only PR #62 is tracked separately and is not included in the open-issue count. No closed requirement issue was returned by the repository issue search; none of the 14 remaining issues meets all closure criteria.
+- **Open pull requests:** 1 Draft PR, #63, containing this documentation/issue-organization update. PR #62 is merged as a test-only change; #57, #60 and #61 remain the latest functional/behavior merges.
+- **Issue categorization:** `enhancement` on #17–#28; `documentation` additionally on #28; `bug` on the cross-cutting risk/audit registers #31 and #32. Priority and closure gates are maintained in [docs/ISSUE_TRIAGE.md](docs/ISSUE_TRIAGE.md), while [ROADMAP_BACKLOG.md](ROADMAP_BACKLOG.md) remains the sole unfinished engineering queue.
+- **Branches:** the PR #62 test branch was automatically deleted by GitHub after merge and is no longer a remote ref. Remaining refs include `docs/issue-triage-audit-20261130` (Draft PR #63; documentation only, synced with current main) and the legacy docs/Android branches. `docs/reconcile-mainline-roadmap-20261130` is 0 ahead / 11 behind with no unique commits. The two Android branches are divergent (104 ahead / 12 behind and 6 ahead / 12 behind) and overlap mainline Android/UI changes; they were not merged or deleted without per-file rebase review.
+- **CI snapshot:** PR #62 exact-head MeshNet CI #588 and native E2EE #266 passed; API 36 instrumentation completed successfully (449-test suite; no failures or skips reported in runner progress). Main CI #587 on `9cd88a8` and native #265 passed before the test-only merge. Post-merge main CI #591 and native #268 were in progress at this update. After the final issue-count correction, documentation PR #63 final-head CI #596 and native E2EE #273 were queued; earlier runs #589/#592/#593/#594/#595 were superseded and cancelled by later branch commits. PR #61 exact-head CI #581 remains the 448/448 baseline for that runtime change. No result is inferred for active workflows.
+- **Branch governance:** the Branches API reports `protected=false` for `main`. The connected integration cannot read branch-protection details (403), so required checks/rulesets must be confirmed and configured by a repository administrator. No protection policy is claimed to be active.
+
+## Merged test-only PR #62
+
+PR #62 changed only `roadmap-scaffold/P0/MSG-01/tests/SqliteGroupOutboxTest.kt` (+14 lines); it added coverage that a never-dispatched CANCELLED record and recipient snapshot are pruned after 91 days. It was squash-merged as `9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4`. Exact-head CI #588 and native E2EE #266 passed; the API 36 instrumentation task completed with a 449-test suite and no failures/skips reported in progress output. The receipt-event zero assertion is an invariant, not proof of deleting an existing event: cancellation requires zero dispatch attempts and the receipt store accepts only OPEN/COMPLETE status. Existing COMPLETE-retention coverage exercises actual persisted receipt-event deletion. No production source, schema, or runtime behavior changed.
 
 ## Current source and evidence
 
-The current integration inventory is maintained in [meshnet-roadmap-integration-audit-v27.md](meshnet-roadmap-integration-audit-v27.md), with module-by-module dispositions in [ROADMAP_MODULE_INTEGRATION_DECISIONS.md](ROADMAP_MODULE_INTEGRATION_DECISIONS.md). The only active execution queue is [ROADMAP_BACKLOG.md](ROADMAP_BACKLOG.md).
+The current integration inventory is maintained in [meshnet-roadmap-integration-audit-v27.md](meshnet-roadmap-integration-audit-v27.md), with module-by-module dispositions in [ROADMAP_MODULE_INTEGRATION_DECISIONS.md](ROADMAP_MODULE_INTEGRATION_DECISIONS.md). The only active execution queue is [ROADMAP_BACKLOG.md](ROADMAP_BACKLOG.md). GitHub issue priority, branch disposition and closure evidence are tracked in [docs/ISSUE_TRIAGE.md](docs/ISSUE_TRIAGE.md).
 
 The v27 inventory classifies 77/104 modules as active wired/adapter/experimental/release-gated, 15/104 as superseded by stronger active adapters, and 12/104 as genuinely unconnected due to external authority or infrastructure requirements. These are source-integration classifications, not product-completion percentages.
 
