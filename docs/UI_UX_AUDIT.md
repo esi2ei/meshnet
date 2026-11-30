@@ -129,6 +129,7 @@ A device logcat is needed to identify the original force-close stack trace with 
 - Opening the bundled dashboard now binds only to an already-running `MeshForegroundService`; it does not create the stopped foreground service as a side effect of launching the UI. The explicit user-initiated mesh-start path retains `BIND_AUTO_CREATE`.
 - Startup recovery of the offline-library catalogue keeps individually verified entries available in memory when the best-effort index rewrite fails. A targeted instrumentation regression injects that write failure.
 - Restoring pending offline-wallet chunks is guarded against a failed SharedPreferences rewrite so that a persistence error does not abort foreground-service initialization. The validated in-memory state remains available for a later retry; this failure is logged and is not reported as durable persistence success.
+- The explicit mesh-start path now enters foreground immediately after notification-channel and user-intent validation, before Keystore credential reads or old-group SQLite cleanup. Startup rejection paths remove the temporary foreground notification, and the offline verifier guards the ordering and cleanup.
 
 ### Home navigation and Android system Back follow-up
 
