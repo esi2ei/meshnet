@@ -149,3 +149,8 @@ A device logcat is needed to identify the original force-close stack trace with 
 
 - Centralized the native minimum group-passphrase length at 24 characters. The Network setup blocks a non-empty shorter value and the foreground service rejects it before opening persistent stores, reading saved credentials or clearing previous-group queues and membership. Blank input remains the explicit reuse-saved-credential path.
 - Added a boundary instrumentation test for exactly 24 characters and source guards for validation ordering and preservation of old group data on rejection.
+
+### Group-switch rollback follow-up
+
+- A replacement group passphrase is now committed before the previous group's membership/outbox data is deleted. The service snapshots verified membership events first; if the following SQLite outbox transaction fails, it restores those events and the prior saved credential. If credential rollback itself fails, it clears the old encrypted outbox best-effort so old-key ciphertext cannot be replayed under the new key.
+- Added `MeshGroupMembershipStore.allEvents()` for a verified all-group snapshot and an instrumentation test proving a snapshot survives clear/restore across multiple groups. The source verifier guards the save → membership clear → outbox clear order and compensating paths.
