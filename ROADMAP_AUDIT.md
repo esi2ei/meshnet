@@ -82,6 +82,13 @@ Exact-head MeshNet CI #581 passed Node 22 dependency installation/typecheck/prod
 
 The fix does not implement export/import or restore. Retained EXPIRED/QUARANTINED evidence can still consume capacity; enqueue remains fail-closed when limits are reached. Physical multi-device acceptance, independent review, capacity-warning UX and authenticated export/recovery remain open.
 
+
+## PR #77 — foreground notification privacy boundary (2026-12-01)
+
+PR [#77](https://github.com/esi2ei/meshnet/pull/77) isolates authenticated v6 chat delivery from operational service events and keeps full message text in the active app UI while displaying only a generic encrypted-message alert outside the app. The v7 committed-message path receives the same treatment. The follow-up also marks private-file grant/request/revocation metadata, recipient IDs, private filenames and private-transfer errors as private; those events display only a generic private-activity alert. Ordinary connectivity state and explicitly public file names remain readable.
+
+Regression tests cover the v6 callback split, message sender/plaintext redaction, private filename/recipient redaction, and readability of ordinary service events. The change does not alter wire format, crypto, persistence, offline queueing or the React/native bridge. It is an open PR, not merged. Exact-head Node 22/offline/Android API 36/native E2EE checks remain the merge gate. Physical lock-screen, notification-history, wearable and OEM behavior remains under NOTIF-01 and is not inferred from emulator helper tests.
+
 ## Remaining acceptance work
 
 The product is not roadmap-complete or release-ready. The active queue records only unfinished work, including:
