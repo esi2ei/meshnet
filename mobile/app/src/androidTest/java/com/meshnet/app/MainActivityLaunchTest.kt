@@ -105,6 +105,27 @@ class MainActivityLaunchTest {
             }
             assertTrue("The redesigned navigation must expose the More menu and Back callback", moreOpened)
 
+            scenario.onActivity { it.onBackPressed() }
+            var moreDismissedAndFocused = false
+            while (!moreDismissedAndFocused && android.os.SystemClock.uptimeMillis() < deadline) {
+                moreDismissedAndFocused = evaluateDashboard(
+                    dashboard,
+                    """(function(){const b=document.querySelector('button[aria-controls="meshnet-more-menu"]');return !!b&&!document.querySelector('#meshnet-more-menu')&&document.activeElement===b;})()"""
+                ) == "true"
+                if (!moreDismissedAndFocused) Thread.sleep(100)
+            }
+            assertTrue("Android Back must dismiss More and return focus to its toggle", moreDismissedAndFocused)
+
+            moreOpened = false
+            while (!moreOpened && android.os.SystemClock.uptimeMillis() < deadline) {
+                moreOpened = evaluateDashboard(
+                    dashboard,
+                    """(function(){const b=document.querySelector('button[aria-controls="meshnet-more-menu"]');if(!b)return false;b.click();return true;})()"""
+                ) == "true"
+                if (!moreOpened) Thread.sleep(100)
+            }
+            assertTrue("The More menu must reopen after Android Back dismisses it", moreOpened)
+
             var settingsClicked = false
             while (!settingsClicked && android.os.SystemClock.uptimeMillis() < deadline) {
                 settingsClicked = evaluateDashboard(
