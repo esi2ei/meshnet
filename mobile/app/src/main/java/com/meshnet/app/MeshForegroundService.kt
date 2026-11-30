@@ -2083,7 +2083,8 @@ class MeshForegroundService : Service() {
     }
 
     fun startIpOverlay(localIp: String) {
-        router ?: throw IllegalStateException("Start the local mesh before enabling its IP overlay")
+        val activeMeshRouter = router
+            ?: throw IllegalStateException("Start the local mesh before enabling its IP overlay")
         val reserved = ipAddressLease?.ipv4?.let(MeshIpAddress::fromIpv4Long)
             ?: prepareIpOverlayAddress()
         require(localIp == reserved) { "VPN address does not match this device's durable group lease" }
@@ -2093,7 +2094,7 @@ class MeshForegroundService : Service() {
         val packetRouter = MeshIpPacketRouter(
             localNodeId = nodeId,
             localIp = localIp,
-            sendToNode = { destination, payload -> router?.sendEphemeralTo(destination, payload) == true },
+            sendToNode = { destination, payload -> activeMeshRouter.sendEphemeralTo(destination, payload) },
             onTransportStatus = ::emit,
             deliverPacket = { packet -> ipPacketListener?.invoke(packet) ?: false },
             resolveName = { name ->
