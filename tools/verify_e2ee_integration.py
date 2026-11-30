@@ -98,6 +98,14 @@ need("credential forgetting waits for any in-flight E2EE coordinator operation b
      "@Volatile private var e2eeCoordinator" in service and
      "clearE2eeStateForForget()" in service and
      "fun clearAllState() = synchronized(lock)" in coordinator)
+for protected_method in ("sendToDevice", "syncGroupEvents", "receiveEvent", "acknowledgeInboxEvent",
+                         "startGroupEpoch", "ensureGroupEpochCurrent", "resumeGroupEpochKeyDistribution",
+                         "sendGroupMessage", "flushOutbox", "mutateGroupMessage"):
+    method_start = coordinator.find(f"fun {protected_method}(")
+    lock_start = coordinator.find("= synchronized(lock) {", method_start)
+    if method_start < 0 or lock_start < 0 or "state.assertActive()" not in coordinator[lock_start:lock_start + 120]:
+        fail(f"Stale E2EE coordinator must fail closed before work in {protected_method}")
+
 explicit_optin = service[service.index("fun setGroupE2eeEnabled"):service.index("fun sendE2eeGroupMessage(")]
 if ("val coordinator = e2eeCoordinatorFor(identity)" not in explicit_optin or
         explicit_optin.index("val coordinator = e2eeCoordinatorFor(identity)") > explicit_optin.index("e2eeExecutor.execute")):
