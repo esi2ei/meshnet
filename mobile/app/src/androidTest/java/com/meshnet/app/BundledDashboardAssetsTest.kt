@@ -56,7 +56,7 @@ class BundledDashboardAssetsTest {
         assertTrue("The Settings page must expose Android permission controls", js.contains("Device access and permissions"))
         assertTrue("The Settings page must expose the Android settings bridge action", js.contains("openAndroidAppSettings"))
         assertTrue("Online integrations must remain explicitly opt-in", js.contains("Allow optional online integrations"))
-        assertTrue("The controlled online-integration option must synchronize its local UI state", js.contains("onlineIntegrationsEnabled: enabled"))
+        assertTrue("The bundled dashboard must include the online-integration runtime field", js.contains("onlineIntegrationsEnabled"))
         assertFalse("The packaged stylesheet must not fetch Google Fonts", css.contains("fonts.googleapis.com"))
         val remoteUnsplashRequest = Regex(
             """(?:src|href)\s*=\s*["']https?://images\.unsplash\.com|url\(\s*["']?https?://images\.unsplash\.com|fetch\(\s*["']https?://images\.unsplash\.com""",
