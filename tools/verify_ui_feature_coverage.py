@@ -281,6 +281,15 @@ if "grid-cols-2 gap-1" not in workspace or "sm:grid-cols-4" not in workspace or 
     fail("All eight primary destinations must be visible in responsive phone, tablet and expanded grids")
 if len(declared_tabs) != 8 or "settings" not in declared_tabs:
     fail("The eight primary destinations, including Settings, must be present")
+if "onSystemBackPressed?: () => boolean;" not in workspace or "onSystemBackPressed: () => {" not in workspace:
+    fail("The React workspace must expose a typed system-Back callback for secondary navigation")
+if "activeTabRef.current !== 'home'" not in workspace:
+    fail("System Back must return secondary destinations to the Home tab")
+if "override fun onBackPressed()" not in activity or "window.MeshNetUI.onSystemBackPressed()" not in activity:
+    fail("The Android Activity must delegate system Back to the bundled dashboard before finishing")
+for section in ("Home", "Settings", "Network", "Messages", "Group & safety", "Library", "Wallet", "Activity"):
+    if f'<div><div className="text-sm font-medium text-teal-100">{section}</div>' not in workspace:
+        fail(f"The Home overview must explain the {section} destination")
 if workspace.count("runtime.e2eeInbox.map") != 1 or workspace.find("Received encrypted messages") < workspace.find("Queue encrypted message") or workspace.find("Received encrypted messages") > workspace.find("Destination-aware routing"):
     fail("The decrypted inbox must be displayed in the Messages section, next to the composer")
 for optional_panel in (
