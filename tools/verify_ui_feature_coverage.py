@@ -466,7 +466,7 @@ if 'button[aria-controls="meshnet-more-menu"]' not in android_tests or "#meshnet
     fail("Android Back instrumentation must open More and select Settings through the redesigned navigation")
 if 'button[aria-label^="Settings."]' in android_tests or 'getAttribute(\'aria-pressed\')' in android_tests:
     fail("Android Back instrumentation must not depend on the removed eight-tab aria-pressed navigation")
-if 'getAttribute("aria-current")' not in android_tests or 'includes(\'Settings\')' not in android_tests:
+if "getAttribute('aria-current')" not in android_tests or "includes('Settings')" not in android_tests:
     fail("Android Back instrumentation must verify the accessible current-section announcement")
 
 for secondary in ("Group & safety", "Wallet", "Settings", "Activity"):
