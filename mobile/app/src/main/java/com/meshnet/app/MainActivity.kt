@@ -279,7 +279,7 @@ class MainActivity : Activity() {
             setBackgroundColor(android.graphics.Color.rgb(10, 21, 32))
         }
         val heading = TextView(this).apply {
-            text = "MeshNet is still running"
+            text = "MeshNet dashboard is unavailable"
             textSize = 20f
             setTextColor(android.graphics.Color.WHITE)
         }
