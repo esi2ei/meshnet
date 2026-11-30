@@ -2,7 +2,7 @@
 
 **Audited:** 2026-11-30  
 **Repository:** `esi2ei/meshnet`  
-**Baseline:** `main` at `4f7372462461afb1d93482747b7f684d4d7d4786` (2026-11-30; squash-merged PR #61)  
+**Baseline:** `main` at `a70a20c900992eb0deb70c6a97e14eed95db92a9` (2026-11-30; squash-merged PR #61)  
 **Previous relevant merges:** PR #51 (`d423e462f782fdc7d02348a1321a9c3d0f5da412`), test-only PR #57 (`db5c472decd73fe0dfe6e842010a58a296ae3972`), PR #60 (`6555b75f213d5664967b3720fe354d83b1734119`) and PR #61 (`4f7372462461afb1d93482747b7f684d4d7d4786`).
 
 ## Current source and evidence
@@ -34,7 +34,7 @@ Exact-head MeshNet CI #577 passed Node 22 dependency installation/typecheck/prod
 
 PR #61 was squash-merged into `main` as `4f7372462461afb1d93482747b7f684d4d7d4786`; candidate `ec3221166aa6647321a6387ea8c6373af5289ecb` changed only the active v7 outbox cleanup predicate and its Android SQLite regression tests. Automatic 90-day cleanup now applies only to `COMPLETE` messages (every immutable snapshot recipient has a DELIVERED or READ receipt) and `CANCELLED` messages cancelled before dispatch. `EXPIRED` (including partial-delivery) and `QUARANTINED` records retain their immutable recipient snapshots and signed receipt events; there is no silent deletion of these records.
 
-Exact-head MeshNet CI #581 passed Node 22 dependency installation/typecheck/production build, offline infrastructure and roadmap validation, APK build/signature/checksum, and API 36 instrumentation (**448 passed, 0 failed, 0 skipped**). Native E2EE #260 passed Rust crypto tests and Android native-library/ABI checks. After merge, main native E2EE #261 passed; main CI #583 is the post-merge recheck. Emulator output showed transient console/ADB startup retries before recovering and completing all 448 tests. This is emulator evidence, not physical-device acceptance.
+Exact-head MeshNet CI #581 passed Node 22 dependency installation/typecheck/production build, offline infrastructure and roadmap validation, APK build/signature/checksum, and API 36 instrumentation (**448 passed, 0 failed, 0 skipped**). Native E2EE #260 passed Rust crypto tests and Android native-library/ABI checks. After merge, main native E2EE #261 passed. Main CI #585 and native E2EE #263 are running for the current protocol-documentation commit. Emulator output showed transient console/ADB startup retries before recovering and completing all 448 tests. This is emulator evidence, not physical-device acceptance.
 
 The fix does not implement export/import or restore. Retained EXPIRED/QUARANTINED evidence can still consume capacity; enqueue remains fail-closed when limits are reached. Physical multi-device acceptance, independent review, capacity-warning UX and authenticated export/recovery remain open.
 
@@ -59,6 +59,7 @@ See [ROADMAP_BACKLOG.md](ROADMAP_BACKLOG.md) for the ordered tasks and exit evid
 | `ROADMAP_AUDIT.md` | Current concise audit and validation boundary |
 | `meshnet-roadmap-integration-audit-v27.md` | Current module integration inventory |
 | `ROADMAP_MODULE_INTEGRATION_DECISIONS.md` | Superseded/active/unconnected module decisions |
+| `docs/GROUP_DELIVERY_PROTOCOL.md` | Current v6/v7 membership and group-delivery protocol, trust boundaries, retention and capacity |
 | `docs/DEVELOPMENT_ROADMAP.md` | Detailed product/workstream requirements and acceptance criteria |
 | `ROADMAP_IMPLEMENTATION_WORKSPACE.md` | Scaffold organization, source sets and verifier boundaries |
 | `roadmap-scaffold/STATUS_REGISTER.csv` | Per-work-product traceability register |

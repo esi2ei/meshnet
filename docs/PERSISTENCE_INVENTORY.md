@@ -1,7 +1,7 @@
 # MeshNet persistence inventory
 
 **Reviewed:** 2026-11-30  
-**Code baseline:** `main` at `4f7372462461afb1d93482747b7f684d4d7d4786` (2026-11-30; includes PR #57 migration rollback, PR #60 startup/E2EE lifecycle and PR #61 v7 evidence-retention changes).  
+**Code baseline:** `main` at `a70a20c900992eb0deb70c6a97e14eed95db92a9` (2026-11-30; includes PR #57 migration rollback, PR #60 startup/E2EE lifecycle and PR #61 v7 evidence-retention changes).  
 **Purpose:** record the actual production storage owners, transaction boundaries, encryption properties and recovery limits. This is an inventory, not a claim that DATA-01 is complete.
 
 ## Android backup policy
