@@ -67,6 +67,63 @@ class MeshE2eeVaultTest {
         }
     }
 
+    @Test
+    fun credentialRemovalDeletesEncryptedStateAndFencesStaleCoordinators() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val first = MeshE2eeStateStore(context)
+        try {
+            first.write("olm-account", "private-account-pickle-${System.nanoTime()}")
+            first.write("megolm-session", "private-group-ratchet-${System.nanoTime()}")
+            assertTrue(first.read("olm-account") != null)
+
+            first.clearAll()
+
+            assertEquals(null, first.read("olm-account"))
+            assertEquals(null, first.read("megolm-session"))
+            assertTrue(
+                "A coordinator created before Forget must not recreate vault state after a later opt-in",
+                runCatching { first.write("late-old-session", "must-not-return") }.isFailure
+            )
+
+            val fresh = MeshE2eeStateStore(context)
+            fresh.activateAfterExplicitOptIn()
+            fresh.write("new-olm-account", "new-session-after-explicit-opt-in")
+            assertEquals("new-session-after-explicit-opt-in", fresh.read("new-olm-account"))
+            fresh.activateAfterExplicitOptIn()
+            assertEquals(
+                "Repeated explicit opt-in must not destroy an already active E2EE account",
+                "new-session-after-explicit-opt-in",
+                fresh.read("new-olm-account")
+            )
+            assertTrue(
+                "An older coordinator must not lift a newer generation's fence",
+                runCatching { first.activateAfterExplicitOptIn() }.isFailure
+            )
+            assertTrue(
+                "The old generation must remain fenced even after a new device opt-in",
+                runCatching { first.write("late-old-session", "must-not-return") }.isFailure
+            )
+
+            fresh.clearAll()
+            assertTrue(
+                "A coordinator that performed Forget must not reactivate itself",
+                runCatching { fresh.activateAfterExplicitOptIn() }.isFailure
+            )
+            val reactivated = MeshE2eeStateStore(context)
+            reactivated.activateAfterExplicitOptIn()
+            reactivated.write("reactivated-olm-account", "new-session-after-second-explicit-opt-in")
+            assertEquals(
+                "A newly created coordinator may initialize the next empty generation",
+                "new-session-after-second-explicit-opt-in",
+                reactivated.read("reactivated-olm-account")
+            )
+        } finally {
+            // Leave no test state or Keystore material behind for other instrumentation tests.
+            runCatching { MeshE2eeStateStore(context).clearAll() }
+            runCatching { MeshE2eeStateStore(context).activateAfterExplicitOptIn() }
+        }
+    }
+
     private fun recordFile(context: Context, recordId: String): File {
         val hash = MessageDigest.getInstance("SHA-256")
             .digest(recordId.toByteArray(Charsets.UTF_8))

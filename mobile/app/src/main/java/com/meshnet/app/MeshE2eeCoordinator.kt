@@ -23,8 +23,19 @@ internal class MeshE2eeCoordinator(context: Context, private val identity: MeshD
     private val state = MeshE2eeStateStore(context)
     private val lock = Any()
 
+    /** Wait for any in-flight coordinator operation, then destructively remove all private E2EE state. */
+    fun clearAllState() = synchronized(lock) {
+        state.clearAll()
+    }
+
     /** Create or restore the Olm account and maintain a replenishable pool of published OTKs. */
-    fun initializeAndPublishPrekeys(client: MeshControlPlaneClient): JSONObject = synchronized(lock) {
+    fun initializeAndPublishPrekeys(
+        client: MeshControlPlaneClient,
+        allowActivationAfterForget: Boolean = false
+    ): JSONObject = synchronized(lock) {
+        // Only the explicit UI opt-in may release a forgotten-state fence. Scheduled
+        // maintenance is deliberately read/write-only within its existing generation.
+        if (allowActivationAfterForget) state.activateAfterExplicitOptIn() else state.assertActive()
         val status = client.prekeyStatus()
         var accountPickle = state.read(ACCOUNT_RECORD)
         if (accountPickle == null) {

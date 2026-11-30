@@ -24,6 +24,7 @@ native = read("mobile/native/meshnet-e2ee/src/lib.rs")
 cargo = read("mobile/native/meshnet-e2ee/Cargo.toml")
 vault = read("mobile/app/src/main/java/com/meshnet/app/MeshE2eeVault.kt")
 state = read("mobile/app/src/main/java/com/meshnet/app/MeshE2eeStateStore.kt")
+vault_tests = read("mobile/app/src/androidTest/java/com/meshnet/app/MeshE2eeVaultTest.kt")
 
 need("server verifies each OTK against enrolled P-256 identity with a separate signature domain",
      "meshnet.one-time-prekey.v1" in server and "identity_key.verify(raw_sig" in server)
@@ -81,6 +82,15 @@ need("Android Megolm roster fingerprint includes membership generation sequence"
      "${it.deviceId}:${it.joinedAfterSeq}" in coordinator)
 need("Android AtomicFile reads recover backup before reporting missing cryptographic state",
      "target.openRead()" in vault and "target.baseFile.exists()" not in vault)
+need("credential removal fences old E2EE coordinator generations and requires explicit opt-in to reactivate",
+     "KEY_GENERATION" in state and "KEY_FORGOTTEN" in state and
+     "fun assertActive()" in state and "fun activateAfterExplicitOptIn()" in state and
+     "allowActivationAfterForget: Boolean = false" in coordinator and
+     "state.assertActive()" in coordinator and
+     "allowActivationAfterForget = true" in service and
+     "coordinator.initializeAndPublishPrekeys(client)" in service and
+     "credentialRemovalDeletesEncryptedStateAndFencesStaleCoordinators" in vault_tests and
+     "hasPersistedStateArtifacts()" in vault)
 need("Kotlin compile and state-transition harnesses are reproducible from the source bundle",
      "test_e2ee_coordinator_compile.sh" in read("infra/scripts/validate-offline.sh") and
      "test_e2ee_epoch_gate.sh" in read("infra/scripts/validate-offline.sh") and

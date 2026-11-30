@@ -44,6 +44,105 @@ class MeshRouterReceiptTest {
     }
 
     @Test
+    fun receiptIsQueuedOnlyAfterPersistentReplayMarkerCommits() {
+        val passphrase = "a sufficiently long group passphrase"
+        val senderFrames = mutableListOf<ByteArray>()
+        val receiverReceipts = mutableListOf<MeshFrame>()
+        val senderSeen = mutableSetOf<String>()
+        val receiverSeen = mutableSetOf<String>()
+        val receivedEvents = mutableListOf<String>()
+        var replayMarkerCommitted = false
+        val sender = MeshRouter(
+            nodeId = "sender_01",
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { senderFrames.add(it); true },
+            onMessage = {},
+            hasReceived = { it in senderSeen },
+            markReceived = { id, _ -> !senderSeen.add(id) },
+            acknowledge = { _, _ -> 0 }
+        )
+        val receiver = MeshRouter(
+            nodeId = "receiver1",
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { bytes ->
+                val frame = MeshFrame.decode(bytes)
+                if (frame.kind == MeshFrame.KIND_ACK) {
+                    assertTrue(
+                        "A delivery receipt must not be queued before replay state is durable",
+                        replayMarkerCommitted
+                    )
+                    receiverReceipts.add(frame)
+                }
+                true
+            },
+            onMessage = { receivedEvents.add(it) },
+            hasReceived = { it in receiverSeen },
+            markReceived = { id, _ ->
+                val duplicate = !receiverSeen.add(id)
+                if (!duplicate) replayMarkerCommitted = true
+                duplicate
+            },
+            acknowledge = { _, _ -> 0 }
+        )
+
+        assertTrue(sender.sendMessage("persist-before-ack"))
+        val message = senderFrames.map { MeshFrame.decode(it) }
+            .single { it.kind == MeshFrame.KIND_MESSAGE }
+
+        assertTrue(receiver.receive(message.encode()))
+        assertTrue(replayMarkerCommitted)
+        assertEquals(1, receiverReceipts.size)
+        assertEquals(message.id, receiverReceipts.single().ackFor)
+        assertTrue(receivedEvents.any { it.contains("persist-before-ack") })
+    }
+
+    @Test
+    fun receiptIsNotSentWhenPersistentReplayMarkerCommitFails() {
+        val passphrase = "a sufficiently long group passphrase"
+        val senderFrames = mutableListOf<ByteArray>()
+        val receiverFrames = mutableListOf<ByteArray>()
+        val senderSeen = mutableSetOf<String>()
+        val receiverSeen = mutableSetOf<String>()
+        val events = mutableListOf<String>()
+        var failReplayCommit = true
+        val sender = MeshRouter(
+            nodeId = "sender_01",
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { senderFrames.add(it); true },
+            onMessage = {},
+            hasReceived = { it in senderSeen },
+            markReceived = { id, _ -> !senderSeen.add(id) },
+            acknowledge = { _, _ -> 0 }
+        )
+        val receiver = MeshRouter(
+            nodeId = "receiver1",
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { bytes -> receiverFrames.add(bytes); true },
+            onMessage = { events.add(it) },
+            hasReceived = { it in receiverSeen },
+            markReceived = { id, _ ->
+                if (failReplayCommit) throw IllegalStateException("injected SQLite write failure")
+                !receiverSeen.add(id)
+            },
+            acknowledge = { _, _ -> 0 }
+        )
+        assertTrue(sender.sendMessage("retry-after-storage-recovery"))
+        val message = senderFrames.map { MeshFrame.decode(it) }
+            .single { it.kind == MeshFrame.KIND_MESSAGE }
+
+        assertFalse(receiver.receive(message.encode()))
+        assertTrue(receiverFrames.none { MeshFrame.decode(it).kind == MeshFrame.KIND_ACK })
+        assertTrue(events.any { it.contains("no delivery receipt was sent") })
+
+        failReplayCommit = false
+        assertTrue(receiver.receive(message.encode()))
+        assertTrue(receiverFrames.any {
+            val frame = MeshFrame.decode(it)
+            frame.kind == MeshFrame.KIND_ACK && frame.ackFor == message.id
+        })
+    }
+
+    @Test
     fun relayReencryptsPayloadForUpdatedAuthenticatedRoute() {
         val passphrase = "a sufficiently long group passphrase"
         val senderIdentity = MeshDeviceIdentity.generateEphemeral()

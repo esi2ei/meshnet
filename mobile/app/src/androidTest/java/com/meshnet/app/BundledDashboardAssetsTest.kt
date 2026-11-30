@@ -52,6 +52,11 @@ class BundledDashboardAssetsTest {
         val js = context.assets.open("web/assets/$javascript").bufferedReader().use { it.readText() }
         val css = context.assets.open("web/assets/$stylesheet").bufferedReader().use { it.readText() }
         assertTrue("The UI bundle must expose the native runtime controls", js.contains("MeshNetNative"))
+        assertTrue("The dashboard must expose a dedicated Settings destination", js.contains("App settings"))
+        assertTrue("The Settings page must expose Android permission controls", js.contains("Device access and permissions"))
+        assertTrue("The Settings page must expose the Android settings bridge action", js.contains("openAndroidAppSettings"))
+        assertTrue("Online integrations must remain explicitly opt-in", js.contains("Allow optional online integrations"))
+        assertTrue("The bundled dashboard must include the online-integration runtime field", js.contains("onlineIntegrationsEnabled"))
         assertFalse("The packaged stylesheet must not fetch Google Fonts", css.contains("fonts.googleapis.com"))
         val remoteUnsplashRequest = Regex(
             """(?:src|href)\s*=\s*["']https?://images\.unsplash\.com|url\(\s*["']?https?://images\.unsplash\.com|fetch\(\s*["']https?://images\.unsplash\.com""",

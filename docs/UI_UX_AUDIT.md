@@ -55,3 +55,121 @@ The source verifier checks the UI contract and discoverability markers, not whet
 - The dashboard pauses its 1.5-second native-status polling while the Android app is backgrounded, then refreshes and resumes polling when the app returns to the foreground.
 
 - Set the advanced disclosure headers to a 48 px minimum touch target on mobile, matching the dashboard's existing control target floor; the offline verifier now guards this too.
+
+
+## Follow-up: Android resilience and dedicated settings
+
+**Implementation branch:** `fix/android-crash-settings-ux-20261130`
+
+- Added a dedicated Settings destination for device permissions, privacy/online integration consent, group E2EE, the optional global bridge, experimental v7 delivery, identity export and explicit credential/data removal. Destructive actions still require Android-side confirmation.
+- Added a direct Android app-settings deep link so users can review nearby-device, Bluetooth, Wi-Fi, microphone, camera, notification and VPN permissions in the operating system.
+- Preserved safe defaults: online integrations, global relaying and experimental delivery remain opt-in. Controls stay unavailable only when actual platform or protocol prerequisites are not met; Settings explains those prerequisites.
+- Changed primary navigation to a responsive 2-column phone grid, 4-column medium-screen grid and 8-column expanded-screen grid, keeping all eight destinations visible without horizontal scrolling.
+- Added WebView main-frame failure and renderer-process recovery. A failed renderer is detached and destroyed, the local dashboard is rebuilt up to a bounded retry count, and a native fallback screen offers retry and Android settings instead of leaving a blank screen.
+- Reset the bounded WebView recovery counter after the active bundled dashboard finishes loading successfully, so the retry limit applies to consecutive failures rather than the entire Activity lifetime; the source verifier now guards this lifecycle transition.
+- Wrapped native runtime-status reads with a complete fallback snapshot and added explicit service-bind/unbind error handling so an optional status provider or service transition cannot take down the dashboard UI.
+- Removed the redundant duplicate startup status read and changed foreground polling from 1.5 to 3 seconds. Native callbacks still publish immediate updates after user actions.
+- Added instrumentation coverage for launching the Android Activity and source-level assertions for the Settings route and actions. CI is the final execution point for the requested end-of-work test pass.
+
+## Verification boundary
+
+A device logcat is needed to identify the original force-close stack trace with certainty. These changes cover the missing WebView lifecycle recovery path and contain status-provider failures; they do not prove every possible native exception is eliminated. Android permission grants, radio behavior, wallet-provider handoff and a human visual walkthrough still depend on the target phone.
+
+
+## Targeted relationship audit: runtime status and Settings state
+
+- Completed a field-level contract check between `NativeRuntimeStatus` and the Android JSON snapshot. The service-disconnected branch previously omitted `optedIn` and all five group-capability counters; it now returns explicit false/zero defaults matching the browser initial state and the safe-fallback state.
+- The optional online-integration checkbox was controlled by `runtime.onlineIntegrationsEnabled`, while the Android setter only wrote SharedPreferences. It now updates React state immediately and Android publishes the persisted runtime snapshot back through `MeshNetUI.onNativeEvent`.
+- Extended the offline verifier and bundled-dashboard instrumentation assertion to guard both relationships against regression.
+- Targeted paths: disconnected-service status, settings preference write/readback, JavaScript bridge method parity, and settings control state synchronization.
+
+
+### Follow-up: service-bound but not-yet-ready state
+
+- The first status audit covered a null Activity service reference, but the normal Android path often binds the service before any group or router is initialized. The Service's own not-initialized JSON branch also needed explicit zero counters; these are now present at their actual source of truth.
+- Confirmed that `append()` already publishes the updated `NativeRuntimeStatus`. The online-integration setter therefore persists the preference and reports the event once; an extra duplicate publish was removed. The React checkbox still updates optimistically and is reconciled from that native snapshot.
+- The verifier now inspects `MeshForegroundService.groupCapabilityStatusJson()`, not just the Activity's disconnected fallback, and asserts the full zero-valued capability contract.
+
+
+### Follow-up: keep every destination visible on mobile
+
+- Replaced the horizontally scrolling eight-tab strip with a responsive 2-column phone grid, 4-column medium-screen grid and 8-column expanded-screen grid. All eight sections are visible without requiring a swipe to discover Settings or Activity.
+- The source verifier now guards the responsive navigation layout and all eight destination panels.
+
+
+### Follow-up: consume native event snapshots once
+
+- `publishRuntimeStatus` already includes the full runtime snapshot. The React callback previously set that state and then immediately fetched the same snapshot again. It now consumes the event payload directly, initializes the E2EE HTTPS endpoint from the same payload when needed, and only falls back to a read when the event has no status object.
+- The offline verifier guards against reintroducing a duplicate bridge read on native events.
+
+
+### Follow-up: group-action prerequisites and truthful operation results
+
+- Group E2EE, v7 delivery and global-bridge preferences are group-scoped. The native service clears the active membership when the mesh stops, so those writes cannot be committed while stopped even when a local opt-in value was previously set. Settings and the duplicate Group controls now keep those switches disabled until the mesh is running, and Settings explains why.
+- The Group policy rebroadcast action now reports the Boolean returned by Native instead of silently ignoring it.
+- The device-revocation ACK action now parses the control-plane result and reports success only when the server returns `acknowledged: true`; it refreshes pending events after a confirmed acknowledgement. A failed or rejected ACK is no longer shown as success.
+- The offline verifier guards both active-mesh prerequisites and truthful operation-result handling.
+
+
+### Follow-up: group-action availability
+
+- Group policy rebroadcast and server-acknowledgement of owner-signed device revocation both require the active local group/control-plane context in the Android service. Their UI buttons are now disabled while the mesh is stopped, matching the native prerequisites.
+- The offline verifier guards both active-mesh conditions.
+
+### Follow-up: truthful Devnet transfer feedback
+
+- Changed the Android JavaScript bridge to return whether the Devnet transfer request passed local checks and was accepted for wallet handoff. Validation failures (including disabled optional-online consent, missing wallet authorization, invalid amount/address and wallet-association setup failures) return `false`; asynchronous wallet signing/chain submission remains a later operation and is not reported as completed by this return value.
+- Hardened the shared synchronous UI-bridge dispatcher: a timeout cancels a callback only while it is still queued; if execution has started, the caller waits for the real result. This prevents a false rejection followed by a late privileged operation.
+- Updated the TypeScript bridge contract to `boolean` and the wallet button to distinguish “accepted by Android; waiting for wallet authorization” from “Android did not start the transfer”. The UI no longer shows a successful wallet handoff merely because the user tapped the button.
+- Added an Android instrumentation regression for rejection while optional online integrations are disabled, and extended the offline source verifier to guard the consent check ordering, Kotlin/TypeScript return type and non-optimistic UI copy.
+- Verification boundary: this test exercises local consent rejection only; real MWA wallet approval, signing, Devnet submission and confirmation still require the external wallet/device and network.
+
+### Startup and service lifecycle follow-up
+
+- Opening the bundled dashboard now binds only to an already-running `MeshForegroundService`; it does not create the stopped foreground service as a side effect of launching the UI. The explicit user-initiated mesh-start path retains `BIND_AUTO_CREATE`.
+- Startup recovery of the offline-library catalogue keeps individually verified entries available in memory when the best-effort index rewrite fails. A targeted instrumentation regression injects that write failure.
+- Restoring pending offline-wallet chunks is guarded against a failed SharedPreferences rewrite so that a persistence error does not abort foreground-service initialization. The validated in-memory state remains available for a later retry; this failure is logged and is not reported as durable persistence success.
+- The explicit mesh-start path now enters foreground immediately after notification-channel and user-intent validation, before Keystore credential reads or old-group SQLite cleanup. Startup rejection paths remove the temporary foreground notification, and the offline verifier guards the ordering and cleanup.
+- Service `onCreate()` now only prepares the notification channel. SQLite queue, Keystore credential, wallet and offline-library stores are initialized lazily after foreground promotion on `ACTION_START`; the explicit forget-credentials path initializes them before cleanup. STOP/destroy paths tolerate an uninitialized service instance, and the verifier guards this lifecycle boundary.
+- Group startup now places OfflineLibrary, membership store/event, Router and transport construction inside one guarded initialization boundary. Unexpected setup exceptions are logged, the partially initialized mesh is cleaned up best-effort and the foreground notification is removed instead of letting an uncaught service exception terminate the app. The source verifier checks that the guard covers these cross-layer constructors.
+
+### Home navigation and Android system Back follow-up
+
+- The Home overview now explains all eight primary destinations, including Home and Settings, rather than omitting two entries from the section guide.
+- Android system Back is routed through the bundled dashboard. From any secondary destination it returns to Home; when Home is already selected (or the WebView bridge is unavailable), Android retains the normal Activity Back behavior. A bounded 750 ms fallback ensures an unresponsive WebView cannot trap Back indefinitely. The foreground mesh service is not stopped by leaving the dashboard.
+- Added an API 36 instrumentation regression that selects Settings, invokes the Activity Back callback, verifies that Home becomes selected and checks that the Activity remains open. The source verifier also guards the React callback, Android delegation and complete Home overview.
+
+### Message receipt durability follow-up
+
+- Fresh v6 message delivery now commits its replay marker to the durable receiver store before generating an ACK or forwarding the frame. If the replay-marker write fails, the router returns a retryable failure and does not issue a receipt that could cause the sender to retire its durable copy.
+- Added Android instrumentation regressions proving the receipt is queued only after the marker commit and that an injected storage failure withholds the receipt. The source verifier guards the persist → ACK → relay ordering.
+- Boundary: this protects the router's replay/receipt ordering; application payload handlers still need their own idempotency/atomicity contracts for side effects that span other stores.
+
+### Group passphrase validation before cleanup
+
+- Centralized the native minimum group-passphrase length at 24 characters. The Network setup blocks a non-empty shorter value and the foreground service rejects it before opening persistent stores, reading saved credentials or clearing previous-group queues and membership. Blank input remains the explicit reuse-saved-credential path.
+- Added a boundary instrumentation test for exactly 24 characters and source guards for validation ordering and preservation of old group data on rejection.
+
+### Group-switch rollback follow-up
+
+- A replacement group passphrase is now committed before the previous group's membership/outbox data is deleted. The service snapshots verified membership events first; if the following SQLite outbox transaction fails, it restores those events and the prior saved credential. If credential rollback itself fails, it clears the old encrypted outbox best-effort so old-key ciphertext cannot be replayed under the new key.
+- Added `MeshGroupMembershipStore.allEvents()` for a verified all-group snapshot and an instrumentation test proving a snapshot survives clear/restore across multiple groups. The source verifier guards the save → membership clear → outbox clear order and compensating paths.
+
+### Encrypted E2EE vault credential-removal boundary
+
+- The destructive Settings action now deletes the encrypted `MeshE2eeStateStore` record and Android Keystore AES key as well as native group credentials, the mesh outbox, membership, and offline-library namespaces. It also clears the local E2EE opt-in/control-plane preferences and reports incomplete deletion rather than success if any part fails.
+- E2EE state removal increments a durable generation and installs a forgotten-state fence. Existing coordinators cannot write into the new generation, even after a later explicit opt-in. A new coordinator can activate only after the encrypted AtomicFile base, backup and staging copies are all confirmed absent.
+- Added instrumentation coverage for deletion, stale-writer rejection and explicit re-activation. The source verifier guards the Settings deletion path and the vault lifecycle fence.
+
+
+### Exact-head CI validation for Draft PR #55
+
+**Validated head:** `d1fb89d2dd4d76229bc9e2e3c15f12a8c39a5ae3` (2026-11-30)
+
+- Node 22 TypeScript typecheck and production dashboard build passed.
+- Offline infrastructure and roadmap validation passed; the Python suite reported 23 tests passed.
+- Native vodozemac tests passed (6/6); Android native libraries built and ABI verification passed.
+- Android debug APK assembly and APK signature/checksum verification passed.
+- The complete API 36 emulator instrumentation suite finished **443/443 tests, with 0 skipped and 0 failed**. This includes the new launcher/settings/Back-path instrumentation in this branch.
+
+This is emulator CI evidence for the unmerged Draft branch. It does not replace a real-phone launch/recovery check, permission and TalkBack walkthrough, BLE/GATT or Wi-Fi Aware/Direct interoperability, OEM background/process-death testing, or the unavailable crash stack trace from the originally affected device. No physical-device acceptance is claimed.

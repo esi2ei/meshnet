@@ -169,6 +169,29 @@ class MeshGroupMembershipStoreTest {
     }
 
     @Test
+    fun allEventsSnapshotCanRestoreMembershipAfterAGroupTransitionRollback() {
+        val identity = MeshDeviceIdentity.generateEphemeral()
+        val otherGroup = "c".repeat(64)
+        val first = MeshMembershipEvent.create(identity, group, 1, MeshMembershipEvent.JOIN)
+        val leave = MeshMembershipEvent.create(identity, group, 2, MeshMembershipEvent.LEAVE)
+        val other = MeshMembershipEvent.create(identity, otherGroup, 1, MeshMembershipEvent.JOIN)
+        assertTrue(store.append(first))
+        assertTrue(store.append(leave))
+        assertTrue(store.append(other))
+
+        val backup = store.allEvents()
+        assertEquals(3, backup.size)
+        store.clearAll()
+        assertTrue(store.allEvents().isEmpty())
+
+        assertEquals(3, store.merge(backup))
+        assertEquals(2, store.events(group).size)
+        assertEquals("LEFT", store.roster(group).single().status)
+        assertEquals(1, store.events(otherGroup).size)
+        assertEquals(3, store.allEvents().size)
+    }
+
+    @Test
     fun offlineReplicaMergeIsIdempotentAcrossGroups() {
         val identity = MeshDeviceIdentity.generateEphemeral()
         val first = MeshMembershipEvent.create(identity, group, 1, MeshMembershipEvent.JOIN)

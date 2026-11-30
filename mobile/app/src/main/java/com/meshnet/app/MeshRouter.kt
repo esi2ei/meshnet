@@ -214,11 +214,22 @@ internal class MeshRouter(
         } else {
             remember(displayed, frame.id)
         }
+
+        // Persist replay protection before acknowledging or relaying this delivery.
+        // Otherwise the sender could retire its only durable copy while a process death
+        // still allows this receiver to process the same frame again after restart.
+        val alreadyPersisted = try {
+            markReceived(frame.id, frame.createdAt)
+        } catch (error: Exception) {
+            onMessage("Could not persist replay protection for message ${frame.id}; no delivery receipt was sent: ${error.message}")
+            return false
+        }
+        remember(seen, frame.id)
+        // Another router/store actor may have committed the marker after the initial
+        // duplicate check. The payload handler is required to remain idempotent, but the
+        // durable marker still makes it safe to acknowledge the already-recorded frame.
         sendReceipt(frame.id, frame.origin)
         if (rememberBestRoute(frame)) relayIfNeeded(frame, plaintext, viaPeer)
-
-        if (markReceived(frame.id, frame.createdAt)) return true
-        remember(seen, frame.id)
         return true
     }
 

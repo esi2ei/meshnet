@@ -1,0 +1,176 @@
+package com.meshnet.app
+
+import android.view.ViewGroup
+import android.webkit.WebView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class MainActivityLaunchTest {
+    @Test
+    fun nativeRuntimeStatusAndOnlineSettingStayInSync() {
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            scenario.onActivity { activity ->
+                val bridge = activity.MeshNetBridge()
+                val before = org.json.JSONObject(bridge.getRuntimeStatus())
+                val group = before.getJSONObject("groupCapabilityStatus")
+
+                listOf(
+                    "optedIn",
+                    "activeMemberCount",
+                    "v7ReadyCount",
+                    "v6OnlyCount",
+                    "expiredCount",
+                    "unknownCount"
+                ).forEach { field ->
+                    assertTrue("Disconnected/connected group status must expose $field", group.has(field))
+                }
+
+                val originalValue = before.getBoolean("onlineIntegrationsEnabled")
+                try {
+                    bridge.setOnlineIntegrationsEnabled(!originalValue)
+                    val updated = org.json.JSONObject(bridge.getRuntimeStatus())
+                    assertEquals(
+                        "The native preference write must be reflected in the next runtime snapshot",
+                        !originalValue,
+                        updated.getBoolean("onlineIntegrationsEnabled")
+                    )
+                } finally {
+                    bridge.setOnlineIntegrationsEnabled(originalValue)
+                }
+            }
+        } finally {
+            scenario.close()
+        }
+    }
+
+    @Test
+    fun devnetTransferIsRejectedWhenOptionalOnlineIntegrationsAreDisabled() {
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            scenario.onActivity { activity ->
+                val bridge = activity.MeshNetBridge()
+                val originalValue = org.json.JSONObject(bridge.getRuntimeStatus())
+                    .getBoolean("onlineIntegrationsEnabled")
+                try {
+                    bridge.setOnlineIntegrationsEnabled(false)
+                    assertFalse(
+                        "A Devnet transfer must not start without explicit online-integration consent",
+                        bridge.sendSolanaDevnetTransfer("11111111111111111111111111111111", "0.01")
+                    )
+                    assertEquals(
+                        "A rejected request must not leave the wallet operation marked busy",
+                        false,
+                        org.json.JSONObject(bridge.getRuntimeStatus()).getBoolean("walletBusy")
+                    )
+                } finally {
+                    bridge.setOnlineIntegrationsEnabled(originalValue)
+                }
+            }
+        } finally {
+            scenario.close()
+        }
+    }
+
+    @Test
+    fun systemBackReturnsFromSettingsToHomeWithoutFinishingActivity() {
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        val activityRef = java.util.concurrent.atomic.AtomicReference<MainActivity>()
+        val dashboardRef = java.util.concurrent.atomic.AtomicReference<WebView>()
+        try {
+            scenario.onActivity { activity ->
+                activityRef.set(activity)
+                val content = activity.findViewById<ViewGroup>(android.R.id.content)
+                val dashboard = (0 until content.childCount)
+                    .mapNotNull { content.getChildAt(it) as? WebView }
+                    .firstOrNull()
+                assertNotNull("Bundled dashboard must be available for Back navigation", dashboard)
+                dashboard?.let(dashboardRef::set)
+            }
+            val dashboard = requireNotNull(dashboardRef.get())
+            val deadline = android.os.SystemClock.uptimeMillis() + 60_000L
+            var settingsClicked = false
+            while (!settingsClicked && android.os.SystemClock.uptimeMillis() < deadline) {
+                val result = evaluateDashboard(
+                    dashboard,
+                    """(function(){const b=document.querySelector('button[aria-label^="Settings."]');if(!b||!window.MeshNetUI?.onSystemBackPressed)return false;b.click();return true;})()"""
+                )
+                settingsClicked = result == "true"
+                if (!settingsClicked) Thread.sleep(150)
+            }
+            assertTrue("The bundled dashboard must expose its Settings tab and Back callback", settingsClicked)
+
+            var settingsSelected = false
+            while (!settingsSelected && android.os.SystemClock.uptimeMillis() < deadline) {
+                settingsSelected = evaluateDashboard(
+                    dashboard,
+                    """document.querySelector('button[aria-label^="Settings."]')?.getAttribute('aria-pressed')"""
+                ) == "\"true\""
+                if (!settingsSelected) Thread.sleep(100)
+            }
+            assertTrue("Settings must be selected before Android Back is pressed", settingsSelected)
+
+            scenario.onActivity { it.onBackPressed() }
+
+            var homeSelected = false
+            while (!homeSelected && android.os.SystemClock.uptimeMillis() < deadline) {
+                homeSelected = evaluateDashboard(
+                    dashboard,
+                    """document.querySelector('button[aria-label^="Home."]')?.getAttribute('aria-pressed')"""
+                ) == "\"true\""
+                if (!homeSelected) Thread.sleep(100)
+            }
+            assertTrue("System Back should return the dashboard from Settings to Home", homeSelected)
+            scenario.onActivity { activity ->
+                assertFalse("Back from Settings must not finish the launcher Activity", activity.isFinishing)
+            }
+        } finally {
+            scenario.close()
+        }
+    }
+
+    private fun evaluateDashboard(webView: WebView, script: String): String? {
+        val result = java.util.concurrent.atomic.AtomicReference<String?>()
+        val completed = java.util.concurrent.CountDownLatch(1)
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            webView.evaluateJavascript(script) { value ->
+                result.set(value)
+                completed.countDown()
+            }
+        }
+        check(completed.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+            "Bundled dashboard JavaScript did not respond within 10 seconds to an instrumentation query"
+        }
+        return result.get()
+    }
+
+    @Test
+    fun launchesActivityWithBundledDashboardAndKeepsNativeHostAlive() {
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            scenario.onActivity { activity ->
+                val content = activity.findViewById<ViewGroup>(android.R.id.content)
+                assertTrue("MainActivity should install a content view", content.childCount > 0)
+
+                val dashboard = (0 until content.childCount)
+                    .mapNotNull { content.getChildAt(it) as? WebView }
+                    .firstOrNull()
+                assertNotNull("MainActivity should host the bundled dashboard in WebView", dashboard)
+                assertEquals(
+                    "https://appassets.androidplatform.net/assets/web/index.html",
+                    dashboard?.url
+                )
+                assertTrue("The Activity must remain alive after dashboard setup", !activity.isFinishing)
+            }
+        } finally {
+            scenario.close()
+        }
+    }
+}

@@ -15,5 +15,8 @@ internal class MeshE2eeStateStore(context: Context) {
     fun write(recordId:String,value:String){}
     fun delete(recordId:String){}
     fun writeBatch(values:Map<String,String>, removals:Set<String> = emptySet()){}
+    fun clearAll(){}
+    fun assertActive(){}
+    fun activateAfterExplicitOptIn(){}
 }
 internal object MeshE2eeNative { fun call(op:String, request:JSONObject = JSONObject()):JSONObject = JSONObject() }
