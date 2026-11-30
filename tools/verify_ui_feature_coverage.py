@@ -182,6 +182,19 @@ if "runCatching { restorePendingOfflinePayments() }.onFailure { error ->" not in
     fail("A failed pending-wallet startup rewrite must not abort MeshForegroundService initialization")
 if "Pending offline payment state could not be rewritten during startup" not in service:
     fail("Wallet startup persistence failures must remain diagnosable in native logs")
+service_create = service.find("override fun onCreate()")
+service_initializer = service.find("private fun initializeLocalStores()", service_create)
+if min(service_create, service_initializer) < 0:
+    fail("Foreground service creation and lazy-store initialization boundaries were not found")
+service_on_create = service[service_create:service_initializer]
+for deferred_io in ("MeshQueueStore(this)", "secretStore.load()", "MeshOfflineLibrary(", "restorePendingOfflinePayments()"):
+    if deferred_io in service_on_create:
+        fail(f"Service onCreate must not perform storage/Keystore work before foreground promotion: {deferred_io}")
+if "createNotificationChannel()" not in service_on_create:
+    fail("The foreground notification channel must be prepared during fast service creation")
+if "storesInitialized = true" not in service[service_initializer:service.find("override fun onStartCommand(", service_initializer)]:
+    fail("The lazy local-store initializer must publish its initialized state only after stores are assigned")
+
 service_start = service.find("override fun onStartCommand(")
 service_end = service.find("override fun onBind(", service_start)
 if min(service_start, service_end) < 0:
@@ -189,9 +202,10 @@ if min(service_start, service_end) < 0:
 start_command = service[service_start:service_end]
 consent_guard = start_command.find("ServiceLifecyclePolicy.canStartForeground(notificationChannelReady, userInitiated)")
 foreground_promotion = start_command.find("startForeground(")
+post_foreground_store_init = start_command.find("initializeLocalStores()", foreground_promotion)
 credential_load = start_command.find("val stored = try { secretStore.load() }")
-if min(consent_guard, foreground_promotion, credential_load) < 0 or not consent_guard < foreground_promotion < credential_load:
-    fail("The foreground service must be promoted immediately after explicit-start validation and before Keystore/SQLite startup work")
+if min(consent_guard, foreground_promotion, post_foreground_store_init, credential_load) < 0 or not consent_guard < foreground_promotion < post_foreground_store_init < credential_load:
+    fail("The foreground service must be promoted before lazy store initialization and Keystore credential access")
 for rejection in (
     "if (supplied == null)",
     "if (!cleared)",
@@ -217,6 +231,10 @@ for required_startup in (
         fail(f"Group startup recovery boundary does not include {required_startup}")
 if "runCatching { stopMesh() }.onFailure" not in service[mesh_failure:mesh_failure + 600]:
     fail("Partial group startup failures must attempt cleanup without allowing cleanup failure to crash the host process")
+if "if (storesInitialized) stopMesh()" not in service or "if (storesInitialized) runCatching { outbox.close() }" not in service:
+    fail("Service stop/destroy paths must not dereference persistent stores before lazy initialization")
+if "initializeLocalStores()" not in start_command[:start_command.find("ServiceLifecyclePolicy.canStartForeground")]:
+    fail("Credential removal must initialize local stores before attempting cleanup")
 library = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshOfflineLibrary.kt").read_text(encoding="utf-8")
 if 'Recovered library index could not be persisted; keeping verified in-memory entries' not in library:
     fail("An offline-library index repair write failure must not discard verified loaded entries or abort startup")
