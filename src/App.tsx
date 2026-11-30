@@ -81,9 +81,9 @@ export default function App() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#0B1520] text-slate-200">
-      <header className="border-b border-slate-800 bg-[#101E2D]">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-4 sm:px-6">
+    <div className="min-h-screen meshnet-shell text-slate-900">
+      <header className="meshnet-topbar">
+        <div className="meshnet-topbar-inner mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-3">
             <img src="./meshnet-mark.svg" alt="" className="h-11 w-11 shrink-0 rounded-2xl shadow-lg shadow-teal-950/30" width="44" height="44" />
             <div>
@@ -95,7 +95,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-5 sm:px-6">
+      <main className="meshnet-main mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-5 sm:px-6">
         <section aria-label="MeshNet device controls">
           <PhoneWorkspace />
         </section>
