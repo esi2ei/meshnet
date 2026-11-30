@@ -59,9 +59,9 @@ Priority follows the active roadmap, not the age or number of comments on an iss
 
 | Branch | Relation to current main | Disposition |
 |---|---|---|
-| `docs/reconcile-mainline-roadmap-20261130` | 0 ahead / 9 behind; no unique commits | Superseded snapshot. Do not merge; retain until owner-authorized cleanup. |
-| `fix/android-crash-settings-ux-20261130` | 104 ahead / 10 behind; divergent | Contains a large Android/UI/test/doc diff overlapping later mainline integration. Do not merge wholesale or cherry-pick without rebase and per-file test review. |
-| `fix/android-startup-settings-20261130` | 6 ahead / 10 behind; divergent | Small overlapping Android/UI diff. Do not merge until compared against the merged PR #60 behavior and rebased against current main. |
+| `docs/reconcile-mainline-roadmap-20261130` | 0 ahead / 11 behind; no unique commits | Superseded snapshot. Do not merge; retain until owner-authorized cleanup. |
+| `fix/android-crash-settings-ux-20261130` | 104 ahead / 12 behind; divergent | Contains a large Android/UI/test/doc diff overlapping later mainline integration. Do not merge wholesale or cherry-pick without rebase and per-file test review. |
+| `fix/android-startup-settings-20261130` | 6 ahead / 12 behind; divergent | Small overlapping Android/UI diff. Do not merge until compared against the merged PR #60 behavior and rebased against current main. |
 | `test/group-cancelled-evidence-retention-20261130` | PR #62 merged as `9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4` | One focused instrumentation regression; test-only change. Branch retained; no branch-delete operation exposed. |
 | `docs/issue-triage-audit-20261130` | PR #63 Draft; synced with current main `9eaf4f9` | Documentation/issue organization only; no runtime behavior change. CI #589 Android job was running; native #267 passed. |
 
