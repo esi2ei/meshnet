@@ -1,7 +1,7 @@
 # MeshNet persistence inventory
 
 **Reviewed:** 2026-11-30  
-**Code baseline:** `main` at `a70a20c900992eb0deb70c6a97e14eed95db92a9` (2026-11-30; includes PR #57 migration rollback, PR #60 startup/E2EE lifecycle and PR #61 v7 evidence-retention changes).  
+**Code baseline:** `main` at `919a368891e774a5b4d093909bd332d9e846eadb` (2026-11-30; includes PR #57 migration rollback, PR #60 startup/E2EE lifecycle, PR #61 v7 evidence retention, PR #64 durable VPN receiver replay suppression and PR #66 capacity regression coverage).
 **Purpose:** record the actual production storage owners, transaction boundaries, encryption properties and recovery limits. This is an inventory, not a claim that DATA-01 is complete.
 
 ## Android backup policy
@@ -12,7 +12,7 @@
 
 | Store / owner | Durable content and location | Atomicity / migration | Encryption and recovery status |
 |---|---|---|---|
-| `MeshQueueStore` | `databases/meshnet-outbox.db`; protocol frames, received/replay IDs, directed targets, quarantine, v6 group snapshots/recipients/receipt events, v7 group outbox/recipients/receipt events, bridge outbox/replay markers, and opaque roadmap blobs. | SQLiteOpenHelper schema v14. The group-message path writes the message, immutable signed snapshot and recipient rows under one SQLite transaction. `MeshGroupDeliveryLedger` delegates to this same file; it is not a second database. Legacy incompatible frames/IDs are quarantined during transactional upgrades. | **The SQLite file itself is not SQLCipher-encrypted.** Protocol-encrypted frame payloads and individually encrypted roadmap blobs do not encrypt table metadata, identifiers, recipient snapshots or receipt rows. Quarantine and reopen behavior have instrumentation coverage, including injected-failure rollback for legacy schema v7 and pre-v3 schema v2 upgrades (PR #57; exact-head API 36 emulator suite 435/435). This does not prove physical-device recovery or power-loss behavior, and a full encrypted database migration is still open. |
+ `databases/meshnet-outbox.db`; protocol frames, received/replay IDs, directed targets, quarantine, v6 group snapshots/recipients/receipt events, v7 group outbox/recipients/receipt events, bridge outbox/replay markers, and opaque roadmap blobs, including the group-scoped VPN outbound retry queue and receiver completed-packet replay ledger (keys `vpn-retry-queue-v1` and `vpn-received-packet-ledger-v1`).
 | `MeshGroupMembershipStore` | `databases/meshnet-group-membership.db`; signed JOIN/LEAVE events, member public keys, store identity, scoped sync cursors and cursor quarantine. | SQLiteOpenHelper schema v3. Each append and cursor advance is transactional. Old unscoped cursors are moved to quarantine during migration and sync restarts from cursor zero. This store remains separate from the message/outbox transaction owner. | **Plain SQLite, not SQLCipher-encrypted.** Contents are signed public membership metadata, not private keys, but expose group/member history. Corruption, backup/restore and encrypted migration acceptance remain open. |
 | `MeshE2eeStateStore` / `MeshE2eeVault` | `noBackupFilesDir/meshnet-e2ee-vault/*.record`; Olm/Megolm pickles, sessions and group-session state. | One JSON state snapshot per vault record; updates use Android `AtomicFile`, fsync before promotion and backup-file recovery on reads. State cap 7 MiB; vault record cap 8 MiB. | AES-256-GCM with a non-exportable Android Keystore key and record-ID AAD. Missing/invalidated key or authentication failure fails closed; no automatic key replacement. The vault has noBackup storage. Device-loss recovery and cryptographic interoperability still require acceptance. |
 | `MeshSecretStore` | `SharedPreferences("meshnet-secrets")`; encrypted group passphrase and IV. | Preference values are committed together. | AES-GCM under a non-exportable Android Keystore key. Missing key/IV fails closed and asks for passphrase re-entry. This does not encrypt unrelated databases. |
@@ -29,6 +29,7 @@
 4. `allowBackup=false` is a backup setting, not an encryption control or a recovery plan.
 
 ## Retention and capacity boundaries
+- **VPN IP overlay retry / replay protection (PR #64):** Sender retry and receiver completion records are encrypted opaque blobs owned by `MeshQueueStore` through `SqliteRoadmapBlobPersistence`; they create no second DB or SQLite schema. Sender limits are 32 pending packets, 1,500 bytes per packet, 15-second maximum age, four attempts and 64-byte fragments. The receiver ledger retains up to 512 `(sourceNodeId, packetId)` markers for 60 seconds, restores them after restart and re-ACKs duplicates only after a committed marker exists. Corrupt/unreadable blobs and failed presence checks fail closed; at capacity it applies backpressure without deleting live markers. This is at-least-once suppression, not exactly-once: a crash between TUN delivery and marker commit can still permit redelivery. PR #66 adds capacity/backpressure regression coverage; its post-merge CI #608/#283 was in progress at this inventory snapshot.
 
 - The active v6 outbox is capped at 6,000 rows. Its 30-day protocol-validity check moves expired frame bytes transactionally into `outbox_quarantine` and removes them from the active dispatch table; original bytes are retained and not replayed.
 - The v6 quarantine read limit (50,000 rows per query) is not a storage cap. No age-based or count-based pruning exists for `outbox_quarantine` or `received_ids_quarantine`; records remain until a whole-store clear (such as explicit credential forgetting or group transition).
@@ -37,7 +38,7 @@
 - **Legacy helper, not current service path:** `MeshGroupDeliveryLedger` and the separate `delivery_snapshots` / `delivery_recipients` / `delivery_receipt_events` tables have limits of 6,000 snapshots, 250,000 recipient rows and 250,000 receipt events. The current `MeshForegroundService` does not instantiate this helper; it uses the v7 runtime tables above. Do not mix these legacy limits with the active v7 service path.
 - Retention of unresolved evidence can cause capacity exhaustion. Do not add pruning for partial, expired or quarantined evidence without reviewed authenticated export/restore, owner-visible warnings, terminal handling for departed/revoked members and explicit deletion consent.
 
-## Runtime and lifecycle safeguards added in PR #60 / #61
+## Runtime and lifecycle safeguards added in PR #60 / #61 / #64 / #66
 
 - Fresh inbound v6 frames now persist the replay marker before sending a receipt or relaying. If this durable write fails, the router withholds the receipt and returns a retryable failure. The payload callback is still invoked before the replay marker is committed, so handlers with side effects across other stores must remain idempotent; there is no cross-store transaction.
 - E2EE vault removal increments a persisted lifecycle generation and installs a forgotten-state fence before deleting the encrypted AtomicFile record/recovery copies and Android Keystore alias. Stale coordinators fail closed; only an explicit later E2EE opt-in may activate a new generation, and only after vault artifacts are confirmed absent.
@@ -60,6 +61,10 @@
 - Add instrumented corruption, backup/restore, key-loss, migration, app-upgrade and interrupted-write tests over supported API levels and real devices.
 - Define supported recovery/re-enrollment behavior. Do not silently regenerate a device root key when data still exists, and do not promise recovery of non-exportable Keystore keys.
 - Retain the downloaded-copy limitation: access revocation cannot erase a plaintext copy that a recipient has already exported or copied outside MeshNet.
+
+PR #64 adds durable receiver-side VPN replay IDs through the existing authenticated-encrypted group blob adapter. The router restores recent IDs at startup, commits the completion marker before ACK, suppresses duplicate fragments after restart, fails closed when storage/presence is unavailable, and applies backpressure at 512 live records. The remaining TUN-write/marker-commit crash window is explicitly at-least-once, not exactly-once. PR #66 adds an instrumentation capacity/backpressure regression; current-main checks #608/#283 were in progress at this inventory snapshot.
+
+PR #64 was squash-merged as `401c21c88b3c55e9623855fffcf90d153bcfc182`. Exact-head CI #601 and post-merge main CI #603 passed **454 Android API 36 instrumentation tests (0 failed, 0 skipped)**, Node 22 typecheck/production build, offline infrastructure/roadmap validation, APK build/signature/checksum and native ABI checks; native E2EE #277/#278 passed.
 
 ## Validation status and merged work
 
