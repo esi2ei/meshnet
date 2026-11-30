@@ -133,5 +133,5 @@ A device logcat is needed to identify the original force-close stack trace with 
 ### Home navigation and Android system Back follow-up
 
 - The Home overview now explains all eight primary destinations, including Home and Settings, rather than omitting two entries from the section guide.
-- Android system Back is routed through the bundled dashboard. From any secondary destination it returns to Home; when Home is already selected (or the WebView bridge is unavailable), Android retains the normal Activity Back behavior. The foreground mesh service is not stopped by leaving the dashboard.
+- Android system Back is routed through the bundled dashboard. From any secondary destination it returns to Home; when Home is already selected (or the WebView bridge is unavailable), Android retains the normal Activity Back behavior. A bounded 750 ms fallback ensures an unresponsive WebView cannot trap Back indefinitely. The foreground mesh service is not stopped by leaving the dashboard.
 - Added an API 36 instrumentation regression that selects Settings, invokes the Activity Back callback, verifies that Home becomes selected and checks that the Activity remains open. The source verifier also guards the React callback, Android delegation and complete Home overview.
