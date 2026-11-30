@@ -70,6 +70,14 @@ body {
   min-height: 88px;
 }
 
+/* Disclosure headers are primary mobile touch targets too. */
+.meshnet-control summary {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  touch-action: manipulation;
+}
+
 .meshnet-control button {
   touch-action: manipulation;
 }

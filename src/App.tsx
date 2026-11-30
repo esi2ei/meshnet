@@ -50,12 +50,33 @@ export default function App() {
       }
     };
     readNativeStatus();
-    const interval = window.setInterval(readNativeStatus, 1500);
-    const onVisible = () => readNativeStatus();
+    // Keep the header status and live diagnostics current while the app is
+    // foregrounded, but stop periodic bridge reads when Android backgrounds it.
+    let interval: number | null = null;
+    const startPolling = () => {
+      if (interval === null && !document.hidden) {
+        interval = window.setInterval(readNativeStatus, 1500);
+      }
+    };
+    const stopPolling = () => {
+      if (interval !== null) {
+        window.clearInterval(interval);
+        interval = null;
+      }
+    };
+    readNativeStatus();
+    startPolling();
+    const onVisible = () => {
+      if (document.hidden) stopPolling();
+      else {
+        readNativeStatus();
+        startPolling();
+      }
+    };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       active = false;
-      window.clearInterval(interval);
+      stopPolling();
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
@@ -75,28 +96,18 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto grid w-full max-w-[1700px] gap-5 px-4 py-5 sm:px-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(380px,0.9fr)]">
-        <div className="order-2 flex min-w-0 flex-col gap-4 sm:gap-5 xl:order-1">
-          <section className="rounded-2xl border border-slate-800 bg-[#11151B] p-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-300">Live device telemetry</p>
-            <h1 className="mt-2 text-xl font-semibold text-white sm:text-2xl">Observe the real mesh, not a sample network.</h1>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">Topology and event history come from Android transport callbacks. Only established connections are drawn; discovered peers and simulated links are never presented as live connections.</p>
-            <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-300">
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2"><Bluetooth className="h-3.5 w-3.5 text-cyan-300" /> BLE / GATT</span>
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2"><Wifi className="h-3.5 w-3.5 text-cyan-300" /> Local Wi-Fi transports</span>
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2"><Smartphone className="h-3.5 w-3.5 text-cyan-300" /> Android runtime</span>
-            </div>
-          </section>
-          <MeshSimulator native={runtime.native} running={runtime.running} peers={runtime.connectedPeers} routes={runtime.observedRoutes} localNodeId={runtime.localNodeId} />
-          <SystemInfo native={runtime.native} events={runtime.recentEvents} />
-        </div>
-        <aside className="order-1 min-w-0 xl:order-2" id="device-controls">
-          <div className="mb-3 text-center">
-            <span className="text-xs font-bold uppercase tracking-widest text-slate-400">Native runtime</span>
-            <h2 className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-300">Device controls and services</h2>
-          </div>
+      <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-5 sm:px-6">
+        <section aria-label="MeshNet device controls">
           <PhoneWorkspace />
-        </aside>
+        </section>
+        <details className="rounded-2xl border border-slate-800 bg-[#101E2D] p-4">
+          <summary className="cursor-pointer text-sm font-semibold text-slate-200">Live mesh topology and technical diagnostics</summary>
+          <p className="mt-2 text-xs leading-relaxed text-slate-400">These panels are for inspecting radio connections and service events. You do not need them for everyday messaging or file sharing.</p>
+          <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.9fr)]">
+            <MeshSimulator native={runtime.native} running={runtime.running} peers={runtime.connectedPeers} routes={runtime.observedRoutes} localNodeId={runtime.localNodeId} />
+            <SystemInfo native={runtime.native} events={runtime.recentEvents} />
+          </div>
+        </details>
       </main>
     </div>
   );

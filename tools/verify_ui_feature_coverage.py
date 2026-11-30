@@ -76,6 +76,52 @@ if not adaptive_icon.is_file() or "<adaptive-icon" not in adaptive_icon.read_tex
 styles = (ROOT / "src/index.css").read_text(encoding="utf-8")
 if not re.search(r"\.meshnet-control\s+:is\(button, input, select, textarea\)\s*\{[^}]*min-height:\s*48px", styles, re.S):
     fail("Dashboard interactive controls must retain 48 px minimum targets")
+if not re.search(r"\.meshnet-control\s+summary\s*\{[^}]*min-height:\s*48px", styles, re.S):
+    fail("Dashboard disclosure summaries must retain 48 px minimum touch targets")
+
+
+# Keep the everyday journey visible without removing advanced controls.
+if "useState<'home' |" not in workspace or "('home')" not in workspace:
+    fail("The guided Home screen must be the default control-center view")
+for required_copy in (
+    "Getting started",
+    "Open network setup",
+    "What each section is for",
+    "Latest action:",
+    "What do the technical terms mean?",
+    "Android APK required",
+    "Message acknowledged on this device",
+    "File transfer cancellation requested",
+):
+    if required_copy not in workspace:
+        fail(f"Guided UI copy is missing: {required_copy}")
+if "This is a local voucher wallet" not in workspace:
+    fail("The wallet must distinguish provisional local vouchers from real money")
+if "Live mesh topology and technical diagnostics" not in app:
+    fail("Technical telemetry must remain available in a clearly labeled diagnostics disclosure")
+if "if (interval === null && !document.hidden)" not in app or "if (document.hidden) stopPolling()" not in app:
+    fail("Android runtime polling must pause while the app is backgrounded")
+for disclosure in (
+    "Advanced: group proposals and voting",
+    "Advanced: disputes and arbitration",
+    "Manage members and device roles",
+    "Advanced: device identity, recovery and revocation",
+    "Advanced: restricted Internet gateway",
+    "Delivery receipts and technical evidence",
+):
+    if disclosure not in workspace:
+        fail(f"Advanced feature grouping is missing: {disclosure}")
+if "grid-cols-2 gap-1 rounded-2xl" not in workspace or "xl:grid-cols-7" not in workspace:
+    fail("Seven navigation destinations must remain readable on phones and expanded screens")
+if workspace.count("runtime.e2eeInbox.map") != 1 or workspace.find("Received encrypted messages") < workspace.find("Queue encrypted message") or workspace.find("Received encrypted messages") > workspace.find("Destination-aware routing"):
+    fail("The decrypted inbox must be displayed in the Messages section, next to the composer")
+for optional_panel in (
+    "Advanced: configure end-to-end encrypted group messaging",
+    "Advanced: local signed governance journal",
+    "Advanced: escrow, settlement and delivery verification",
+):
+    if optional_panel not in workspace:
+        fail(f"Optional group security tools must stay discoverable but collapsed by default: {optional_panel}")
 
 print(
     f"PASS: {len(typed_methods)}/{len(android_methods)} Android bridge methods are exposed "

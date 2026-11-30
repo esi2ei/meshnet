@@ -31,3 +31,27 @@ The implementation borrows these interaction principles without copying another 
 ## Verification boundary
 
 Static bridge/navigation verification checks the source-level contract, not the usability of actual Android interactions. The React production build, APK packaging, Android TalkBack review, measured color contrast, small/large-screen device review and physical-device usability checks require exact-head CI and device evidence. No source-only check is described as physical-device or release acceptance.
+
+
+## Follow-up: guided everyday workflows
+
+**Implementation branch:** `feat/ux-guided-workflows-20261130`
+
+- Added a Home landing panel as the default control-center view. It explains the first steps, reports whether the Android runtime and local mesh are ready, and links directly to messaging, files, group management and wallet tools.
+- Added plain-language descriptions for each navigation destination and a short glossary for mesh, end-to-end encryption, control plane and Devnet. The product language remains English by design; this pass does not change localization.
+- Made the most recent action result visible in the section helper strip, instead of requiring users to discover the Activity tab before understanding the result.
+- Kept the normal mesh start/stop controls visible and explained what starting a local mesh does and does not enable.
+- Grouped secondary/technical functions behind disclosure panels: identity export, traffic diagnostics, protocol compatibility, governance, disputes, manager/member administration, recovery/revocation, Internet gateway, relay capacity, policy projections, record history and delivery evidence. No underlying bridge actions or modules are removed.
+- Moved the control center ahead of live topology and low-level telemetry on both phone and wide layouts. Technical diagnostics remain available in a clearly labeled disclosure and are no longer the first task a new user encounters.
+- Extended the offline UI verifier to guard the Home entry point, plain-language helper content, seven navigation destinations, advanced-feature disclosures and the retained diagnostics entry.
+
+## Validation still required
+
+The source verifier checks the UI contract and discoverability markers, not whether a first-time user can complete each task without help. Exact-head CI must pass, and the changed APK still needs visual inspection on a narrow phone and a larger screen plus a brief human usability walkthrough. Hardware permissions, radio behavior, E2EE readiness and external service availability remain dependent on the actual device and deployment configuration.
+
+- Moved the decrypted E2EE inbox into the Messages section, adjacent to the composer, and added an explicit empty state plus a note that acknowledgement is device-local rather than proof of group-wide delivery.
+- Kept message author controls beside the message workflow and left delivery receipts under a separate technical disclosure.
+- Added a plain-language wallet boundary at the point of use: local vouchers are provisional device-to-device test records, not cash, cryptocurrency or a guaranteed global balance. Escrow lookup, bilateral settlement and receiver attestation are grouped into an advanced disclosure so they do not interrupt the common local-wallet path.
+- The dashboard pauses its 1.5-second native-status polling while the Android app is backgrounded, then refreshes and resumes polling when the app returns to the foreground.
+
+- Set the advanced disclosure headers to a 48 px minimum touch target on mobile, matching the dashboard's existing control target floor; the offline verifier now guards this too.
