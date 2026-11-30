@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-11-30  
 **Repository:** `esi2ei/meshnet`  
-**Audited main SHA:** `5e367eef2ecfb4bb8d404a60c8ef599eb3973686`  
+**Audited main SHA:** `8517f0bbd49ed9e236f2756de838a522dd109adb`  
 **Purpose:** Keep the GitHub tracker aligned with verified source state. This is a triage register, not a second implementation backlog. Detailed task sequencing and exit evidence remain in [ROADMAP_BACKLOG.md](../ROADMAP_BACKLOG.md).
 
 ## Repository snapshot
@@ -10,11 +10,11 @@
 | Item | Verified state |
 |---|---|
 | Open issues | 14 substantive issues: #17–#28, #31 and #32; #32 remains open because broader backpressure, fairness, physical-device and data/security gates remain |
-| Closed issues | No substantive requirement issue was closed by PR #64, #66 or #71 |
-| Open pull requests | 0. PR [#71](https://github.com/esi2ei/meshnet/pull/71) (TUN ACK integrity) and PR [#68](https://github.com/esi2ei/meshnet/pull/68) (NET-03 docs) are merged; PR #69 (stale docs) and #70 (duplicate fix) are closed as superseded |
-| Latest runtime merge | PR #71, Boolean TUN-delivery acceptance before receiver completion-marker commit/ACK; PR #66 remains test-only |
-| Main CI | Exact-head PR #71 MeshNet CI #621 passed **457 API 36 tests (0 failed, 0 skipped)**. Post-merge main CI #622 was still running at this snapshot; Node 22 and offline infrastructure validation passed, with Android APK/instrumentation in progress. |
-| Native E2EE CI | PR #71 native E2EE #296 passed; post-merge main native E2EE #297 was still running at this snapshot. |
+| Closed issues | No substantive requirement issue was closed by PR #64, #66, #71 or #74 |
+| Open pull requests | 0. PR [#74](https://github.com/esi2ei/meshnet/pull/74) (bounded TUN read backpressure/group-bound admission), PR [#71](https://github.com/esi2ei/meshnet/pull/71) (receiver TUN ACK integrity) and PR [#68](https://github.com/esi2ei/meshnet/pull/68) (NET-03 docs) are merged; PR #73 (stale-head predecessor to #74), #69 (stale docs) and #70 (duplicate fix) are closed as superseded |
+| Latest runtime merge | PR #74 adds bounded producer-side TUN read backpressure, typed cancellation and per-packet group-router/DNS-resolution isolation; PR #71 provides receiver TUN-write/ACK integrity; PR #66 remains test-only |
+| Main CI | Exact-head PR #74 MeshNet CI #638 passed **467 API 36 tests (0 failed, 0 skipped)**, Node 22 typecheck/build, offline security/roadmap validation and APK build/signature/checksum. Post-merge main CI #639 was running at this snapshot. |
+| Native E2EE CI | PR #74 native E2EE #313 passed Rust Olm/Megolm tests, Android native-library builds and ABI verification. Post-merge main native E2EE #314 was running at this snapshot. |
 | Prior VPN CI | PR #64 exact-head #601: 454 API 36 tests; PR #66 exact-head #605: 455 API 36 tests; both had 0 failed/0 skipped and their native E2EE runs passed. |
 | Main branch protection | Branch API says `protected=false`; detailed protection read returned 403 to the connected integration |
 
@@ -29,7 +29,7 @@ Priority follows the active roadmap, not the age or number of comments on an iss
 | P0 | [#18](https://github.com/esi2ei/meshnet/issues/18) | Identity, device trust and E2EE | Partial / security gate open. Device-key loss now fails closed and an Olm/Megolm source path exists; the legacy/default and active v7 group path still has shared-key boundaries. Vault fencing is not identity recovery. | Approved threat model and protocol; authenticated enrollment, recovery, revocation and key rotation; per-device sessions/forward secrecy; Android/JNI and physical multi-device negative tests; independent cryptographic review. |
 | P0 | [#19](https://github.com/esi2ei/meshnet/issues/19) | Messaging, private groups and group delivery | Partial. Experimental v7 sender/receiver, immutable snapshots and signed per-member receipts are connected behind per-group opt-in; v6 remains default and v7 is not release-approved. | Physical 2–3+ device disconnect/reconnect, process-death, replay and membership-change tests; capacity/export/recovery UX; private per-device E2EE; security review. |
 | P0 / cross-cutting | [#31](https://github.com/esi2ei/meshnet/issues/31) | Persistence, protocol compatibility, security, Android reliability and performance | Open risk register. PRs #57/#60/#61 resolve specific regressions, not the full inventory. SQLite metadata is not SQLCipher-protected; export/restore and cross-store atomicity remain open. | Close each enumerated risk with exact-head test evidence; SQLCipher/data-preserving migration; branch rules; device evidence; independent review and resource baselines. |
-| P0 / cross-cutting | [#32](https://github.com/esi2ei/meshnet/issues/32) | Data-loss, group-delivery, identity and network reliability | Open evidence register. PR #64 persists receiver replay IDs across restart; PR #66 verifies its 512-entry capacity boundary. PR #71 closes false ACKs when the receiver cannot write a packet to TUN: the durable completion marker and ACK now require a successful Boolean TUN write/flush result. Exact-head CI #621 passed 457 API 36 tests (0 failed, 0 skipped); native E2EE #296 passed. | Authenticated export/restore and capacity warnings; at-least-once crash window after TUN write but before ledger commit; no TUN read-level backpressure or per-destination fairness; membership recovery; physical network/multi-device tests and independent crypto review. |
+| P0 / cross-cutting | [#32](https://github.com/esi2ei/meshnet/issues/32) | Data-loss, group-delivery, identity and network reliability | Open evidence register. PR #64 persists receiver replay IDs across restart; PR #66 verifies the 512-entry capacity boundary; PR #71 withholds ACK until receiver TUN write/flush succeeds; PR #74 implements bounded TUN producer backpressure with typed outcomes, cancellation and per-packet router/DNS group binding. Exact-head PR #74 CI #638 passed 467 API 36 tests (0 failed, 0 skipped); native E2EE #313 passed. | Authenticated export/restore and capacity warnings; at-least-once crash window after TUN write but before ledger commit; per-destination fairness/multi-peer performance; membership recovery; physical network/multi-device and OEM VPN tests; independent cryptographic review. #32 remains open. |
 | P1 | [#17](https://github.com/esi2ei/meshnet/issues/17) | Offline-first discovery and routing | Partial. BLE/GATT, Wi-Fi Direct/Aware, router and overlay source exists; route advertisements and loop/TTL controls do not establish radio convergence. | Two/three-device relay and churn tests, transport capability fallback, route-loss recovery, background/OEM acceptance and measured resource limits. |
 | P1 | [#20](https://github.com/esi2ei/meshnet/issues/20) | Public-channel governance | Design-only / not implemented end-to-end. Signed policy and governance concepts are not proof of an authoritative, Sybil-resistant membership system. | Trusted user/device authority, deterministic eligibility, quorum/offline recovery, reversible suspension, auditable votes and adversarial tests. |
 | P1 | [#21](https://github.com/esi2ei/meshnet/issues/21) | Reputation and abuse resistance | Design-only / not implemented end-to-end. Device signatures are not a Sybil-resistant reputation system. | Attributable endorsements, scoring/decay, reports/appeals, privacy controls, collusion/Sybil simulations and policy review. |
@@ -56,6 +56,14 @@ PR #71 changes `deliverPacket` to an explicit Boolean result. The receiver commi
 
 Exact-head MeshNet CI #621 passed 457 API 36 tests (0 failed, 0 skipped), including regressions for no ACK/no durable completion marker after a failed TUN write, retry until accepted, duplicate re-ACK without a second TUN write, and local loopback rejection. Native E2EE #296 passed. This does not claim that the destination app consumed the packet or close the crash window between TUN write and marker commit. Issue #32 remains open.
 
+## Merged runtime PR #74 — bounded TUN read backpressure (2026-11-30)
+
+PR #74 was squash-merged as `8517f0bbd49ed9e236f2756de838a522dd109adb`; exact tested head `d997548d5e930070f446c1ca85d0abb6dbb02386`. The sender now distinguishes `ACCEPTED`, `QUEUE_FULL`, `REJECTED` and `CANCELLED`; queue waits distinguish `AVAILABLE`, `TIMED_OUT` and `CANCELLED`. The TUN reader waits up to 16 seconds only when the 32-packet durable retry queue is full. A per-packet session captured before the TUN read pins retries and DNS peer-address lookup to the original group router; a group switch cancels the session rather than delivering the held packet through the next group's router. Queue capacity wakeups follow durable ACK/expiry/terminal removal, and overlay stop wakes cancelled waiters.
+
+Exact-head MeshNet CI #638 passed **467 Android API 36 instrumentation tests (0 failed, 0 skipped)**, Node 22 typecheck/build, offline infrastructure/security/roadmap validation, APK build/signature/checksum and debug APK artifact upload. Native E2EE #313 passed Rust Olm/Megolm tests, Android library builds and ABI verification. Codex Code Review completed on the exact head with no findings or unresolved review threads.
+
+This closes only bounded producer-side TUN read backpressure. Queue fairness across destinations, measured multi-peer behavior, real-device/OEM VPN and radio lifecycle, process-death/network churn and destination-app consumption remain unverified. The receiver's at-least-once crash window after TUN write but before replay-ledger commit remains. Issue #32 stays open.
+
 ## Labels and tracker conventions
 
 - `enhancement` is applied to requirement issues #17–#28.
@@ -74,8 +82,9 @@ Exact-head MeshNet CI #621 passed 457 API 36 tests (0 failed, 0 skipped), includ
 | `fix/android-crash-settings-ux-20261130` | Divergent Android/UI ref; no open PR. Contains older router/E2EE patterns that regress current main; not merged or deleted. |
 | `fix/android-startup-settings-20261130` | Legacy Android ref overlaps PR #60/current startup/settings work and lacks newer lifecycle fencing; not merged or deleted. |
 | `fix/vpn-ack-after-tun-write-20261130` | Duplicate PR #70 closed in favor of merged PR #71; branch retained for reference, not merged. |
+| `fix/vpn-tun-queue-backpressure-20261130` | Original PR #73 source branch, closed as superseded by merged PR #74; retained for reference and not merged separately. |
 
-The current Branches API lists these five non-main refs plus `main`. PR #71's source branch was removed after merge. No legacy branch was deleted as part of this audit. `main` reports `protected=false`; the connected integration cannot read protection details, so an administrator must verify and apply the required PR/check/ruleset policy.
+The current Branches API lists six non-main refs plus `main`, including the retained PR #73 source branch. PR #74's final snapshot branch was removed after merge. No legacy branch was deleted as part of this audit. `main` reports `protected=false`; the connected integration cannot read protection details, so an administrator must verify and apply the required PR/check/ruleset policy.
 
 ## Documentation ownership
 
