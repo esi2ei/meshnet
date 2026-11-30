@@ -112,6 +112,17 @@ for settings_copy in ("App settings", "Device access and permissions", "Allow op
         fail(f"Settings screen is missing: {settings_copy}")
 if "openAndroidAppSettings" not in workspace:
     fail("The Android app-permissions action must be callable from Settings")
+
+# Verify two-way state synchronization and complete disconnected defaults.
+settings_write = activity[activity.index("fun setOnlineIntegrationsEnabled"):activity.index("fun copyOfflineWalletAddress")]
+if "putBoolean(KEY_ONLINE_INTEGRATIONS, enabled)" not in settings_write or "publishRuntimeStatus(message)" not in settings_write:
+    fail("The online-integration setting must publish its persisted value back to the controlled UI")
+if "setRuntime(current => ({ ...current, onlineIntegrationsEnabled: enabled }))" not in workspace:
+    fail("The online-integration checkbox must update its controlled UI state immediately")
+disconnected_group = activity[activity.index('.put("groupCapabilityStatus", meshService?.groupCapabilityStatusJson()'):activity.index('.put("groupDeliveryProgressStatus"', activity.index('.put("groupCapabilityStatus", meshService?.groupCapabilityStatusJson()'))]
+for field in ('optedIn', 'activeMemberCount', 'v7ReadyCount', 'v6OnlyCount', 'expiredCount', 'unknownCount'):
+    if f'.put("{field}",' not in disconnected_group:
+        fail(f"Disconnected group capability status is missing {field}")
 for disclosure in (
     "Advanced: group proposals and voting",
     "Advanced: disputes and arbitration",

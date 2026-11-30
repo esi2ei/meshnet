@@ -73,3 +73,11 @@ The source verifier checks the UI contract and discoverability markers, not whet
 ## Verification boundary
 
 A device logcat is needed to identify the original force-close stack trace with certainty. These changes cover the missing WebView lifecycle recovery path and contain status-provider failures; they do not prove every possible native exception is eliminated. Android permission grants, radio behavior, wallet-provider handoff and a human visual walkthrough still depend on the target phone.
+
+
+## Targeted relationship audit: runtime status and Settings state
+
+- Completed a field-level contract check between `NativeRuntimeStatus` and the Android JSON snapshot. The service-disconnected branch previously omitted `optedIn` and all five group-capability counters; it now returns explicit false/zero defaults matching the browser initial state and the safe-fallback state.
+- The optional online-integration checkbox was controlled by `runtime.onlineIntegrationsEnabled`, while the Android setter only wrote SharedPreferences. It now updates React state immediately and Android publishes the persisted runtime snapshot back through `MeshNetUI.onNativeEvent`.
+- Extended the offline verifier and bundled-dashboard instrumentation assertion to guard both relationships against regression.
+- Targeted paths: disconnected-service status, settings preference write/readback, JavaScript bridge method parity, and settings control state synchronization.

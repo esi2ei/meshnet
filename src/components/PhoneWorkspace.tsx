@@ -484,7 +484,12 @@ export default function PhoneWorkspace() {
           <h3 className="text-sm font-semibold text-white">Privacy and connections</h3>
           <label className="flex items-start gap-3 text-sm text-slate-200">
             <input type="checkbox" className="mt-1 h-4 w-4 accent-cyan-400" checked={runtime.onlineIntegrationsEnabled}
-              disabled={!runtime.native} onChange={(event) => native?.setOnlineIntegrationsEnabled(event.target.checked)} />
+              disabled={!runtime.native} onChange={(event) => {
+                const enabled = event.target.checked;
+                setRuntime(current => ({ ...current, onlineIntegrationsEnabled: enabled }));
+                native?.setOnlineIntegrationsEnabled(enabled);
+                setLastEvent(enabled ? 'Optional online integrations enabled' : 'Optional online integrations disabled');
+              }} />
             <span>Allow optional online integrations
               <span className="mt-1 block text-xs leading-relaxed text-slate-400">{onlineDescription}</span>
             </span>

@@ -401,7 +401,9 @@ class MainActivity : Activity() {
             .put("connectedPeers", peers)
             .put("observedRoutes", routes)
             .put("groupCapabilityStatus", meshService?.groupCapabilityStatusJson() ?: JSONObject()
-                .put("active", false).put("dataTransfersEnabled", false).put("members", JSONArray()))
+                .put("active", false).put("optedIn", false).put("dataTransfersEnabled", false)
+                .put("activeMemberCount", 0).put("v7ReadyCount", 0).put("v6OnlyCount", 0)
+                .put("expiredCount", 0).put("unknownCount", 0).put("members", JSONArray()))
             .put("groupDeliveryProgressStatus", meshService?.groupDeliveryProgressStatusJson() ?: JSONObject()
                 .put("available", false).put("reason", "service_unavailable").put("rows", JSONArray()))
             .put("groupPolicyJournalStatus", meshService?.groupPolicyJournalStatusJson() ?: JSONObject()
@@ -1135,7 +1137,11 @@ class MainActivity : Activity() {
         fun setOnlineIntegrationsEnabled(enabled: Boolean) {
             runOnUiThread {
                 appPreferences.edit().putBoolean(KEY_ONLINE_INTEGRATIONS, enabled).apply()
-                append(if (enabled) "Optional online integrations enabled by user" else "Optional online integrations disabled")
+                val message = if (enabled) "Optional online integrations enabled by user" else "Optional online integrations disabled"
+                append(message)
+                // The checkbox is controlled by NativeRuntimeStatus. Publish the persisted
+                // value immediately so the React control and its explanatory copy stay in sync.
+                publishRuntimeStatus(message)
             }
         }
 
