@@ -55,7 +55,7 @@ class MeshForegroundService : Service() {
     private var membershipSync: MeshMembershipSyncProtocol? = null
     private var localMembershipJoin: MeshMembershipEvent? = null
     private var fileTransfer: MeshFileTransfer? = null
-    private var ipPacketRouter: MeshIpPacketRouter? = null
+    @Volatile private var ipPacketRouter: MeshIpPacketRouter? = null
     private var ipAddressLeaseStore: com.meshnet.app.roadmap.AddressLeaseStore? = null
     private var ipAddressLease: com.meshnet.app.roadmap.AddressLease? = null
     @Volatile private var ipPacketListener: ((ByteArray) -> Boolean)? = null
@@ -2083,24 +2083,27 @@ class MeshForegroundService : Service() {
     }
 
     fun startIpOverlay(localIp: String) {
-        router ?: throw IllegalStateException("Start the local mesh before enabling its IP overlay")
+        val activeMeshRouter = router
+            ?: throw IllegalStateException("Start the local mesh before enabling its IP overlay")
         val reserved = ipAddressLease?.ipv4?.let(MeshIpAddress::fromIpv4Long)
             ?: prepareIpOverlayAddress()
         require(localIp == reserved) { "VPN address does not match this device's durable group lease" }
         if (ipPacketRouter != null) return
         val groupRuntime = roadmapDeliveryRuntime
             ?: throw IllegalStateException("Group-scoped encrypted persistence is unavailable; refusing memory-only VPN retry queue")
+        // Keep DNS resolution bound to this overlay's address map across group switches.
+        val packetRouterRef = arrayOfNulls<MeshIpPacketRouter>(1)
         val packetRouter = MeshIpPacketRouter(
             localNodeId = nodeId,
             localIp = localIp,
-            sendToNode = { destination, payload -> router?.sendEphemeralTo(destination, payload) == true },
+            sendToNode = { destination, payload -> activeMeshRouter.sendEphemeralTo(destination, payload) },
             onTransportStatus = ::emit,
             deliverPacket = { packet -> ipPacketListener?.invoke(packet) ?: false },
             resolveName = { name ->
                 val target = MeshIpAddress.nodeIdFromDnsName(name)
                 when {
                     target == nodeId -> localIp
-                    target != null -> ipPacketRouter?.addressForNode(target)
+                    target != null -> packetRouterRef[0]?.addressForNode(target)
                     else -> null
                 }
             },
@@ -2123,6 +2126,7 @@ class MeshForegroundService : Service() {
                 }
             }
         )
+        packetRouterRef[0] = packetRouter
         ipPacketRouter = packetRouter
         offlinePortalServer = MeshOfflinePortalServer(localIp, offlineLibrary, onEvent = ::emit).also { it.start() }
         announceIpAddress()
@@ -2136,13 +2140,31 @@ class MeshForegroundService : Service() {
 
     fun setIpPacketListener(listener: ((ByteArray) -> Boolean)?) { ipPacketListener = listener }
     fun setIpDnsForwarder(forwarder: ((ByteArray) -> ByteArray?)?) { ipDnsForwarder = forwarder }
-    fun sendIpPacket(packet: ByteArray): Boolean = ipPacketRouter?.send(packet) == true
+    internal fun sendIpPacketResult(packet: ByteArray): MeshIpPacketSendResult =
+        ipPacketRouter?.sendWithResult(packet) ?: MeshIpPacketSendResult.REJECTED
+
+    fun sendIpPacket(packet: ByteArray): Boolean =
+        sendIpPacketResult(packet) == MeshIpPacketSendResult.ACCEPTED
+
+    /**
+     * Capture the current group router once per TUN packet. Retries use this same
+     * session and are cancelled if a group switch replaces the router.
+     */
+    internal fun createIpPacketAdmissionSession(): MeshIpPacketAdmissionSession? {
+        val current = ipPacketRouter ?: return null
+        return MeshIpPacketAdmissionSession(current) { ipPacketRouter === current }
+    }
 
     fun stopIpOverlay() {
+        // Detach the active router before waking the TUN reader so its identity check
+        // cannot pass and re-enter a wait on a router that is being stopped.
+        val stoppingRouter = ipPacketRouter
+        ipPacketRouter = null
+        stoppingRouter?.wakePendingQueueWaiters()
         ipAnnouncementHandler.removeCallbacks(ipAnnouncementTicker)
         ipAnnouncementHandler.removeCallbacks(ipPacketRetryTicker)
-        val wasActive = ipPacketRouter != null || offlinePortalServer != null
-        ipPacketRouter?.let { pending ->
+        val wasActive = stoppingRouter != null || offlinePortalServer != null
+        stoppingRouter?.let { pending ->
             if (pending.pendingPacketCount() > 0) {
                 val count = pending.pendingPacketCount()
                 if (pending.hasDurableRetryQueue()) {
@@ -2154,7 +2176,6 @@ class MeshForegroundService : Service() {
         }
         offlinePortalServer?.close()
         offlinePortalServer = null
-        ipPacketRouter = null
         ipPacketListener = null
         ipDnsForwarder = null
         ipAddressLease = null

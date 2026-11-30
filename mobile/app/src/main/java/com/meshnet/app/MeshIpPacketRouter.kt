@@ -14,6 +14,9 @@ import com.meshnet.app.roadmap.FragmentAssemblyPolicy
 import com.meshnet.app.roadmap.PersistedIpRetryPacket
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 internal object MeshIpAddress {
     fun forNodeId(nodeId: String): String {
@@ -106,6 +109,41 @@ internal object MeshIpAddress {
     }
 }
 
+internal enum class MeshIpPacketSendResult {
+    ACCEPTED,
+    QUEUE_FULL,
+    REJECTED,
+    CANCELLED
+}
+
+internal enum class MeshIpPacketQueueWaitResult {
+    AVAILABLE,
+    TIMED_OUT,
+    CANCELLED
+}
+
+/**
+ * Pins one TUN packet's admission/retry lifecycle to the router active when that packet
+ * was read. A group switch cancels the session; a queued packet can never fall through
+ * to a newly attached group's router on retry.
+ */
+internal class MeshIpPacketAdmissionSession(
+    private val router: MeshIpPacketRouter,
+    private val isCurrent: () -> Boolean
+) {
+    fun send(packet: ByteArray): MeshIpPacketSendResult =
+        if (isCurrent()) router.sendWithResult(packet) else MeshIpPacketSendResult.CANCELLED
+
+    fun awaitCapacity(
+        timeoutMillis: Long,
+        shouldContinue: () -> Boolean
+    ): MeshIpPacketQueueWaitResult =
+        router.awaitPendingQueueCapacity(timeoutMillis) {
+            shouldContinue() && isCurrent()
+        }
+}
+
+
 /**
  * Split-tunnel IPv4 overlay for node-to-node traffic in 100.64.0.0/10.
  * Each IP packet is fragmented into bounded signed ephemeral MeshNet frames.
@@ -162,6 +200,9 @@ internal class MeshIpPacketRouter(
     // Failed writes remain suppressed in memory but are never acknowledged until persisted.
     private val uncommittedCompletedPackets = linkedSetOf<String>()
     private val random = SecureRandom()
+    private val pendingCapacityLock = ReentrantLock()
+    private val pendingCapacityChanged = pendingCapacityLock.newCondition()
+    private var pendingCapacityGeneration = 0L
 
     init {
         require(localNodeId.matches(Regex("[A-Za-z0-9_-]{16,32}")))
@@ -283,6 +324,7 @@ internal class MeshIpPacketRouter(
                 val remaining = pendingPackets.values.filterNot { it.id == pending.id }
                 if (persistPendingPackets(remaining)) {
                     pendingPackets.remove(fields[1])
+                    signalPendingQueueCapacityChanged()
                     onTransportStatus("VPN packet ${fields[1]} acknowledged by ${origin.take(8)}")
                 } else {
                     onTransportStatus("VPN packet ${fields[1]} ACK received but retry-queue removal could not be committed; duplicate-safe retry retained")
@@ -388,32 +430,43 @@ internal class MeshIpPacketRouter(
     }
 
     @Synchronized
-    fun send(packet: ByteArray): Boolean {
+    fun send(packet: ByteArray): Boolean =
+        sendWithResult(packet) == MeshIpPacketSendResult.ACCEPTED
+
+    /**
+     * Classifies transient retry-queue pressure separately from permanent packet rejection.
+     * The TUN reader may pause only for QUEUE_FULL; malformed packets, missing routes and
+     * persistence failures remain immediate, visible rejections.
+     */
+    @Synchronized
+    fun sendWithResult(packet: ByteArray): MeshIpPacketSendResult {
         val now = nowMillis()
         pruneKnownNodes(now)
         pruneCompletedPackets(now)
-        val header = parseHeader(packet) ?: return false
-        if (header.source != localIp || !MeshIpAddress.isOverlayAddress(header.destination) || localIp in conflicts) return false
+        val header = parseHeader(packet) ?: return MeshIpPacketSendResult.REJECTED
+        if (header.source != localIp || !MeshIpAddress.isOverlayAddress(header.destination) || localIp in conflicts) {
+            return MeshIpPacketSendResult.REJECTED
+        }
         if (header.destination == DNS_SERVICE_IP && header.protocol == IP_PROTOCOL_UDP && isDnsQuery(packet, header)) {
-            val response = buildDnsResponse(packet, header, DNS_SERVICE_IP) ?: return true
-            return deliverPacketSafely(response)
+            val response = buildDnsResponse(packet, header, DNS_SERVICE_IP) ?: return MeshIpPacketSendResult.ACCEPTED
+            return if (deliverPacketSafely(response)) MeshIpPacketSendResult.ACCEPTED else MeshIpPacketSendResult.REJECTED
         }
         if (header.destination == localIp) {
             val response = if (header.protocol == IP_PROTOCOL_UDP && isDnsQuery(packet, header)) {
-                buildDnsResponse(packet, header) ?: return true
+                buildDnsResponse(packet, header) ?: return MeshIpPacketSendResult.ACCEPTED
             } else {
                 packet
             }
-            return deliverPacketSafely(response)
+            return if (deliverPacketSafely(response)) MeshIpPacketSendResult.ACCEPTED else MeshIpPacketSendResult.REJECTED
         }
-        if (header.destination in conflicts) return false
-        val target = nodesByIp[header.destination]?.nodeId ?: return false
+        if (header.destination in conflicts) return MeshIpPacketSendResult.REJECTED
+        val target = nodesByIp[header.destination]?.nodeId ?: return MeshIpPacketSendResult.REJECTED
         if (pendingPackets.size >= MAX_PENDING_PACKETS) {
-            onTransportStatus("VPN retry queue is full; packet to ${target.take(8)} was rejected")
-            return false
+            onTransportStatus("VPN retry queue is full; packet to ${target.take(8)} is waiting for queue capacity")
+            return MeshIpPacketSendResult.QUEUE_FULL
         }
         val count = (packet.size + FRAGMENT_BYTES - 1) / FRAGMENT_BYTES
-        if (count !in 1..MAX_CHUNKS) return false
+        if (count !in 1..MAX_CHUNKS) return MeshIpPacketSendResult.REJECTED
         val id = newPacketId()
         val fragments = (0 until count).map { index ->
             val start = index * FRAGMENT_BYTES
@@ -423,9 +476,11 @@ internal class MeshIpPacketRouter(
             )
             "~IP1P|$id|$index|$count|$chunk"
         }
-        if (fragments.any { it.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES }) return false
+        if (fragments.any { it.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES }) {
+            return MeshIpPacketSendResult.REJECTED
+        }
         val createdAtWall = wallClockMillis()
-        if (createdAtWall <= 0L) return false
+        if (createdAtWall <= 0L) return MeshIpPacketSendResult.REJECTED
         val pending = PendingPacket(
             id = id,
             targetNodeId = target,
@@ -438,14 +493,14 @@ internal class MeshIpPacketRouter(
         // Commit the bounded retry row before network I/O so a process death cannot lose an accepted packet.
         if (!persistPendingPackets(pendingPackets.values + pending, now)) {
             onTransportStatus("VPN packet $id was not sent because its encrypted retry state could not be committed")
-            return false
+            return MeshIpPacketSendResult.REJECTED
         }
         // Enqueue before dispatch so a fast response cannot race an absent pending entry.
         pendingPackets[id] = pending
         // Record the logical packet exactly once. Fragment retries are not counted again.
         runCatching { recordOverlayTraffic(target, "UPLOAD", packet.size.toLong()) }
         dispatchFragments(pending)
-        return true
+        return MeshIpPacketSendResult.ACCEPTED
     }
 
     private fun deliverPacketSafely(packet: ByteArray): Boolean =
@@ -466,6 +521,7 @@ internal class MeshIpPacketRouter(
                 val remaining = pendingPackets.values.filterNot { it.id == pending.id }
                 if (persistPendingPackets(remaining, now)) {
                     pendingPackets.remove(pending.id)
+                    signalPendingQueueCapacityChanged()
                     onTransportStatus("VPN packet ${pending.id} expired before receiver acknowledgement")
                 } else {
                     onTransportStatus("VPN packet ${pending.id} expiry could not be committed; it remains quarantined from retry")
@@ -476,6 +532,7 @@ internal class MeshIpPacketRouter(
                     val remaining = pendingPackets.values.filterNot { it.id == pending.id }
                     if (persistPendingPackets(remaining, now)) {
                         pendingPackets.remove(pending.id)
+                        signalPendingQueueCapacityChanged()
                         onTransportStatus("VPN packet ${pending.id} failed after $MAX_ATTEMPTS bounded attempts")
                     } else {
                         onTransportStatus("VPN packet ${pending.id} terminal state could not be committed; retry remains paused")
@@ -503,6 +560,59 @@ internal class MeshIpPacketRouter(
 
     @Synchronized
     fun pendingPacketCount(): Int = pendingPackets.size
+
+    /**
+     * Wait for a bounded retry-queue slot without holding the router monitor.
+     * Capacity changes are signalled only after a durable ACK removal or durable expiry/
+     * terminal removal; a generation check closes the lost-wakeup race.
+     */
+    fun awaitPendingQueueCapacity(
+        timeoutMillis: Long,
+        shouldContinue: () -> Boolean
+    ): MeshIpPacketQueueWaitResult {
+        require(timeoutMillis >= 0L) { "Queue-capacity wait timeout must not be negative" }
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (true) {
+            if (!shouldContinue()) return MeshIpPacketQueueWaitResult.CANCELLED
+            val observedGeneration = pendingCapacityLock.withLock { pendingCapacityGeneration }
+            if (!shouldContinue()) return MeshIpPacketQueueWaitResult.CANCELLED
+            if (pendingPacketCount() < MAX_PENDING_PACKETS) {
+                return if (shouldContinue()) {
+                    MeshIpPacketQueueWaitResult.AVAILABLE
+                } else {
+                    MeshIpPacketQueueWaitResult.CANCELLED
+                }
+            }
+            val remainingNanos = deadline - System.nanoTime()
+            if (remainingNanos <= 0L) {
+                return if (shouldContinue()) {
+                    MeshIpPacketQueueWaitResult.TIMED_OUT
+                } else {
+                    MeshIpPacketQueueWaitResult.CANCELLED
+                }
+            }
+            try {
+                pendingCapacityLock.withLock {
+                    if (shouldContinue() && pendingCapacityGeneration == observedGeneration) {
+                        pendingCapacityChanged.awaitNanos(remainingNanos)
+                    }
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return MeshIpPacketQueueWaitResult.CANCELLED
+            }
+        }
+    }
+
+    /** Wake a TUN reader waiting for capacity when its VPN/overlay session is stopping. */
+    fun wakePendingQueueWaiters() = signalPendingQueueCapacityChanged()
+
+    private fun signalPendingQueueCapacityChanged() {
+        pendingCapacityLock.withLock {
+            pendingCapacityGeneration += 1L
+            pendingCapacityChanged.signalAll()
+        }
+    }
 
     fun hasDurableRetryQueue(): Boolean = retryQueueStore != null
 

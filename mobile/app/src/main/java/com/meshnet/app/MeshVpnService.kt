@@ -36,6 +36,59 @@ import com.meshnet.app.roadmap.VpnSessionState
 
 
 /**
+ * Bounded producer-side admission policy for packets read from the TUN.
+ *
+ * Only retryable queue saturation waits for capacity. Invalid packets, missing routes and
+ * persistence failures are dropped immediately with the existing rate-limited diagnostic.
+ * The caller retains only the single packet currently read from TUN; no second heap queue
+ * is created.
+ */
+internal object MeshVpnPacketAdmission {
+    fun submit(
+        trySend: () -> MeshIpPacketSendResult,
+        awaitCapacity: (Long, () -> Boolean) -> MeshIpPacketQueueWaitResult,
+        isActive: () -> Boolean,
+        nowMillis: () -> Long,
+        timeoutMillis: Long,
+        onDrop: () -> Unit
+    ): Boolean {
+        require(timeoutMillis >= 0L)
+        val startedAt = nowMillis()
+        while (isActive()) {
+            val result = runCatching { trySend() }.getOrDefault(MeshIpPacketSendResult.REJECTED)
+            when (result) {
+                MeshIpPacketSendResult.ACCEPTED -> return true
+                MeshIpPacketSendResult.CANCELLED -> return false
+                MeshIpPacketSendResult.REJECTED -> {
+                    if (isActive()) onDrop()
+                    return false
+                }
+                MeshIpPacketSendResult.QUEUE_FULL -> {
+                    val elapsed = (nowMillis() - startedAt).coerceAtLeast(0L)
+                    val remaining = timeoutMillis - elapsed
+                    if (remaining <= 0L) {
+                        if (isActive()) onDrop()
+                        return false
+                    }
+                    when (runCatching { awaitCapacity(remaining, isActive) }
+                        .getOrDefault(MeshIpPacketQueueWaitResult.TIMED_OUT)) {
+                        MeshIpPacketQueueWaitResult.AVAILABLE -> Unit
+                        MeshIpPacketQueueWaitResult.CANCELLED -> return false
+                        MeshIpPacketQueueWaitResult.TIMED_OUT -> {
+                            if (isActive()) onDrop()
+                            return false
+                        }
+                    }
+                }
+            }
+        }
+        return false
+    }
+}
+
+private const val TUN_QUEUE_BACKPRESSURE_TIMEOUT_MS = 16_000L
+
+/**
  * User-consented split-tunnel VPN for the MeshNet private IPv4 overlay.
  * Only 100.64.0.0/10 is routed into this TUN; public Internet traffic is untouched.
  */
@@ -341,12 +394,27 @@ class MeshVpnService : VpnService() {
         )
         try {
             while (running.get()) {
+                // Capture the active group router before blocking on the TUN read. A packet
+                // read during a group switch must not be retried through the next group's router.
+                val admissionSession = service.createIpPacketAdmissionSession()
                 val count = stream.read(buffer)
                 if (count < 0) break
                 if (count == 0) continue
-                if (!service.sendIpPacket(buffer.copyOf(count))) {
+                if (admissionSession == null) {
                     dropReporter.recordDrop()
+                    continue
                 }
+                val packet = buffer.copyOf(count)
+                MeshVpnPacketAdmission.submit(
+                    trySend = { admissionSession.send(packet) },
+                    awaitCapacity = { timeoutMillis, shouldContinue ->
+                        admissionSession.awaitCapacity(timeoutMillis, shouldContinue)
+                    },
+                    isActive = { running.get() },
+                    nowMillis = SystemClock::elapsedRealtime,
+                    timeoutMillis = TUN_QUEUE_BACKPRESSURE_TIMEOUT_MS,
+                    onDrop = { dropReporter.recordDrop() }
+                )
             }
         } catch (_: IOException) {
             if (running.get()) fail("Offline IP tunnel read failed")
