@@ -194,6 +194,10 @@ internal class MeshControlPlaneClient(
     fun pendingDeviceRevocations(): JSONObject =
         request("GET", "/v1/devices/revocations/pending", ByteArray(0))
 
+    /** Owner-only summary of durable per-recipient revocation ACK records. */
+    fun ownedDeviceRevocations(): JSONObject =
+        request("GET", "/v1/devices/revocations/owned", ByteArray(0))
+
     fun acknowledgeDeviceRevocation(eventId: String): JSONObject =
         json("POST", "/v1/devices/revocations/$eventId/ack", JSONObject())
 

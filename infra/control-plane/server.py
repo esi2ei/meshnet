@@ -412,6 +412,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._respond(200, {"devices": self._list_owned_devices(actor)})
             if path == "/v1/devices/revocations/pending":
                 return self._respond(200, {"events": self._pending_device_revocations(actor)})
+            if path == "/v1/devices/revocations/owned":
+                return self._respond(200, {"events": self._owned_device_revocations(actor)})
             match = re.fullmatch(r"/v1/groups/([A-Za-z0-9_-]{8,96})/gateway/capacity", path)
             if match:
                 return self._respond(200, {"capacities": self._list_gateway_capacities(actor, match.group(1))})
@@ -1627,6 +1629,54 @@ class Handler(BaseHTTPRequestHandler):
                 "deviceId":r["target_device_id"],"fingerprint":r["key_fingerprint"],"generation":int(r["generation"]),
                 "createdAt":int(r["created_at"]),"recipients":recipients,"signature":r["signature_b64"],
                 "canonicalPayload":b64u(canonical)})
+        return result
+
+    def _owned_device_revocations(self, actor):
+        """Return the owner's recent revocation events and per-device ACK evidence."""
+        with self.db.session() as conn:
+            events = self.db.fetchall(conn,
+                "SELECT event_id,target_device_id,key_fingerprint,generation,created_at "
+                "FROM device_revocation_events WHERE owner_device_id=? "
+                "ORDER BY created_at DESC,event_id DESC LIMIT 100",
+                (actor,))
+            if not events:
+                return []
+            event_ids = [row["event_id"] for row in events]
+            placeholders = ",".join("?" for _ in event_ids)
+            deliveries = self.db.fetchall(conn,
+                "SELECT event_id,recipient_device_id,acknowledged_at "
+                f"FROM device_revocation_deliveries WHERE event_id IN ({placeholders}) "
+                "ORDER BY event_id,recipient_device_id",
+                tuple(event_ids))
+
+        by_event = {event_id: [] for event_id in event_ids}
+        for row in deliveries:
+            acknowledged_at = row["acknowledged_at"]
+            by_event[row["event_id"]].append({
+                "deviceId": row["recipient_device_id"],
+                "status": "ACKNOWLEDGED" if acknowledged_at is not None else "PENDING",
+                "acknowledged": acknowledged_at is not None,
+                "acknowledgedAt": int(acknowledged_at) if acknowledged_at is not None else None,
+            })
+
+        result = []
+        for event in events:
+            recipients = by_event[event["event_id"]]
+            acknowledged = sum(1 for recipient in recipients if recipient["acknowledged"])
+            pending = len(recipients) - acknowledged
+            result.append({
+                "eventId": event["event_id"],
+                "deviceId": event["target_device_id"],
+                "fingerprint": event["key_fingerprint"],
+                "generation": int(event["generation"]),
+                "createdAt": int(event["created_at"]),
+                "state": "COMPLETE" if pending == 0 else "PENDING",
+                "complete": pending == 0,
+                "requiredRecipientCount": len(recipients),
+                "acknowledgedCount": acknowledged,
+                "pendingCount": pending,
+                "recipients": recipients,
+            })
         return result
 
     def _ack_device_revocation(self, actor, event_id):

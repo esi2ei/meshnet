@@ -247,4 +247,15 @@ for method, commit in (("fun publish(", "temp.renameTo(dest)"), ("fun completeDo
         raise SystemExit(f"FAIL: storage quota is not enforced before commit in {method}")
     assertions += 1
 
-print(f"PASS: {assertions} live-feature source wiring assertions across {len(checks)} files")
+control_client = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshControlPlaneClient.kt").read_text(encoding="utf-8")
+for relative, content, token in (
+    ("MeshControlPlaneClient.kt", control_client, "fun ownedDeviceRevocations()"),
+    ("MeshForegroundService.kt", service, "fun ownedDeviceRevocationsJson()"),
+    ("MainActivity.kt", activity, "fun ownedDeviceRevocations(): String"),
+    ("PhoneWorkspace.tsx", bridge, "Refresh global revocation status"),
+):
+    if token not in content:
+        raise SystemExit(f"FAIL: owner-visible revocation ACK status is not wired in {relative}")
+    assertions += 1
+
+print(f"PASS: {assertions} live-feature source wiring assertions across {len(checks)} files")print(f"PASS: {assertions} live-feature source wiring assertions across {len(checks)} files")
