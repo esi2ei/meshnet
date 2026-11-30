@@ -1458,6 +1458,7 @@ export default function PhoneWorkspace() {
 <div hidden={activeTab !== 'wallet'}>
       <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-white"><Wallet className="h-4 w-4 text-cyan-400" /> Offline wallet-to-wallet transfer</div>
+        <p className="text-xs leading-relaxed text-slate-400">This is a local voucher wallet for testing device-to-device transfer flows. Its units are not cash, cryptocurrency, a bank balance or a guaranteed global balance.</p>
         <p className="break-all text-xs text-slate-300">This device address: {runtime.offlineWalletAddress || (native ? "Creating local key…" : "Available in the Android APK")}</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={actionClass} disabled={!runtime.native} onClick={() => {
@@ -1509,6 +1510,9 @@ export default function PhoneWorkspace() {
           </button>
         )}
         <p className="text-xs leading-relaxed text-amber-200/80">The recipient verifies and saves the voucher, then returns a signed acknowledgement that the sender verifies. These are provisional local-unit receipts, not real currency or blockchain settlement. Offline software still cannot guarantee a global balance or prevent double-spending across disconnected devices. Do not use this prototype for money or valuable assets.</p>
+        <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2">
+          <summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: escrow, settlement and delivery verification</summary>
+          <div className="mt-2 space-y-3">
         <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-semibold text-slate-200">Indexed escrow settlement (read-only)</div>
@@ -1610,6 +1614,8 @@ export default function PhoneWorkspace() {
             } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Receiver attestation failed'); }
           }}>Sign receiver usage receipt</button>
         </div>
+          </div>
+        </details>
         {(runtime.offlineWalletTransfers.length > 0 || runtime.offlineWalletReceipts.length > 0) && (
           <div className="space-y-2 border-t border-slate-800 pt-3">
             <div className="text-xs font-semibold text-slate-300">Recent wallet activity</div>
