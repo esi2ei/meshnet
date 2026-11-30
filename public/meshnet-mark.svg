@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">MeshNet mesh mark</title>
+  <rect width="128" height="128" rx="30" fill="#0B1520"/>
+  <path d="M64 22 101 43v42l-37 21-37-21V43z" fill="none" stroke="#2DD4BF" stroke-width="5" stroke-linejoin="round"/>
+  <g fill="none" stroke="#E1F8F4" stroke-width="4" stroke-linecap="round">
+    <path d="M64 64 64 22M64 64 101 43M64 64 101 85M64 64 64 106M64 64 27 85M64 64 27 43"/>
+  </g>
+  <g fill="#2DD4BF">
+    <circle cx="64" cy="22" r="8"/><circle cx="101" cy="43" r="8"/><circle cx="101" cy="85" r="8"/>
+    <circle cx="64" cy="106" r="8"/><circle cx="27" cy="85" r="8"/><circle cx="27" cy="43" r="8"/>
+  </g>
+  <circle cx="64" cy="64" r="16" fill="#FFFFFF"/>
+  <path d="M61 56h6v16h-6zM56 61h16v6H56z" fill="#0B1520"/>
+</svg>

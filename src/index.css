@@ -8,7 +8,7 @@
 
 html {
   color-scheme: dark;
-  background: #0a0b0d;
+  background: #0b1520;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -24,7 +24,7 @@ button, input, textarea, select {
 }
 
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
-  outline: 2px solid #22d3ee;
+  outline: 2px solid #2dd4bf;
   outline-offset: 2px;
 }
 
@@ -34,5 +34,59 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+
+:root {
+  color-scheme: dark;
+  accent-color: #2dd4bf;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background: #0b1520;
+  color: #e5edf5;
+  line-height: 1.5;
+}
+
+::selection {
+  color: #06211f;
+  background: #5eead4;
+}
+
+.meshnet-control [hidden] {
+  display: none !important;
+}
+
+.meshnet-control :is(button, input, select, textarea) {
+  min-height: 48px;
+}
+
+.meshnet-control textarea {
+  min-height: 88px;
+}
+
+.meshnet-control button {
+  touch-action: manipulation;
+}
+
+.meshnet-control button:focus-visible,
+.meshnet-control a:focus-visible {
+  outline: 2px solid #5eead4;
+  outline-offset: 3px;
+}
+
+@media (max-width: 420px) {
+  .meshnet-control {
+    padding: 12px;
+  }
+
+  .meshnet-control nav button {
+    min-height: 56px;
+    overflow-wrap: anywhere;
   }
 }

@@ -27,8 +27,8 @@
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
         android:label="@string/app_name"
-        android:icon="@drawable/ic_meshnet"
-        android:roundIcon="@drawable/ic_meshnet"
+        android:icon="@mipmap/ic_meshnet"
+        android:roundIcon="@mipmap/ic_meshnet"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
             android:name=".MainActivity"

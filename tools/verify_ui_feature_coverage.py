@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Verify that every Android JavaScript bridge method is surfaced by the UI."""
+
+from pathlib import Path
+import re
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+ACTIVITY = ROOT / "mobile/app/src/main/java/com/meshnet/app/MainActivity.kt"
+WORKSPACE = ROOT / "src/components/PhoneWorkspace.tsx"
+APP = ROOT / "src/App.tsx"
+
+
+def fail(message: str) -> None:
+    print(f"FAIL: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+activity = ACTIVITY.read_text(encoding="utf-8")
+workspace = WORKSPACE.read_text(encoding="utf-8")
+app = APP.read_text(encoding="utf-8")
+
+bridge_block = re.search(r"type NativeBridge = \{(.*?)\n\};", workspace, re.S)
+if not bridge_block:
+    fail("NativeBridge type declaration was not found")
+
+typed_methods = set(re.findall(r"^\s{2}([A-Za-z_]\w*):\s*\(", bridge_block.group(1), re.M))
+android_methods = set(re.findall(r"@JavascriptInterface\s+fun\s+([A-Za-z_]\w*)\s*\(", activity))
+ui_calls = set(re.findall(r"(?:native|bridge)\??\.([A-Za-z_]\w*)\s*\(", workspace + "\n" + app))
+
+if typed_methods != android_methods:
+    fail(
+        "TypeScript/Kotlin bridge mismatch: "
+        f"missing from Kotlin={sorted(typed_methods - android_methods)}, "
+        f"missing from TypeScript={sorted(android_methods - typed_methods)}"
+    )
+
+unwired = typed_methods - ui_calls
+unknown = ui_calls - android_methods
+if unwired or unknown:
+    fail(f"Unwired bridge methods={sorted(unwired)}; UI calls without Android implementation={sorted(unknown)}")
+
+tab_state = re.search(r"const \[activeTab, setActiveTab\] = useState<([^>]+)>", workspace)
+if not tab_state:
+    fail("Active navigation state declaration was not found")
+
+declared_tabs = set(re.findall(r"'([a-z]+)'", tab_state.group(1)))
+nav_ids = set(re.findall(r"\{ id: '([a-z]+)', label:", workspace))
+rendered_panels = set(re.findall(r"hidden=\{activeTab !== '([a-z]+)'\}", workspace))
+if declared_tabs != nav_ids or declared_tabs - rendered_panels:
+    fail(
+        "Navigation/panel mismatch: "
+        f"state={sorted(declared_tabs)}, nav={sorted(nav_ids)}, panels={sorted(rendered_panels)}"
+    )
+
+print(
+    f"PASS: {len(typed_methods)}/{len(android_methods)} Android bridge methods are exposed "
+    f"and called by the UI; {len(declared_tabs)} navigation sections have rendered panels."
+)

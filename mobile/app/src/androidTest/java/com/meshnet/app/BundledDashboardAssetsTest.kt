@@ -37,6 +37,12 @@ class BundledDashboardAssetsTest {
         assertTrue("The dashboard must load a relative bundled script", html.contains("./assets/"))
         assertTrue("The dashboard must ship with a restrictive content security policy", html.contains("connect-src 'none'"))
 
+        assertTrue("The dashboard must point to its local MeshNet brand mark", html.contains("./meshnet-mark.svg"))
+        val logo = context.assets.open("web/meshnet-mark.svg").bufferedReader().use { it.readText() }
+        assertTrue("The MeshNet logo must be packaged with the local dashboard", logo.contains("<svg") && logo.contains("#2DD4BF"))
+        val adaptiveIconId = context.resources.getIdentifier("ic_meshnet", "mipmap", context.packageName)
+        assertTrue("An Android adaptive launcher icon must be packaged", adaptiveIconId != 0)
+
         val assetNames = context.assets.list("web/assets") ?: emptyArray()
         val javascript = assetNames.firstOrNull { it.endsWith(".js") }
             ?: throw AssertionError("No bundled dashboard JavaScript asset was packaged")

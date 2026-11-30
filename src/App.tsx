@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, Bluetooth, ShieldCheck, Smartphone, Wifi } from 'lucide-react';
+import { Bluetooth, ShieldCheck, Smartphone, Wifi } from 'lucide-react';
 import MeshSimulator, { type LivePeer } from './components/MeshSimulator';
 import PhoneWorkspace from './components/PhoneWorkspace';
 import SystemInfo from './components/SystemInfo';
@@ -61,26 +61,26 @@ export default function App() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#0A0B0D] text-slate-200">
-      <header className="border-b border-slate-800 bg-[#111318]">
-        <div className="mx-auto flex max-w-[1700px] items-center justify-between gap-4 px-4 py-4 sm:px-6">
+    <div className="min-h-screen bg-[#0B1520] text-slate-200">
+      <header className="border-b border-slate-800 bg-[#101E2D]">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/30 bg-cyan-500/10"><Activity className="h-5 w-5 text-cyan-300" /></div>
+            <img src="./meshnet-mark.svg" alt="" className="h-11 w-11 shrink-0 rounded-2xl shadow-lg shadow-teal-950/30" width="44" height="44" />
             <div>
-              <div className="flex flex-wrap items-center gap-2 text-lg font-bold tracking-wide text-white">MESH<span className="text-cyan-400">NET</span><span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-cyan-200">Offline-first</span></div>
-              <p className="mt-0.5 text-xs text-slate-400">Live peer-to-peer device console</p>
+              <div className="flex flex-wrap items-center gap-2 text-lg font-bold tracking-wide text-white">MESH<span className="text-teal-400">NET</span><span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-cyan-200">Offline-first</span></div>
+              <p className="mt-0.5 text-xs text-slate-400">Private-by-default · offline-first mesh</p>
             </div>
           </div>
-          <div className={`hidden items-center gap-2 rounded-full border px-3 py-1.5 text-xs sm:flex ${runtime.native ? "border-emerald-500/25 bg-emerald-500/5 text-emerald-200" : "border-amber-500/25 bg-amber-500/5 text-amber-200"}`}><ShieldCheck className="h-3.5 w-3.5" /> {runtime.native ? "Android · local runtime" : "Browser preview · no radio access"}</div>
+          <div className={`hidden items-center gap-2 rounded-full border px-3 py-1.5 text-xs sm:flex ${runtime.native && runtime.running ? "border-emerald-500/25 bg-emerald-500/5 text-emerald-200" : runtime.native ? "border-slate-600 bg-slate-800/50 text-slate-200" : "border-amber-500/25 bg-amber-500/5 text-amber-200"}`}><ShieldCheck className="h-3.5 w-3.5" /> {runtime.native ? (runtime.running ? "Android · mesh active" : "Android · service stopped") : "Browser preview · no radio access"}</div>
         </div>
       </header>
 
-      <main className="mx-auto grid w-full max-w-[1700px] gap-5 px-4 py-5 sm:px-6 xl:grid-cols-[minmax(0,1.65fr)_minmax(340px,0.85fr)]">
-        <div className="flex min-w-0 flex-col gap-5">
+      <main className="mx-auto grid w-full max-w-[1700px] gap-5 px-4 py-5 sm:px-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(380px,0.9fr)]">
+        <div className="order-2 flex min-w-0 flex-col gap-4 sm:gap-5 xl:order-1">
           <section className="rounded-2xl border border-slate-800 bg-[#11151B] p-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Native device telemetry</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-300">Live device telemetry</p>
             <h1 className="mt-2 text-xl font-semibold text-white sm:text-2xl">Observe the real mesh, not a sample network.</h1>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">The topology and event stream below are populated by Android transport callbacks. Only connected peers are drawn; discovered devices, fictional users and simulated links are not counted.</p>
+            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">Topology and event history come from Android transport callbacks. Only established connections are drawn; discovered peers and simulated links are never presented as live connections.</p>
             <div className="mt-4 flex flex-wrap gap-2 text-[11px] text-slate-300">
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2"><Bluetooth className="h-3.5 w-3.5 text-cyan-300" /> BLE / GATT</span>
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2"><Wifi className="h-3.5 w-3.5 text-cyan-300" /> Local Wi-Fi transports</span>
@@ -90,7 +90,7 @@ export default function App() {
           <MeshSimulator native={runtime.native} running={runtime.running} peers={runtime.connectedPeers} routes={runtime.observedRoutes} localNodeId={runtime.localNodeId} />
           <SystemInfo native={runtime.native} events={runtime.recentEvents} />
         </div>
-        <aside className="min-w-0">
+        <aside className="order-1 min-w-0 xl:order-2" id="device-controls">
           <div className="mb-3 text-center">
             <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Native runtime</span>
             <h2 className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-300">Device controls and services</h2>

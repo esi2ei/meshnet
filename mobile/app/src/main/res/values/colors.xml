@@ -1,4 +1,5 @@
 <resources>
-    <color name="meshnet_navy">#102A43</color>
+    <color name="meshnet_navy">#0B1520</color>
     <color name="meshnet_teal">#16A6A1</color>
+    <color name="meshnet_surface">#122232</color>
 </resources>
