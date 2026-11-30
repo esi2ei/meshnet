@@ -500,7 +500,9 @@ internal class MeshOfflineLibrary(
         pruneRemote(now)
         pruneRevocations(now)
         pruneOrphanedFiles()
-        persist()
+        runCatching { persist() }.onFailure { error ->
+            android.util.Log.e("MeshOfflineLibrary", "Recovered library index could not be persisted; keeping verified in-memory entries", error)
+        }
     }
 
     private fun pruneOrphanedFiles() {
