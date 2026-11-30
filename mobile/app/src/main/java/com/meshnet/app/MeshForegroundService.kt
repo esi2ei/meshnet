@@ -2095,10 +2095,7 @@ class MeshForegroundService : Service() {
             localIp = localIp,
             sendToNode = { destination, payload -> router?.sendEphemeralTo(destination, payload) == true },
             onTransportStatus = ::emit,
-            deliverPacket = { packet ->
-                val listener = ipPacketListener ?: error("VPN TUN packet listener is not attached")
-                listener(packet)
-            },
+            deliverPacket = { packet -> ipPacketListener?.invoke(packet) ?: false },
             resolveName = { name ->
                 val target = MeshIpAddress.nodeIdFromDnsName(name)
                 when {
