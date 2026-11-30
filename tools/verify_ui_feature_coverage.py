@@ -106,6 +106,14 @@ for disclosure in (
         fail(f"Advanced feature grouping is missing: {disclosure}")
 if "grid-cols-2 gap-1 rounded-2xl" not in workspace or "xl:grid-cols-7" not in workspace:
     fail("Seven navigation destinations must remain readable on phones and expanded screens")
+if workspace.count("runtime.e2eeInbox.map") != 1 or workspace.find("Received encrypted messages") < workspace.find("Queue encrypted message") or workspace.find("Received encrypted messages") > workspace.find("Destination-aware routing"):
+    fail("The decrypted inbox must be displayed in the Messages section, next to the composer")
+for optional_panel in (
+    "Advanced: configure end-to-end encrypted group messaging",
+    "Advanced: local signed governance journal",
+):
+    if optional_panel not in workspace:
+        fail(f"Optional group security tools must stay discoverable but collapsed by default: {optional_panel}")
 
 print(
     f"PASS: {len(typed_methods)}/{len(android_methods)} Android bridge methods are exposed "
