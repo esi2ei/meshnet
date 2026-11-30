@@ -668,8 +668,11 @@ export default function PhoneWorkspace() {
         <input id="mesh-passphrase" type="password" autoComplete="new-password" value={passphrase}
           onChange={(event) => setPassphrase(event.target.value)} placeholder="Leave blank to reuse the saved key"
           className="min-h-11 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm text-white outline-none focus:border-cyan-400" />
+        {passphrase.length > 0 && passphrase.length < 24 && (
+          <p className="text-xs text-amber-200">Enter at least 24 characters, or clear this field to reuse the saved group key. Existing group data is kept when a passphrase is rejected.</p>
+        )}
         <div className="grid grid-cols-2 gap-2">
-          <button className={primaryClass} disabled={!runtime.native} onClick={() => { native?.startMesh(passphrase); setPassphrase(''); }}>
+          <button className={primaryClass} disabled={!runtime.native || (passphrase.length > 0 && passphrase.length < 24)} onClick={() => { native?.startMesh(passphrase); setPassphrase(''); }}>
             <Radio className="h-4 w-4" /> Start / resume
           </button>
           <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.stopMesh()}>
