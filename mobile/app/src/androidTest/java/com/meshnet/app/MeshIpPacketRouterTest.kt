@@ -734,6 +734,25 @@ class MeshIpPacketRouterTest {
         assertEquals(1, drops)
     }
 
+    @Test fun tunAdmissionDoesNotReportDropWhenCapturedRouterWasReplacedBeforeSend() {
+        var waits = 0
+        var drops = 0
+        val accepted = MeshVpnPacketAdmission.submit(
+            trySend = { MeshIpPacketSendResult.CANCELLED },
+            awaitCapacity = { _, _ ->
+                waits++
+                MeshIpPacketQueueWaitResult.TIMED_OUT
+            },
+            isActive = { true },
+            nowMillis = { 1_000L },
+            timeoutMillis = 16_000L,
+            onDrop = { drops++ }
+        )
+        assertFalse(accepted)
+        assertEquals(0, waits)
+        assertEquals(0, drops)
+    }
+
     @Test fun tunAdmissionDoesNotReportDropWhenVpnStopsDuringBackpressureWait() {
         var active = true
         var drops = 0
