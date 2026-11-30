@@ -194,4 +194,28 @@ class MeshServiceContractTest {
         assertFalse(receipt.verifyNext(contract, null))
     }
 
+
+    @Test
+    fun privateGroupMessageNotificationDoesNotExposeContentOrSender() {
+        val senderId = "device-secret-id"
+        val plaintext = "confidential group conversation"
+        val event = "$senderId: $plaintext"
+
+        val notificationText = MeshServiceNotificationText.forEvent(
+            event,
+            containsPrivateContent = true
+        )
+
+        assertEquals(MeshServiceNotificationText.PRIVATE_GROUP_MESSAGE, notificationText)
+        assertFalse(notificationText.contains(senderId))
+        assertFalse(notificationText.contains(plaintext))
+    }
+
+    @Test
+    fun ordinaryServiceEventsRemainReadableInNotifications() {
+        val event = "Offline IPv4 mesh active"
+
+        assertEquals(event, MeshServiceNotificationText.forEvent(event))
+    }
+
 }
