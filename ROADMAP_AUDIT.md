@@ -2,23 +2,29 @@
 
 **Audited:** 2026-11-30  
 **Repository:** `esi2ei/meshnet`  
-**Baseline:** `main` at `9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4` (2026-11-30; latest mainline test-only merge PR #62 after the code audit at 4ba6a13; PR #61 remains the latest functional runtime merge)  
-**Previous relevant merges:** PR #51 (`d423e462f782fdc7d02348a1321a9c3d0f5da412`), test-only PR #57 (`db5c472decd73fe0dfe6e842010a58a296ae3972`), PR #60 (`6555b75f213d5664967b3720fe354d83b1734119`), PR #61 (`4f7372462461afb1d93482747b7f684d4d7d4786`) and test-only PR #62 (`9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4`).
+**Baseline:** `main` at `401c21c88b3c55e9623855fffcf90d153bcfc182` (2026-11-30; latest functional merge is PR #64, persistent VPN receiver replay suppression)  
+**Previous relevant merges:** PR #51 (`d423e462f782fdc7d02348a1321a9c3d0f5da412`), test-only PR #57 (`db5c472decd73fe0dfe6e842010a58a296ae3972`), PR #60 (`6555b75f213d5664967b3720fe354d83b1734119`), PR #61 (`4f7372462461afb1d93482747b7f684d4d7d4786`), test-only PR #62 (`9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4`), docs PR #63 (`9f571cd6abb7826bd3f6ab63fe7a03fe6cb9267c`) and PR #64 (`401c21c88b3c55e9623855fffcf90d153bcfc182`).
 
 ## GitHub issue and branch organization audit — 2026-11-30
 
-The live tracker and branch inventory were re-checked against the current remote repository, not inferred from older branch-local notes.
+The live tracker, PR state, branch inventory and workflow runs were re-checked after the VPN fix merged to `main`.
 
-- **Open issues:** 14 substantive issues — #17–#28, #31 and #32. Merged test-only PR #62 is tracked separately and is not included in the open-issue count. No closed requirement issue was returned by the repository issue search; none of the 14 remaining issues meets all closure criteria.
-- **Open pull requests:** 1 Draft PR, #63, containing this documentation/issue-organization update. PR #62 is merged as a test-only change; #57, #60 and #61 remain the latest functional/behavior merges.
+- **Open issues:** 14 substantive issues — #17–#28, #31 and #32. PR #64 resolves one tracked receiver-replay sub-gap but does not satisfy the wider acceptance criteria of #32 or other requirements.
+- **Open pull requests:** 0. PR #63 (documentation/issue organization) merged as `9f571cd6abb7826bd3f6ab63fe7a03fe6cb9267c`; PR #64 (VPN receiver deduplication persistence) merged as `401c21c88b3c55e9623855fffcf90d153bcfc182`.
 - **Issue categorization:** `enhancement` on #17–#28; `documentation` additionally on #28; `bug` on the cross-cutting risk/audit registers #31 and #32. Priority and closure gates are maintained in [docs/ISSUE_TRIAGE.md](docs/ISSUE_TRIAGE.md), while [ROADMAP_BACKLOG.md](ROADMAP_BACKLOG.md) remains the sole unfinished engineering queue.
-- **Branches:** the PR #62 test branch was automatically deleted by GitHub after merge and is no longer a remote ref. Remaining refs include `docs/issue-triage-audit-20261130` (Draft PR #63; documentation only, synced with current main) and the legacy docs/Android branches. `docs/reconcile-mainline-roadmap-20261130` is 0 ahead / 11 behind with no unique commits. The two Android branches are divergent (104 ahead / 12 behind and 6 ahead / 12 behind) and overlap mainline Android/UI changes; they were not merged or deleted without per-file rebase review.
-- **CI snapshot:** PR #62 exact-head MeshNet CI #588 and native E2EE #266 passed; API 36 instrumentation completed successfully (449-test suite; no failures or skips reported in runner progress). Main CI #587 on `9cd88a8` and native #265 passed before the test-only merge. Post-merge main CI #591 and native #268 were in progress at this update. After the final issue-count correction, documentation PR #63 final-head CI #596 and native E2EE #273 were queued; earlier runs #589/#592/#593/#594/#595 were superseded and cancelled by later branch commits. PR #61 exact-head CI #581 remains the 448/448 baseline for that runtime change. No result is inferred for active workflows.
+- **Branches:** `main` is at `401c21c`. Remaining unmerged refs are `docs/reconcile-mainline-roadmap-20261130`, `fix/android-crash-settings-ux-20261130` and `fix/android-startup-settings-20261130`. The VPN fix branch was removed from the branch listing after its PR merged. The remaining docs/Android branches have no open PR; they are retained and are not merged or deleted without current per-file review.
+- **CI snapshot:** PR #64 exact-head MeshNet CI #601 passed (Node 22 typecheck/build, offline infrastructure/roadmap validation, Android debug APK build/signature/checksum and API 36 emulator instrumentation). Exact-head native E2EE #277 passed Rust Olm/Megolm tests, Android native builds and ABI checks. Post-merge `main` runs #603 (MeshNet CI) and #278 (native E2EE) were still in progress when this audit snapshot was prepared; their results are not inferred.
 - **Branch governance:** the Branches API reports `protected=false` for `main`. The connected integration cannot read branch-protection details (403), so required checks/rulesets must be confirmed and configured by a repository administrator. No protection policy is claimed to be active.
 
 ## Merged test-only PR #62
 
 PR #62 changed only `roadmap-scaffold/P0/MSG-01/tests/SqliteGroupOutboxTest.kt` (+14 lines); it added coverage that a never-dispatched CANCELLED record and recipient snapshot are pruned after 91 days. It was squash-merged as `9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4`. Exact-head CI #588 and native E2EE #266 passed; the API 36 instrumentation task completed with a 449-test suite and no failures/skips reported in progress output. The receipt-event zero assertion is an invariant, not proof of deleting an existing event: cancellation requires zero dispatch attempts and the receipt store accepts only OPEN/COMPLETE status. Existing COMPLETE-retention coverage exercises actual persisted receipt-event deletion. No production source, schema, or runtime behavior changed.
+
+## PR #64 — persistent VPN receiver deduplication (2026-11-30)
+
+PR #64 was squash-merged into `main` as `401c21c88b3c55e9623855fffcf90d153bcfc182`; its exact tested head was `ef5520ee8bd44dbecfba6e5430433292d8dbbabf`. The change persists a bounded (512-entry, 60-second), group-scoped receiver completion ledger through the existing Android Keystore-encrypted SQLite blob adapter. The receiver restores it after process restart and re-ACKs duplicate fragments without delivering the packet to TUN again. If the durable write or presence/read path is unavailable or corrupt, the router withholds ACKs and fails closed; the outbound retry blob and wire format are unchanged.
+
+Exact-head PR CI #601 passed the Node 22 web typecheck/build, offline infrastructure/roadmap validator, Android debug APK build and signature/checksum verification, and the full API 36 emulator instrumentation task. Native E2EE #277 passed Rust Olm/Megolm tests, Android native-library builds and ABI verification. The change improves replay suppression only after the completion record is committed. A crash between TUN delivery and that commit can still cause redelivery; transport semantics remain at-least-once, not exactly-once. Physical-device VPN/TUN, radio, process-kill/restart and storage-failure acceptance remain open under #32 / NET-03.
 
 ## Current source and evidence
 
