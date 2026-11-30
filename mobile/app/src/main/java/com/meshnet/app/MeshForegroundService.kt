@@ -3477,275 +3477,275 @@ class MeshForegroundService : Service() {
             return
         }
         try {
-        // The content catalogue, blobs, pending downloads and revocation tombstones are
-        // isolated per derived group ID. Never reuse the unassigned or another group's store.
-        offlineLibrary = MeshOfflineLibrary(this, crypto.groupId, quotaGuard = { incomingBytes, usedBytes, now ->
-            val owner = nodeId
-            val quota = StorageQuota(
-                ownerId = owner,
-                maxBytes = MeshOfflineLibrary.MAX_STORAGE_BYTES,
-                usedBytes = usedBytes,
-                expiresAt = Long.MAX_VALUE
-            )
-            QuotaExpiryAndBackup.canStore(quota, incomingBytes, now)
-        })
-        roadmapDeliveryRuntime = runCatching {
-            AndroidGroupDeliveryRuntime(outbox, crypto.groupId, identity, crypto)
-        }.onFailure { error ->
-            emit("Reliable v7 group-delivery persistence is unavailable; v6 remains active: ${error.message}")
-        }.getOrNull()
-        groupPolicyJournal = roadmapDeliveryRuntime?.let { runtime ->
-            com.meshnet.app.roadmap.SignedGroupPolicyJournal(runtime.blobs, expectedGroupId = crypto.groupId)
-        }
-        deviceTrustRuntime = roadmapDeliveryRuntime?.let { runtime ->
-            runCatching { AndroidDeviceTrustRuntime(crypto.groupId, identity, runtime.blobs) }
-                .onFailure { error -> emit("Encrypted owner-device trust cache is unavailable: ${error.message}") }
-                .getOrNull()
-        }
-        if (roadmapDeliveryRuntime != null) {
-            emit("Encrypted group policy journal and signed v7 message stores initialized; experimental v7 remains opt-in")
-        }
-        pendingOfflineDownloadIds.clear()
-        offlineLibrary.items().filter { it.pending }.forEach { pendingOfflineDownloadIds.add(it.id) }
-
-        val membershipStore = MeshGroupMembershipStore(this)
-        groupMembershipStore = membershipStore
-        routeControlPreferences = getSharedPreferences(ROUTE_CONTROL_PREFERENCES, MODE_PRIVATE)
-        authenticatedRouteControl = AuthenticatedRouteControlPlane(
-            verifier = { route ->
-                val activeMember = runCatching { membershipStore.roster(crypto.groupId).singleOrNull {
-                    it.memberId == route.origin && it.status == "ACTIVE"
-                } }.getOrNull()
-                activeMember != null && MeshDeviceIdentity.verifyPublicKeyBinding(activeMember.publicKey, route.origin) &&
-                    AuthenticatedRouteAdvertisementCodec.verify(activeMember.publicKey, route)
-            },
-            watermarkStore = object : RouteSequenceWatermarkStore {
-                private fun key(origin: String, destination: String): String {
-                    val material = "${crypto.groupId}\u0000$origin\u0000$destination".toByteArray(Charsets.UTF_8)
-                    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(material)
-                        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                    return "$RECEIVED_ROUTE_SEQUENCE_PREFIX$digest"
-                }
-                override fun lastSequence(origin: String, destination: String): Long =
-                    routeControlPreferences.getLong(key(origin, destination), 0L)
-                override fun recordSequence(origin: String, destination: String, sequence: Long): Boolean =
-                    synchronized(routeControlPreferences) {
-                        val preferenceKey = key(origin, destination)
-                        val previous = routeControlPreferences.getLong(preferenceKey, 0L)
-                        if (sequence <= previous || sequence <= 0L) return@synchronized false
-                        val tracked = routeControlPreferences.all.keys.count { it.startsWith(RECEIVED_ROUTE_SEQUENCE_PREFIX) }
-                        if (previous == 0L && tracked >= MAX_RECEIVED_ROUTE_SEQUENCE_RECORDS) return@synchronized false
-                        routeControlPreferences.edit().putLong(preferenceKey, sequence).commit()
-                    }
-            }
-        )
-        val localCounter = membershipStore.events(crypto.groupId)
-            .filter { it.memberId == nodeId }
-            .maxOfOrNull { it.counter }?.plus(1L) ?: 1L
-        val localJoin = MeshMembershipEvent.create(
-            identity, crypto.groupId, localCounter, MeshMembershipEvent.JOIN
-        )
-        membershipStore.append(localJoin)
-        localMembershipJoin = localJoin
-        privateFileAccessRuntime = roadmapDeliveryRuntime?.let { runtime ->
-            runCatching {
-                AndroidPrivateFileAccessRuntime(crypto.groupId, identity, runtime.blobs, membershipStore)
-            }.onFailure { error -> emit("Private-file grant storage is unavailable; private transfers remain blocked: ${error.message}") }
-                .getOrNull()
-        }
-        fileTransfer = MeshFileTransfer(
-            context = this,
-            sendMessage = { text -> router?.sendMessage(text) ?: false },
-            onEvent = ::emit,
-            canQueueBatch = outbox::canAcceptBatch,
-            onCompleted = ::onOfflineFileCompleted,
-            sendMessageTo = { destination, text -> router?.sendMessageTo(destination, text) == true },
-            localNodeId = nodeId,
-            authorizeIncoming = ::authorizeIncomingOfflineTransfer,
-            authorizePrivateIncoming = ::authorizeIncomingPrivateTransfer,
-            decryptPrivateEnvelope = ::decryptIncomingPrivateEnvelope
-        )
-        router = MeshRouter(
-            nodeId = nodeId,
-            crypto = crypto,
-            send = { frame ->
-                if (!outbox.enqueue(frame)) {
-                    emit("Outbox is full or frame is invalid; message was not queued")
-                    false
-                } else {
-                    // Persist the local copy first, then optionally hand the same authenticated frame
-                    // to the global E2EE relay spool. The bridge never accepts EPHEMERAL/media frames.
-                    val globalAccepted = queueGlobalBridgeFrame(frame)
-                    // A receipt has no ACK-of-ACK. Once a connected peer accepts it into
-                    // an available local transport write queue, retain only the ability to regenerate it
-                    // when the original message is seen again.
-                    val bleAccepted = transport?.sendToPeers(frame) == true
-                    val wifiAccepted = wifiTransport?.sendToPeers(frame) == true
-                    val awareAccepted = wifiAwareTransport?.sendToPeers(frame) == true
-                    if (bleAccepted || wifiAccepted || awareAccepted) outbox.retireAcknowledgement(frame)
-                    bleAccepted || wifiAccepted || awareAccepted || globalAccepted || outbox.containsFrame(frame)
-                }
-            },
-            onMessage = ::emit,
-            hasReceived = outbox::hasReceived,
-            markReceived = outbox::markReceived,
-            acknowledge = outbox::acknowledge,
-            validateAcknowledgement = outbox::receiptMatches,
-            recordDestination = outbox::recordDestination,
-            forgetDestination = outbox::forgetDestination,
-            identity = identity,
-            authorizeInboundFrame = { frame, plaintext, _ ->
-                // A verified self-asserted device signature is necessary but not sufficient:
-                // regular traffic must also match one ACTIVE member's exact enrolled key.
-                // The only bootstrap exception is the signed membership anti-entropy control
-                // plane; it can replicate membership events but cannot carry user messages.
-                val rows = runCatching {
-                    groupMembershipStore?.roster(crypto.groupId).orEmpty().filter { it.memberId == frame.origin }
-                }.getOrDefault(emptyList())
-                when (rows.size) {
-                    0 -> frame.kind == MeshFrame.KIND_EPHEMERAL && plaintext.startsWith("~GM2|")
-                    1 -> {
-                        val member = rows.single()
-                        val keyBound = member.publicKey == frame.deviceKey &&
-                            MeshDeviceIdentity.verifyPublicKeyBinding(member.publicKey, frame.origin)
-                        when (member.status) {
-                            "ACTIVE" -> keyBound
-                            // An incomplete replica may receive only membership sync pages so
-                            // anti-entropy can repair the local projection; no application data.
-                            "INCOMPLETE" -> keyBound && frame.kind == MeshFrame.KIND_EPHEMERAL &&
-                                plaintext.startsWith("~GM2|")
-                            else -> false
-                        }
-                    }
-                    else -> false
-                }
-            },
-            onFramePayload = { origin, plaintext ->
-                handleOfflineLibraryPayload(origin, plaintext) || fileTransfer?.accept(origin, plaintext) == true
-            },
-            onPayload = { plaintext ->
-                if (plaintext.startsWith("$OFFLINE_PAYMENT_PREFIX|") || plaintext.startsWith("$OFFLINE_ACK_PREFIX|")) {
-                    handleRouterMessage(plaintext)
-                    true
-                } else false
-            },
-            sendEphemeralFrame = { frame ->
-                val bleSent = transport?.sendToPeers(frame) == true
-                val p2pSent = wifiTransport?.sendToPeers(frame) == true
-                val awareSent = wifiAwareTransport?.sendToPeers(frame) == true
-                bleSent || p2pSent || awareSent
-            },
-            onEphemeralPayload = { origin, plaintext ->
-                if (membershipSync?.accept(origin, plaintext) != true) {
-                    handleEphemeralPayload(origin, plaintext)
-                }
-            },
-            sendRelay = { frame, ingress ->
-                sendMeshFrameToOthers(frame, ingress)
-                val queued = outbox.containsFrame(frame)
-                if (queued) emit("Relay frame remains durable until a transport can accept it")
-                else emit("Relay frame could not be stored in the durable outbox")
-                queued
-            },
-            sendEphemeralRelay = { frame, ingress -> sendMeshFrameToOthers(frame, ingress, durable = false) },
-            resolveNextHops = routeRegistry::nextHopsFor,
-            sendToPeer = ::sendMeshFrameToPeer,
-            sendEphemeralToPeer = ::sendEphemeralMeshFrameToPeer,
-            onRouteObserved = { path, ingress ->
-                if (routeRegistry.observe(path, ingressPeer = ingress)) emit("Observed mesh route: ${path.joinToString(" → ")}")
-                val remoteOrigin = path.firstOrNull()
-                val activeMember = remoteOrigin?.let { memberId ->
-                    runCatching { groupMembershipStore?.roster(crypto.groupId)?.singleOrNull { it.memberId == memberId && it.status == "ACTIVE" } }
-                        .getOrNull()
-                }
-                if (remoteOrigin != null && activeMember != null && ingress != null &&
-                    MeshDeviceIdentity.verifyPublicKeyBinding(activeMember.publicKey, remoteOrigin) &&
-                    routeRegistry.observeAuthenticatedNeighbor(nodeId, remoteOrigin, ingress)) {
-                    publishAuthenticatedRouteAdvertisements(force = true)
-                }
-            },
-            onAuthenticatedControlPayload = ::acceptAuthenticatedRouteAdvertisement
-        )
-        roadmapDeliveryRuntime?.let { runtime ->
-            runCatching {
-                runtime.configureTransport(
-                    sendBroadcastChunk = { payload -> router?.sendEphemeral(payload) == true },
-                    sendDirectedChunk = { destination, payload -> router?.sendEphemeralTo(destination, payload) == true },
-                    onCommittedMessage = { frame, plaintext ->
-                        emit("${frame.origin}: ${String(plaintext, Charsets.UTF_8)}")
-                    },
-                    onCapabilityAnnouncement = ::acceptCapabilityPreview,
-                    onPolicyCommand = ::acceptGroupPolicyCommand
+            // The content catalogue, blobs, pending downloads and revocation tombstones are
+            // isolated per derived group ID. Never reuse the unassigned or another group's store.
+            offlineLibrary = MeshOfflineLibrary(this, crypto.groupId, quotaGuard = { incomingBytes, usedBytes, now ->
+                val owner = nodeId
+                val quota = StorageQuota(
+                    ownerId = owner,
+                    maxBytes = MeshOfflineLibrary.MAX_STORAGE_BYTES,
+                    usedBytes = usedBytes,
+                    expiresAt = Long.MAX_VALUE
                 )
-                publishCapabilityPreview(force = true)
+                QuotaExpiryAndBackup.canStore(quota, incomingBytes, now)
+            })
+            roadmapDeliveryRuntime = runCatching {
+                AndroidGroupDeliveryRuntime(outbox, crypto.groupId, identity, crypto)
             }.onFailure { error ->
-                roadmapDeliveryRuntime = null
-                emit("v7 integration initialization failed closed; v6 remains active: ${error.message}")
+                emit("Reliable v7 group-delivery persistence is unavailable; v6 remains active: ${error.message}")
+            }.getOrNull()
+            groupPolicyJournal = roadmapDeliveryRuntime?.let { runtime ->
+                com.meshnet.app.roadmap.SignedGroupPolicyJournal(runtime.blobs, expectedGroupId = crypto.groupId)
             }
-        }
-        membershipSync = MeshMembershipSyncProtocol(
-            groupId = crypto.groupId,
-            localNodeId = nodeId,
-            store = membershipStore,
-            send = { destination, payload ->
-                val activeRouter = router
-                if (destination == null) activeRouter?.sendEphemeral(payload) == true
-                else activeRouter?.sendEphemeralTo(destination, payload) == true
-            },
-            onEvent = ::emit
-        )
-        ipAnnouncementHandler.removeCallbacks(membershipSyncTicker)
-        ipAnnouncementHandler.postDelayed(membershipSyncTicker, MEMBERSHIP_SYNC_TICK_MS)
-        processCompletedPendingOfflinePayments()
-        liveVoiceCall = MeshLiveVoiceCall(
-            context = this,
-            localNodeId = nodeId,
-            sendEphemeral = { text -> router?.sendEphemeral(text) ?: false },
-            onEvent = { message ->
-                emit(message)
-                if (message.contains("ended by another participant")) demoteMicrophoneForeground()
+            deviceTrustRuntime = roadmapDeliveryRuntime?.let { runtime ->
+                runCatching { AndroidDeviceTrustRuntime(crypto.groupId, identity, runtime.blobs) }
+                    .onFailure { error -> emit("Encrypted owner-device trust cache is unavailable: ${error.message}") }
+                    .getOrNull()
             }
-        )
-        transport = MeshBleTransport(
-            this,
-            { address, connected -> recordPeerConnection("BLE/GATT", address, connected) },
-            { peer, payload -> router?.receive(payload, "BLE/$peer") },
-            { state ->
-                emit(state)
-                handleTransportState(state)
-            },
-            { address, rssi -> linkQualityRegistry.recordRssi("BLE/$address", rssi) }
-        )
-            runCatching { transport?.start() }.onFailure { error ->
-                emit("BLE unavailable on this device; continuing with local Wi-Fi transports: ${error.message}")
-                runCatching { transport?.stop() }
-                transport = null
+            if (roadmapDeliveryRuntime != null) {
+                emit("Encrypted group policy journal and signed v7 message stores initialized; experimental v7 remains opt-in")
             }
-            wifiTransport = MeshWifiDirectTransport(
+            pendingOfflineDownloadIds.clear()
+            offlineLibrary.items().filter { it.pending }.forEach { pendingOfflineDownloadIds.add(it.id) }
+
+            val membershipStore = MeshGroupMembershipStore(this)
+            groupMembershipStore = membershipStore
+            routeControlPreferences = getSharedPreferences(ROUTE_CONTROL_PREFERENCES, MODE_PRIVATE)
+            authenticatedRouteControl = AuthenticatedRouteControlPlane(
+                verifier = { route ->
+                    val activeMember = runCatching { membershipStore.roster(crypto.groupId).singleOrNull {
+                        it.memberId == route.origin && it.status == "ACTIVE"
+                    } }.getOrNull()
+                    activeMember != null && MeshDeviceIdentity.verifyPublicKeyBinding(activeMember.publicKey, route.origin) &&
+                        AuthenticatedRouteAdvertisementCodec.verify(activeMember.publicKey, route)
+                },
+                watermarkStore = object : RouteSequenceWatermarkStore {
+                    private fun key(origin: String, destination: String): String {
+                        val material = "${crypto.groupId}\u0000$origin\u0000$destination".toByteArray(Charsets.UTF_8)
+                        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(material)
+                            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                        return "$RECEIVED_ROUTE_SEQUENCE_PREFIX$digest"
+                    }
+                    override fun lastSequence(origin: String, destination: String): Long =
+                        routeControlPreferences.getLong(key(origin, destination), 0L)
+                    override fun recordSequence(origin: String, destination: String, sequence: Long): Boolean =
+                        synchronized(routeControlPreferences) {
+                            val preferenceKey = key(origin, destination)
+                            val previous = routeControlPreferences.getLong(preferenceKey, 0L)
+                            if (sequence <= previous || sequence <= 0L) return@synchronized false
+                            val tracked = routeControlPreferences.all.keys.count { it.startsWith(RECEIVED_ROUTE_SEQUENCE_PREFIX) }
+                            if (previous == 0L && tracked >= MAX_RECEIVED_ROUTE_SEQUENCE_RECORDS) return@synchronized false
+                            routeControlPreferences.edit().putLong(preferenceKey, sequence).commit()
+                        }
+                }
+            )
+            val localCounter = membershipStore.events(crypto.groupId)
+                .filter { it.memberId == nodeId }
+                .maxOfOrNull { it.counter }?.plus(1L) ?: 1L
+            val localJoin = MeshMembershipEvent.create(
+                identity, crypto.groupId, localCounter, MeshMembershipEvent.JOIN
+            )
+            membershipStore.append(localJoin)
+            localMembershipJoin = localJoin
+            privateFileAccessRuntime = roadmapDeliveryRuntime?.let { runtime ->
+                runCatching {
+                    AndroidPrivateFileAccessRuntime(crypto.groupId, identity, runtime.blobs, membershipStore)
+                }.onFailure { error -> emit("Private-file grant storage is unavailable; private transfers remain blocked: ${error.message}") }
+                    .getOrNull()
+            }
+            fileTransfer = MeshFileTransfer(
+                context = this,
+                sendMessage = { text -> router?.sendMessage(text) ?: false },
+                onEvent = ::emit,
+                canQueueBatch = outbox::canAcceptBatch,
+                onCompleted = ::onOfflineFileCompleted,
+                sendMessageTo = { destination, text -> router?.sendMessageTo(destination, text) == true },
+                localNodeId = nodeId,
+                authorizeIncoming = ::authorizeIncomingOfflineTransfer,
+                authorizePrivateIncoming = ::authorizeIncomingPrivateTransfer,
+                decryptPrivateEnvelope = ::decryptIncomingPrivateEnvelope
+            )
+            router = MeshRouter(
+                nodeId = nodeId,
+                crypto = crypto,
+                send = { frame ->
+                    if (!outbox.enqueue(frame)) {
+                        emit("Outbox is full or frame is invalid; message was not queued")
+                        false
+                    } else {
+                        // Persist the local copy first, then optionally hand the same authenticated frame
+                        // to the global E2EE relay spool. The bridge never accepts EPHEMERAL/media frames.
+                        val globalAccepted = queueGlobalBridgeFrame(frame)
+                        // A receipt has no ACK-of-ACK. Once a connected peer accepts it into
+                        // an available local transport write queue, retain only the ability to regenerate it
+                        // when the original message is seen again.
+                        val bleAccepted = transport?.sendToPeers(frame) == true
+                        val wifiAccepted = wifiTransport?.sendToPeers(frame) == true
+                        val awareAccepted = wifiAwareTransport?.sendToPeers(frame) == true
+                        if (bleAccepted || wifiAccepted || awareAccepted) outbox.retireAcknowledgement(frame)
+                        bleAccepted || wifiAccepted || awareAccepted || globalAccepted || outbox.containsFrame(frame)
+                    }
+                },
+                onMessage = ::emit,
+                hasReceived = outbox::hasReceived,
+                markReceived = outbox::markReceived,
+                acknowledge = outbox::acknowledge,
+                validateAcknowledgement = outbox::receiptMatches,
+                recordDestination = outbox::recordDestination,
+                forgetDestination = outbox::forgetDestination,
+                identity = identity,
+                authorizeInboundFrame = { frame, plaintext, _ ->
+                    // A verified self-asserted device signature is necessary but not sufficient:
+                    // regular traffic must also match one ACTIVE member's exact enrolled key.
+                    // The only bootstrap exception is the signed membership anti-entropy control
+                    // plane; it can replicate membership events but cannot carry user messages.
+                    val rows = runCatching {
+                        groupMembershipStore?.roster(crypto.groupId).orEmpty().filter { it.memberId == frame.origin }
+                    }.getOrDefault(emptyList())
+                    when (rows.size) {
+                        0 -> frame.kind == MeshFrame.KIND_EPHEMERAL && plaintext.startsWith("~GM2|")
+                        1 -> {
+                            val member = rows.single()
+                            val keyBound = member.publicKey == frame.deviceKey &&
+                                MeshDeviceIdentity.verifyPublicKeyBinding(member.publicKey, frame.origin)
+                            when (member.status) {
+                                "ACTIVE" -> keyBound
+                                // An incomplete replica may receive only membership sync pages so
+                                // anti-entropy can repair the local projection; no application data.
+                                "INCOMPLETE" -> keyBound && frame.kind == MeshFrame.KIND_EPHEMERAL &&
+                                    plaintext.startsWith("~GM2|")
+                                else -> false
+                            }
+                        }
+                        else -> false
+                    }
+                },
+                onFramePayload = { origin, plaintext ->
+                    handleOfflineLibraryPayload(origin, plaintext) || fileTransfer?.accept(origin, plaintext) == true
+                },
+                onPayload = { plaintext ->
+                    if (plaintext.startsWith("$OFFLINE_PAYMENT_PREFIX|") || plaintext.startsWith("$OFFLINE_ACK_PREFIX|")) {
+                        handleRouterMessage(plaintext)
+                        true
+                    } else false
+                },
+                sendEphemeralFrame = { frame ->
+                    val bleSent = transport?.sendToPeers(frame) == true
+                    val p2pSent = wifiTransport?.sendToPeers(frame) == true
+                    val awareSent = wifiAwareTransport?.sendToPeers(frame) == true
+                    bleSent || p2pSent || awareSent
+                },
+                onEphemeralPayload = { origin, plaintext ->
+                    if (membershipSync?.accept(origin, plaintext) != true) {
+                        handleEphemeralPayload(origin, plaintext)
+                    }
+                },
+                sendRelay = { frame, ingress ->
+                    sendMeshFrameToOthers(frame, ingress)
+                    val queued = outbox.containsFrame(frame)
+                    if (queued) emit("Relay frame remains durable until a transport can accept it")
+                    else emit("Relay frame could not be stored in the durable outbox")
+                    queued
+                },
+                sendEphemeralRelay = { frame, ingress -> sendMeshFrameToOthers(frame, ingress, durable = false) },
+                resolveNextHops = routeRegistry::nextHopsFor,
+                sendToPeer = ::sendMeshFrameToPeer,
+                sendEphemeralToPeer = ::sendEphemeralMeshFrameToPeer,
+                onRouteObserved = { path, ingress ->
+                    if (routeRegistry.observe(path, ingressPeer = ingress)) emit("Observed mesh route: ${path.joinToString(" → ")}")
+                    val remoteOrigin = path.firstOrNull()
+                    val activeMember = remoteOrigin?.let { memberId ->
+                        runCatching { groupMembershipStore?.roster(crypto.groupId)?.singleOrNull { it.memberId == memberId && it.status == "ACTIVE" } }
+                            .getOrNull()
+                    }
+                    if (remoteOrigin != null && activeMember != null && ingress != null &&
+                        MeshDeviceIdentity.verifyPublicKeyBinding(activeMember.publicKey, remoteOrigin) &&
+                        routeRegistry.observeAuthenticatedNeighbor(nodeId, remoteOrigin, ingress)) {
+                        publishAuthenticatedRouteAdvertisements(force = true)
+                    }
+                },
+                onAuthenticatedControlPayload = ::acceptAuthenticatedRouteAdvertisement
+            )
+            roadmapDeliveryRuntime?.let { runtime ->
+                runCatching {
+                    runtime.configureTransport(
+                        sendBroadcastChunk = { payload -> router?.sendEphemeral(payload) == true },
+                        sendDirectedChunk = { destination, payload -> router?.sendEphemeralTo(destination, payload) == true },
+                        onCommittedMessage = { frame, plaintext ->
+                            emit("${frame.origin}: ${String(plaintext, Charsets.UTF_8)}")
+                        },
+                        onCapabilityAnnouncement = ::acceptCapabilityPreview,
+                        onPolicyCommand = ::acceptGroupPolicyCommand
+                    )
+                    publishCapabilityPreview(force = true)
+                }.onFailure { error ->
+                    roadmapDeliveryRuntime = null
+                    emit("v7 integration initialization failed closed; v6 remains active: ${error.message}")
+                }
+            }
+            membershipSync = MeshMembershipSyncProtocol(
+                groupId = crypto.groupId,
+                localNodeId = nodeId,
+                store = membershipStore,
+                send = { destination, payload ->
+                    val activeRouter = router
+                    if (destination == null) activeRouter?.sendEphemeral(payload) == true
+                    else activeRouter?.sendEphemeralTo(destination, payload) == true
+                },
+                onEvent = ::emit
+            )
+            ipAnnouncementHandler.removeCallbacks(membershipSyncTicker)
+            ipAnnouncementHandler.postDelayed(membershipSyncTicker, MEMBERSHIP_SYNC_TICK_MS)
+            processCompletedPendingOfflinePayments()
+            liveVoiceCall = MeshLiveVoiceCall(
+                context = this,
+                localNodeId = nodeId,
+                sendEphemeral = { text -> router?.sendEphemeral(text) ?: false },
+                onEvent = { message ->
+                    emit(message)
+                    if (message.contains("ended by another participant")) demoteMicrophoneForeground()
+                }
+            )
+            transport = MeshBleTransport(
                 this,
-                { peer, payload -> router?.receive(payload, "P2P/$peer") },
+                { address, connected -> recordPeerConnection("BLE/GATT", address, connected) },
+                { peer, payload -> router?.receive(payload, "BLE/$peer") },
                 { state ->
                     emit(state)
-                    if (state.contains("data channel ready")) handleTransportState("Wi-Fi Direct channel ready")
+                    handleTransportState(state)
                 },
-                { address, connected -> recordPeerConnection("Wi-Fi Direct", address, connected) }
+                { address, rssi -> linkQualityRegistry.recordRssi("BLE/$address", rssi) }
             )
-            wifiAwareTransport = MeshWifiAwareTransport(
-                this,
-                passphrase,
-                { peer, payload -> router?.receive(payload, "AWARE/$peer") },
-                { state ->
-                    emit(state)
-                    if (state.contains("data channel ready")) handleTransportState("Wi-Fi Aware channel ready")
-                },
-                { address, connected -> recordPeerConnection("Wi-Fi Aware", address, connected) }
-            )
-            runCatching { wifiAwareTransport?.start() }
-                .onFailure { emit("Wi-Fi Aware unavailable; other transports remain active: ${it.message}") }
-            if (transport == null) startWifiDirectFallback("BLE could not initialize")
-            emit("Mesh service started · BLE ${if (transport != null) "initialized" else "unavailable"} · Node $nodeId; local Wi-Fi fallback is available when supported")
-            localMembershipJoin?.let { membershipSync?.publish(it) }
-            announceOfflineLibrary()
+                runCatching { transport?.start() }.onFailure { error ->
+                    emit("BLE unavailable on this device; continuing with local Wi-Fi transports: ${error.message}")
+                    runCatching { transport?.stop() }
+                    transport = null
+                }
+                wifiTransport = MeshWifiDirectTransport(
+                    this,
+                    { peer, payload -> router?.receive(payload, "P2P/$peer") },
+                    { state ->
+                        emit(state)
+                        if (state.contains("data channel ready")) handleTransportState("Wi-Fi Direct channel ready")
+                    },
+                    { address, connected -> recordPeerConnection("Wi-Fi Direct", address, connected) }
+                )
+                wifiAwareTransport = MeshWifiAwareTransport(
+                    this,
+                    passphrase,
+                    { peer, payload -> router?.receive(payload, "AWARE/$peer") },
+                    { state ->
+                        emit(state)
+                        if (state.contains("data channel ready")) handleTransportState("Wi-Fi Aware channel ready")
+                    },
+                    { address, connected -> recordPeerConnection("Wi-Fi Aware", address, connected) }
+                )
+                runCatching { wifiAwareTransport?.start() }
+                    .onFailure { emit("Wi-Fi Aware unavailable; other transports remain active: ${it.message}") }
+                if (transport == null) startWifiDirectFallback("BLE could not initialize")
+                emit("Mesh service started · BLE ${if (transport != null) "initialized" else "unavailable"} · Node $nodeId; local Wi-Fi fallback is available when supported")
+                localMembershipJoin?.let { membershipSync?.publish(it) }
+                announceOfflineLibrary()
 
         } catch (error: Exception) {
             serviceSessionState = ServiceSessionState.STOPPED
