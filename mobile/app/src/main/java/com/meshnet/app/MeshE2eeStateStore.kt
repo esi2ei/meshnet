@@ -56,6 +56,14 @@ internal class MeshE2eeStateStore(context: Context) {
 
     /** Called only after a new explicit group-E2EE opt-in, never by passive service startup. */
     fun activateAfterExplicitOptIn() = synchronized(PROCESS_LOCK) {
+        val currentGeneration = lifecyclePreferences.getLong(KEY_GENERATION, 0L)
+        val forgotten = lifecyclePreferences.getBoolean(KEY_FORGOTTEN, false)
+        check(currentGeneration == lifecycleGeneration) {
+            "This E2EE coordinator belongs to an older, explicitly forgotten state generation"
+        }
+        // Repeated explicit opt-in for an already active group is harmless and must preserve
+        // existing account/ratchet material. Only a forgotten generation requires an empty vault.
+        if (!forgotten) return@synchronized
         check(!vault.hasPersistedStateArtifacts()) {
             "Encrypted E2EE state could not be fully removed; retry Forget before enabling a new group epoch"
         }
