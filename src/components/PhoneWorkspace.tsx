@@ -647,6 +647,7 @@ export default function PhoneWorkspace() {
           </button>
           <p className="text-xs leading-relaxed text-slate-400">{runtime.globalBridgeStatus.detail} · {runtime.globalBridgeStatus.pendingCount} pending</p>
         </div>
+      </section></div></details>
       <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: local signed governance journal</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-white"><Users className="h-4 w-4 text-cyan-400" /> Signed group governance journal</div>
         <p className="text-xs leading-relaxed text-slate-400">Proposals, votes, reports, appeals, arbitration signals and endorsements are signed by the device key, sent through the authenticated group overlay and stored in the group-scoped encrypted journal. Rebroadcast is best-effort; the journal does not yet have per-member delivery acknowledgements.</p>
