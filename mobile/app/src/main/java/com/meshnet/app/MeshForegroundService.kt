@@ -105,6 +105,7 @@ class MeshForegroundService : Service() {
     @Volatile private var e2eeStateDetail = "E2EE is off until explicitly enabled for this group"
     private var e2eeCoordinator: MeshE2eeCoordinator? = null
     private lateinit var walletEnvelopePreferences: SharedPreferences
+    @Volatile private var storesInitialized = false
     private data class PendingOfflineWalletEnvelope(
         val count: Int,
         val prefix: String,
@@ -160,29 +161,56 @@ class MeshForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        outbox = MeshQueueStore(this)
-        secretStore = MeshSecretStore(this)
-        offlineWallet = MeshOfflineWalletStore(this)
-        // Restore only the namespace identified by the locally encrypted saved credential.
-        // If the Keystore is unavailable or no credential exists, expose an empty namespace.
-        val savedGroupId = runCatching {
-            secretStore.load()?.let { MeshCrypto(it.toCharArray()).groupId }
-        }.getOrNull()
-        offlineLibrary = MeshOfflineLibrary(
-            this, savedGroupId ?: MeshOfflineLibrary.UNASSIGNED_GROUP_ID
-        )
-        offlineLibrary.items().filter { it.pending }.forEach { pendingOfflineDownloadIds.add(it.id) }
-        walletEnvelopePreferences = getSharedPreferences(WALLET_ENVELOPE_PREFERENCES, MODE_PRIVATE)
-        runCatching { restorePendingOfflinePayments() }.onFailure { error ->
-            // Keep the validated in-memory restore and let later wallet activity retry persistence.
-            // Do not emit a notification before the notification channel has been created.
-            android.util.Log.e(
-                "MeshForegroundService",
-                "Pending offline payment state could not be rewritten during startup",
-                error
-            )
-        }
+        // Keep Service creation fast. ACTION_START must enter foreground before opening
+        // SQLite, decrypting saved credentials or re-hashing local-library files.
         createNotificationChannel()
+    }
+
+    /**
+     * Opens durable stores only after an explicit mesh start has entered foreground, or
+     * when the user explicitly requests credential/data removal. Build into local values
+     * first so a failed constructor never leaves partially initialized lateinit fields.
+     */
+    @Synchronized
+    private fun initializeLocalStores() {
+        if (storesInitialized) return
+        val initializedOutbox = MeshQueueStore(this)
+        try {
+            val initializedSecretStore = MeshSecretStore(this)
+            val initializedOfflineWallet = MeshOfflineWalletStore(this)
+            // Restore only the namespace identified by the locally encrypted saved credential.
+            // If the Keystore is unavailable or no credential exists, expose an empty namespace.
+            val savedGroupId = runCatching {
+                initializedSecretStore.load()?.let { MeshCrypto(it.toCharArray()).groupId }
+            }.getOrNull()
+            val initializedLibrary = MeshOfflineLibrary(
+                this, savedGroupId ?: MeshOfflineLibrary.UNASSIGNED_GROUP_ID
+            )
+            val pendingDownloads = initializedLibrary.items().filter { it.pending }.map { it.id }
+            val initializedWalletPreferences =
+                getSharedPreferences(WALLET_ENVELOPE_PREFERENCES, MODE_PRIVATE)
+
+            outbox = initializedOutbox
+            secretStore = initializedSecretStore
+            offlineWallet = initializedOfflineWallet
+            offlineLibrary = initializedLibrary
+            walletEnvelopePreferences = initializedWalletPreferences
+            pendingOfflineDownloadIds.clear()
+            pendingOfflineDownloadIds.addAll(pendingDownloads)
+            storesInitialized = true
+
+            runCatching { restorePendingOfflinePayments() }.onFailure { error ->
+                // Keep the validated in-memory restore and let later wallet activity retry persistence.
+                android.util.Log.e(
+                    "MeshForegroundService",
+                    "Pending offline payment state could not be rewritten during startup",
+                    error
+                )
+            }
+        } catch (error: Exception) {
+            runCatching { initializedOutbox.close() }
+            throw error
+        }
     }
 
     /**
@@ -1561,7 +1589,18 @@ class MeshForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
         if (action == ACTION_STOP || action == ACTION_FORGET_CREDENTIALS) {
-            stopMesh()
+            if (action == ACTION_FORGET_CREDENTIALS) {
+                try {
+                    initializeLocalStores()
+                } catch (error: Exception) {
+                    android.util.Log.e("MeshForegroundService", "Could not initialize stores for credential removal", error)
+                    runCatching { emit("Credential removal could not initialize local storage; no data was cleared") }
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+            }
+            if (storesInitialized) stopMesh()
             if (action == ACTION_FORGET_CREDENTIALS) {
                 // Attempt every local cleanup independently: a failing secure-preference
                 // deletion must not prevent the queue or membership database from being erased.
@@ -1620,6 +1659,16 @@ class MeshForegroundService : Service() {
         } catch (error: Exception) {
             serviceSessionState = ServiceSessionState.STOPPED
             android.util.Log.e("MeshForegroundService", "Could not enter foreground before mesh startup", error)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        try {
+            initializeLocalStores()
+        } catch (error: Exception) {
+            serviceSessionState = ServiceSessionState.STOPPED
+            android.util.Log.e("MeshForegroundService", "Could not initialize local stores after foreground promotion", error)
+            runCatching { emit("Local storage could not be initialized; the mesh was not started") }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return START_NOT_STICKY
@@ -4019,11 +4068,15 @@ class MeshForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        stopMesh()
+        if (storesInitialized) {
+            runCatching { stopMesh() }.onFailure { error ->
+                android.util.Log.e("MeshForegroundService", "Service shutdown cleanup failed", error)
+            }
+        }
         ipAnnouncementHandler.removeCallbacks(membershipSyncTicker)
         e2eeExecutor.shutdownNow()
         governanceExecutor.shutdownNow()
-        outbox.close()
+        if (storesInitialized) runCatching { outbox.close() }
         super.onDestroy()
     }
 
