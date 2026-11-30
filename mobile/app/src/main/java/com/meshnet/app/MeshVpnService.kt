@@ -393,7 +393,7 @@ class MeshVpnService : VpnService() {
                     awaitCapacity = { timeoutMillis, shouldContinue ->
                         service.awaitIpPacketQueueCapacity(timeoutMillis, shouldContinue)
                     },
-                    isActive = { running.get() },
+                    isActive = { running.get() && service.isIpOverlayActive() },
                     nowMillis = SystemClock::elapsedRealtime,
                     timeoutMillis = TUN_QUEUE_BACKPRESSURE_TIMEOUT_MS,
                     onDrop = { dropReporter.recordDrop() }
