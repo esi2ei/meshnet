@@ -496,7 +496,7 @@ export default function PhoneWorkspace() {
                 <p className="mt-1 text-xs leading-relaxed text-slate-400">{runtime.globalBridgeStatus.detail}</p>
               </div>
               <button type="button" className={runtime.globalBridgeStatus.optedIn ? actionClass : primaryClass}
-                disabled={!runtime.native || !runtime.running || (!runtime.globalBridgeStatus.optedIn && (!runtime.e2eeStatus.enabled || !runtime.e2eeStatus.configured))}
+                disabled={!runtime.native || (!runtime.globalBridgeStatus.optedIn && (!runtime.running || !runtime.e2eeStatus.enabled || !runtime.e2eeStatus.configured))}
                 onClick={() => {
                   const enabled = !runtime.globalBridgeStatus.optedIn;
                   const ok = native?.setGlobalBridgeEnabled(enabled) === true;
@@ -539,7 +539,7 @@ export default function PhoneWorkspace() {
                 <p className="mt-1 text-xs leading-relaxed text-slate-400">{runtime.groupCapabilityStatus.reason || 'Optional protocol path; readiness is checked per group member.'}</p>
               </div>
               <button type="button" className={runtime.groupCapabilityStatus.optedIn ? actionClass : primaryClass}
-                disabled={!runtime.native || !runtime.running}
+                disabled={!runtime.native || (!runtime.groupCapabilityStatus.optedIn && !runtime.running)}
                 onClick={() => {
                   const enabled = !runtime.groupCapabilityStatus.optedIn;
                   const ok = native?.setExperimentalGroupDeliveryEnabled(enabled) === true;
