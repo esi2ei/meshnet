@@ -127,7 +127,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         bound = runCatching {
-            bindService(Intent(this, MeshForegroundService::class.java), connection, BIND_AUTO_CREATE)
+            bindService(Intent(this, MeshForegroundService::class.java), connection, 0)
         }.onFailure { error ->
             android.util.Log.e("MainActivity", "Unable to bind MeshNet service", error)
             append("Native service unavailable: ${error.message ?: "binding failed"}")
