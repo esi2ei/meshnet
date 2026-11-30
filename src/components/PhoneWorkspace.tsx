@@ -410,7 +410,7 @@ export default function PhoneWorkspace() {
         <div className="rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
           <div className="flex items-center gap-2 text-xs text-slate-400"><ShieldCheck className="h-4 w-4 text-cyan-400" /> Local security</div>
           <div className="mt-2 text-xs font-semibold text-emerald-200">P-256 device identity · optional Olm / Megolm E2EE</div>
-          <p className="mt-1 text-xs leading-relaxed text-slate-500">Group E2EE stays off until every ACTIVE device has authenticated prekeys and a fresh group epoch.</p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-400">Group E2EE stays off until every ACTIVE device has authenticated prekeys and a fresh group epoch.</p>
         </div>
       </div>
 
@@ -478,7 +478,7 @@ export default function PhoneWorkspace() {
             Forget saved group credentials and queue
           </button>
         </div>
-        <p className="text-xs leading-relaxed text-slate-500">The passphrase is sent directly to Android and is not saved in the web dashboard or browser storage. Enter the same high-entropy secret on every participating phone.</p>
+        <p className="text-xs leading-relaxed text-slate-400">The passphrase is sent directly to Android and is not saved in the web dashboard or browser storage. Enter the same high-entropy secret on every participating phone.</p>
       </div>
       <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="text-sm font-semibold text-white">Device identity proof</div>
@@ -489,14 +489,14 @@ export default function PhoneWorkspace() {
       <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-white">Private overlay traffic</h3><span className="rounded-md border border-slate-700 px-2 py-1 text-xs text-slate-400">diagnostic · not billable</span></div>
         {!runtime.overlayTrafficStatus.available ? (
-          <p className="text-xs text-slate-500">Traffic counters unavailable: {runtime.overlayTrafficStatus.reason || 'start a group session'}</p>
+          <p className="text-xs text-slate-400">Traffic counters unavailable: {runtime.overlayTrafficStatus.reason || 'start a group session'}</p>
         ) : (
           <>
             <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-xs text-slate-500">Recent payload uploaded</div><div className="mt-1 text-lg font-semibold text-slate-100">{((runtime.overlayTrafficStatus.recentBytesUp ?? 0) / 1048576).toFixed(2)} MB</div></div>
-              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-xs text-slate-500">Recent payload delivered</div><div className="mt-1 text-lg font-semibold text-slate-100">{((runtime.overlayTrafficStatus.recentBytesDown ?? 0) / 1048576).toFixed(2)} MB</div></div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-xs text-slate-400">Recent payload uploaded</div><div className="mt-1 text-lg font-semibold text-slate-100">{((runtime.overlayTrafficStatus.recentBytesUp ?? 0) / 1048576).toFixed(2)} MB</div></div>
+              <div className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-xs text-slate-400">Recent payload delivered</div><div className="mt-1 text-lg font-semibold text-slate-100">{((runtime.overlayTrafficStatus.recentBytesDown ?? 0) / 1048576).toFixed(2)} MB</div></div>
             </div>
-            <p className="text-xs leading-relaxed text-slate-500">Counts one logical private IPv4 overlay packet after durable queue acceptance or successful TUN delivery. Retries and transport overhead are excluded. This is not public Internet gateway usage or payment-grade accounting.</p>
+            <p className="text-xs leading-relaxed text-slate-400">Counts one logical private IPv4 overlay packet after durable queue acceptance or successful TUN delivery. Retries and transport overhead are excluded. This is not public Internet gateway usage or payment-grade accounting.</p>
             {runtime.overlayTrafficStatus.rows.slice(0, 5).map((row) => <div key={`${row.peerId}:${row.sessionId}`} className="flex justify-between gap-2 text-xs text-slate-400"><span className="min-w-0 break-all font-mono">{row.peerId}</span><span className="shrink-0">↑ {row.bytesUp} B · ↓ {row.bytesDown} B</span></div>)}
           </>
         )}
@@ -513,7 +513,7 @@ export default function PhoneWorkspace() {
             <span className={`rounded-lg border px-2 py-1 text-xs font-semibold ${runtime.groupCapabilityStatus.dataTransfersEnabled ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-200' : 'border-amber-500/30 bg-amber-500/5 text-amber-200'}`}>{runtime.groupCapabilityStatus.dataTransfersEnabled ? 'v7 READY' : 'v7 gated'}</span>
           </div>
           {!runtime.groupCapabilityStatus.active ? (
-            <p className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-500">Start the mesh to inspect the active group capability inventory.</p>
+            <p className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-400">Start the mesh to inspect the active group capability inventory.</p>
           ) : (
             <>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -523,7 +523,7 @@ export default function PhoneWorkspace() {
                   ['v6 preview', runtime.groupCapabilityStatus.v6OnlyCount],
                   ['Expired', runtime.groupCapabilityStatus.expiredCount],
                   ['Not observed', runtime.groupCapabilityStatus.unknownCount],
-                ].map(([label, count]) => <div key={label} className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-xs text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold text-slate-100">{count}</div></div>)}
+                ].map(([label, count]) => <div key={label} className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-xs text-slate-400">{label}</div><div className="mt-1 text-lg font-semibold text-slate-100">{count}</div></div>)}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
                 <div className="min-w-0 flex-1">
@@ -547,7 +547,7 @@ export default function PhoneWorkspace() {
                     </span>
                   </li>)}
                 </ul>
-              ) : <p className="text-xs text-slate-500">No other ACTIVE members are present in the local roster.</p>}
+              ) : <p className="text-xs text-slate-400">No other ACTIVE members are present in the local roster.</p>}
             </>
           )}
         </section>
@@ -651,7 +651,7 @@ export default function PhoneWorkspace() {
         }}>Create signed proposal</button>
         <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
           <div className="text-xs font-semibold text-slate-200">Create authoritative arbitration case</div>
-          <p className="text-xs leading-relaxed text-slate-500">The control plane freezes an odd panel of 3–21 ACTIVE owner/manager/arbitrator devices, excluding the case-party IDs below. The creating device must itself be on the panel. Panel selection is role-based and deterministic; no external conflict-of-interest registry or binding legal authority is claimed.</p>
+          <p className="text-xs leading-relaxed text-slate-400">The control plane freezes an odd panel of 3–21 ACTIVE owner/manager/arbitrator devices, excluding the case-party IDs below. The creating device must itself be on the panel. Panel selection is role-based and deterministic; no external conflict-of-interest registry or binding legal authority is claimed.</p>
           <label className="block text-xs text-slate-400" htmlFor="arbitration-title">Case question / exact decision statement
             <input id="arbitration-title" value={arbitrationTitle} onChange={(event) => setArbitrationTitle(event.target.value)} maxLength={180} placeholder="State the exact issue the panel will decide" className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 text-xs text-white" />
           </label>
@@ -668,7 +668,7 @@ export default function PhoneWorkspace() {
         {!runtime.authoritativeGovernance.available ? (
           <p className="text-xs text-amber-200/80">{runtime.authoritativeGovernance.reason || 'Load proposals after starting the mesh and configuring the HTTPS control plane.'}</p>
         ) : runtime.authoritativeGovernance.proposals.length === 0 ? (
-          <p className="text-xs text-slate-500">No authoritative proposals have been recorded for this group.</p>
+          <p className="text-xs text-slate-400">No authoritative proposals have been recorded for this group.</p>
         ) : (
           <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950 px-3">
             {runtime.authoritativeGovernance.proposals.map((row) => {
@@ -682,7 +682,7 @@ export default function PhoneWorkspace() {
                   <p className="min-w-0 flex-1 text-xs font-medium text-slate-100">{row.title || 'Untitled proposal'}</p>
                   <span className="rounded border border-slate-700 px-2 py-0.5 text-xs text-slate-300">{row.kind || 'GOVERNANCE'} · {status}</span>
                 </div>
-                <p className="break-all text-xs text-slate-500">ID {id} · SHA-256 {row.payload_hash || 'unavailable'}</p>
+                <p className="break-all text-xs text-slate-400">ID {id} · SHA-256 {row.payload_hash || 'unavailable'}</p>
                 <div className="flex flex-wrap gap-3 text-xs text-slate-400">
                   <span>YES {row.yes_count ?? 0}</span><span>NO {row.no_count ?? 0}</span><span>ABSTAIN {row.abstain_count ?? 0}</span>
                   <span>Snapshot {eligibleCount}</span><span>Quorum {row.quorum_percent ?? '—'}%</span>
@@ -807,17 +807,17 @@ export default function PhoneWorkspace() {
               setLastEvent(parsed.reason || `Loaded ${parsed.managers?.length || 0} manager lifecycle record(s)`);
             } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Manager registry could not be read'); }
           }}>Refresh manager registry</button>
-          {managerRegistry.ownerDeviceId && <span className="break-all text-xs text-slate-500">Owner {managerRegistry.ownerDeviceId}</span>}
+          {managerRegistry.ownerDeviceId && <span className="break-all text-xs text-slate-400">Owner {managerRegistry.ownerDeviceId}</span>}
         </div>
         {managerRegistry.reason && <p className="text-xs text-amber-200">{managerRegistry.reason}</p>}
-        {managerRegistry.managers.length === 0 ? <p className="text-xs text-slate-500">No manager lifecycle records loaded. Refresh while connected to the signed control plane.</p> : (
+        {managerRegistry.managers.length === 0 ? <p className="text-xs text-slate-400">No manager lifecycle records loaded. Refresh while connected to the signed control plane.</p> : (
           <div className="space-y-2">
             {managerRegistry.managers.map((manager) => (
               <div key={manager.managerDeviceId} className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="break-all font-mono text-xs text-slate-200">{manager.managerDeviceId}</p>
-                    <p className="text-xs text-slate-500">generation {manager.generation} · {manager.state} · membership {manager.membershipState || 'unknown'}</p>
+                    <p className="text-xs text-slate-400">generation {manager.generation} · {manager.state} · membership {manager.membershipState || 'unknown'}</p>
                   </div>
                   {managerRegistry.isOwner && manager.membershipState === 'ACTIVE' && manager.state === 'ACTIVE' && <button type="button" className="rounded border border-amber-500/30 px-2 py-1 text-xs text-amber-200" disabled={managerOperationBusy} onClick={() => {
                     setManagerOperationBusy(true);
@@ -869,7 +869,7 @@ export default function PhoneWorkspace() {
               setLastEvent(parsed.reason || `Loaded ${parsed.members?.length || 0} authoritative group member(s)`);
             } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Group member registry could not be read'); }
           }}>Refresh signed roster</button>
-          {memberRegistry.ownerDeviceId && <span className="break-all text-xs text-slate-500">Owner {memberRegistry.ownerDeviceId}</span>}
+          {memberRegistry.ownerDeviceId && <span className="break-all text-xs text-slate-400">Owner {memberRegistry.ownerDeviceId}</span>}
         </div>
         {memberRegistry.reason && <p className="text-xs text-amber-200">{memberRegistry.reason}</p>}
         {memberRegistry.isOwner && <div className="grid gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
@@ -896,7 +896,7 @@ export default function PhoneWorkspace() {
         </div>}
         {memberRegistry.members.length > 0 ? <div className="space-y-2">
           {memberRegistry.members.map((member) => <div key={member.deviceId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
-            <div className="min-w-0 flex-1"><p className="break-all font-mono text-xs text-slate-200">{member.deviceId}</p><p className="text-xs text-slate-500">{member.role} · joined {new Date(member.joinedAt * 1000).toLocaleDateString()} · event barrier {member.joinedAfterSeq}</p></div>
+            <div className="min-w-0 flex-1"><p className="break-all font-mono text-xs text-slate-200">{member.deviceId}</p><p className="text-xs text-slate-400">{member.role} · joined {new Date(member.joinedAt * 1000).toLocaleDateString()} · event barrier {member.joinedAfterSeq}</p></div>
             {memberRegistry.isOwner && member.role !== 'owner' && <button type="button" className="rounded border border-rose-500/30 px-2 py-1 text-xs text-rose-200" disabled={memberOperationBusy} onClick={() => {
               setMemberOperationBusy(true);
               try {
@@ -909,14 +909,14 @@ export default function PhoneWorkspace() {
               finally { setMemberOperationBusy(false); }
             }}>Revoke group access</button>}
           </div>)}
-        </div> : <p className="text-xs text-slate-500">Refresh the signed roster to see current group membership.</p>}
+        </div> : <p className="text-xs text-slate-400">Refresh the signed roster to see current group membership.</p>}
       </section>
 
 
       <section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">Root-device identity, recovery and global revocation</h3>
-          <span className="text-xs text-slate-500">{ownedDevices.length} linked device(s)</span>
+          <span className="text-xs text-slate-400">{ownedDevices.length} linked device(s)</span>
         </div>
         <p className="text-xs leading-relaxed text-slate-400">Each enrolled device is initially its own root. The root owner can sign links for at most nine additional devices (ten total), create a one-time 24-hour recovery code and globally revoke a linked device. Recovery registers a new key but never exports/restores the old Android Keystore key or automatically restores group membership. Sensitive actions require a native Android confirmation.</p>
         <div className="grid grid-cols-2 gap-2">
@@ -985,7 +985,7 @@ export default function PhoneWorkspace() {
         {sybilReadiness.available && <p className={`text-xs ${sybilReadiness.eligible ? 'text-emerald-300' : 'text-amber-200'}`}>{sybilReadiness.identityCount} root identity/identities · {sybilReadiness.deviceCount} active device(s) · limit {sybilReadiness.maxDevicesPerOwner} per root{sybilReadiness.eligible ? ' · within configured limit' : ' · registry requires attention'}</p>}
         {sybilReadiness.reason && !sybilReadiness.available && <p className="text-xs text-amber-200">{sybilReadiness.reason}</p>}
         {ownedDevices.map((device) => <div key={device.deviceId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
-          <div className="min-w-0 flex-1"><div className="break-all font-mono text-xs text-slate-200">{device.deviceId}</div><div className="break-all font-mono text-xs text-slate-500">{device.fingerprint} · generation {device.generation} · {device.source}</div></div>
+          <div className="min-w-0 flex-1"><div className="break-all font-mono text-xs text-slate-200">{device.deviceId}</div><div className="break-all font-mono text-xs text-slate-400">{device.fingerprint} · generation {device.generation} · {device.source}</div></div>
           <button type="button" className="rounded border border-rose-500/30 px-2 py-1 text-xs text-rose-200" onClick={() => {
             try {
               const result = JSON.parse(native?.revokeOwnedDevice(device.deviceId) || '{}') as { pendingConfirmation?: boolean };
@@ -1025,7 +1025,7 @@ export default function PhoneWorkspace() {
           }}>Disable group gateway</button>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-slate-500">{runtime.internetGatewayStatus.reason || (runtime.internetGatewayStatus.available ? `Quota ${(runtime.internetGatewayStatus.dailyQuotaBytes || 0) / 1048576} MiB · today committed ${((runtime.internetGatewayStatus.committedBytes || 0) / 1048576).toFixed(1)} MiB · reserved ${((runtime.internetGatewayStatus.reservedBytes || 0) / 1048576).toFixed(1)} MiB · revoked unclaimed tokens ${runtime.internetGatewayStatus.revokedUnclaimedSessions || 0}` : 'No control-plane configuration loaded')}</p>
+          <p className="text-xs text-slate-400">{runtime.internetGatewayStatus.reason || (runtime.internetGatewayStatus.available ? `Quota ${(runtime.internetGatewayStatus.dailyQuotaBytes || 0) / 1048576} MiB · today committed ${((runtime.internetGatewayStatus.committedBytes || 0) / 1048576).toFixed(1)} MiB · reserved ${((runtime.internetGatewayStatus.reservedBytes || 0) / 1048576).toFixed(1)} MiB · revoked unclaimed tokens ${runtime.internetGatewayStatus.revokedUnclaimedSessions || 0}` : 'No control-plane configuration loaded')}</p>
           <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || !runtime.internetGatewayStatus.enabled || runtime.internetGatewayStatus.busy} onClick={() => {
             setShowGatewayToken(false);
             const queued = native?.requestInternetGatewayCredentials() === true;
@@ -1042,9 +1042,9 @@ export default function PhoneWorkspace() {
             </label>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button type="button" className={actionClass} onClick={() => setShowGatewayToken((value) => !value)}>{showGatewayToken ? 'Hide token' : 'Reveal token'}</button>
-              <span className="text-xs text-slate-500">Expires {new Date((runtime.internetGatewayStatus.expiresAt || 0) * 1000).toLocaleTimeString()}</span>
+              <span className="text-xs text-slate-400">Expires {new Date((runtime.internetGatewayStatus.expiresAt || 0) * 1000).toLocaleTimeString()}</span>
             </div>
-            <p className="text-xs leading-relaxed text-slate-500">{runtime.internetGatewayStatus.protocol} · session cap {((runtime.internetGatewayStatus.maxBytes || 0) / 1048576).toFixed(1)} MiB. Use as the HTTP Proxy-Authorization: Bearer credential in a compatible client. It is not stored in persistent preferences and is removed from runtime status after expiry.</p>
+            <p className="text-xs leading-relaxed text-slate-400">{runtime.internetGatewayStatus.protocol} · session cap {((runtime.internetGatewayStatus.maxBytes || 0) / 1048576).toFixed(1)} MiB. Use as the HTTP Proxy-Authorization: Bearer credential in a compatible client. It is not stored in persistent preferences and is removed from runtime status after expiry.</p>
           </div>
         ) : null}
         <p className="text-xs leading-relaxed text-amber-200/80">The quota controls and session credentials require a reachable HTTPS control plane. Enabling the group setting does not deploy the operator gateway. Do not expose a plaintext proxy to a public interface.</p>
@@ -1078,7 +1078,7 @@ export default function PhoneWorkspace() {
           }}>Refresh offers</button>
         </div>
         {relayOffers.map((offer) => <div key={offer.offerId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
-          <div className="min-w-0 flex-1"><div className="break-all font-mono text-xs text-slate-200">{offer.offerId}</div><div className="text-xs text-slate-500">{offer.providerDeviceId} · {(offer.maxBytes / 1048576).toFixed(1)} MiB · expires {new Date(offer.expiresAt).toLocaleTimeString()}</div></div>
+          <div className="min-w-0 flex-1"><div className="break-all font-mono text-xs text-slate-200">{offer.offerId}</div><div className="text-xs text-slate-400">{offer.providerDeviceId} · {(offer.maxBytes / 1048576).toFixed(1)} MiB · expires {new Date(offer.expiresAt).toLocaleTimeString()}</div></div>
           <button type="button" className="rounded border border-rose-500/30 px-2 py-1 text-xs text-rose-200" onClick={() => {
             try {
               const result = JSON.parse(native?.withdrawSignedRelayOffer(offer.offerId) || '{}') as { pendingConfirmation?: boolean };
@@ -1126,8 +1126,8 @@ export default function PhoneWorkspace() {
 
       <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <h3 className="text-sm font-semibold text-white">Local proposal tallies</h3>
-        <p className="text-xs leading-relaxed text-slate-500">Tallies use the locally observed ACTIVE roster and latest signed vote from each active device. They are advisory only, not owner-authoritative consensus.</p>
-        {!runtime.groupPolicyTally.available ? <p className="text-xs text-slate-500">Tally unavailable: {runtime.groupPolicyTally.reason || 'unknown error'}</p> : runtime.groupPolicyTally.proposals.length === 0 ? <p className="text-xs text-slate-500">No proposals have been recorded.</p> : (
+        <p className="text-xs leading-relaxed text-slate-400">Tallies use the locally observed ACTIVE roster and latest signed vote from each active device. They are advisory only, not owner-authoritative consensus.</p>
+        {!runtime.groupPolicyTally.available ? <p className="text-xs text-slate-400">Tally unavailable: {runtime.groupPolicyTally.reason || 'unknown error'}</p> : runtime.groupPolicyTally.proposals.length === 0 ? <p className="text-xs text-slate-400">No proposals have been recorded.</p> : (
           <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950 px-3">
             {runtime.groupPolicyTally.proposals.map((row) => <li key={row.proposalId} className="space-y-1 py-3">
               <p className="text-xs text-slate-200">{row.proposal}</p>
@@ -1140,7 +1140,7 @@ export default function PhoneWorkspace() {
       <section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <h3 className="text-sm font-semibold text-white">Connected policy feature projections</h3>
         {!runtime.groupPolicyFeatures.available ? (
-          <p className="text-xs text-slate-500">Feature projections unavailable: {runtime.groupPolicyFeatures.reason || 'unknown error'}</p>
+          <p className="text-xs text-slate-400">Feature projections unavailable: {runtime.groupPolicyFeatures.reason || 'unknown error'}</p>
         ) : (
           <>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -1149,7 +1149,7 @@ export default function PhoneWorkspace() {
                 ['Reports', runtime.groupPolicyFeatures.reportCount ?? 0],
                 ['Endorsements', runtime.groupPolicyFeatures.endorsementCount ?? 0],
                 ['Reputation signals', runtime.groupPolicyFeatures.reputationSignalCount ?? 0],
-              ].map(([label, count]) => <div key={label} className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-xs text-slate-500">{label}</div><div className="mt-1 text-lg font-semibold text-slate-100">{count}</div></div>)}
+              ].map(([label, count]) => <div key={label} className="rounded-lg border border-slate-800 bg-slate-950 p-2"><div className="text-xs text-slate-400">{label}</div><div className="mt-1 text-lg font-semibold text-slate-100">{count}</div></div>)}
             </div>
             <div className="space-y-1 text-xs text-slate-400">
               <p>Active local members: {runtime.groupPolicyFeatures.activeMemberCount ?? 0} · locally tenure-eligible: {runtime.groupPolicyFeatures.locallyTenureEligibleCount ?? 0} · roster complete: {runtime.groupPolicyFeatures.rosterComplete ? 'yes' : 'no'}</p>
@@ -1180,15 +1180,15 @@ export default function PhoneWorkspace() {
         )}
       </section>
       <section className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
-        <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-white">Recent signed records</h3><span className="text-xs text-slate-500">{runtime.groupPolicyJournalStatus.rows.length} shown</span></div>
-        {!runtime.groupPolicyJournalStatus.available ? <p className="text-xs text-amber-200">Journal unavailable: {runtime.groupPolicyJournalStatus.reason || 'unknown error'}</p> : runtime.groupPolicyJournalStatus.rows.length === 0 ? <p className="text-xs text-slate-500">No signed group policy records have been stored on this device.</p> : (
+        <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-white">Recent signed records</h3><span className="text-xs text-slate-400">{runtime.groupPolicyJournalStatus.rows.length} shown</span></div>
+        {!runtime.groupPolicyJournalStatus.available ? <p className="text-xs text-amber-200">Journal unavailable: {runtime.groupPolicyJournalStatus.reason || 'unknown error'}</p> : runtime.groupPolicyJournalStatus.rows.length === 0 ? <p className="text-xs text-slate-400">No signed group policy records have been stored on this device.</p> : (
           <ul className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-slate-950 px-3">
             {runtime.groupPolicyJournalStatus.rows.map((row) => <li key={row.commandId} className="space-y-1 py-3">
               <div className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-cyan-200">{row.kind.replaceAll('_',' ')}</span><button type="button" className="text-xs text-sky-300 underline" onClick={() => native?.retryGroupPolicyCommand(row.commandId)}>Rebroadcast</button></div>
-              <div className="break-all font-mono text-xs text-slate-500">{row.commandId} · {row.actorId}</div>
+              <div className="break-all font-mono text-xs text-slate-400">{row.commandId} · {row.actorId}</div>
               {row.targetId && <div className="break-all text-xs text-slate-400">Target: {row.targetId}</div>}
               <p className="break-words text-xs text-slate-300">{row.payload}</p>
-              <div className="text-xs text-slate-600">{new Date(row.createdAt).toLocaleString()}</div>
+              <div className="text-xs text-slate-400">{new Date(row.createdAt).toLocaleString()}</div>
             </li>)}
           </ul>
         )}
@@ -1207,7 +1207,7 @@ export default function PhoneWorkspace() {
               <option value="0">Never</option><option value="3600">1 hour</option><option value="86400">24 hours</option><option value="604800">7 days</option><option value="2592000">30 days</option>
             </select>
           </label>
-          <div className="flex flex-col items-end gap-2 text-xs text-slate-500">
+          <div className="flex flex-col items-end gap-2 text-xs text-slate-400">
             <span>{new TextEncoder().encode(message).length}/120 bytes</span>
             <button className={primaryClass} disabled={!canSend} onClick={() => {
             if (runtime.e2eeStatus.enabled) {
@@ -1231,7 +1231,7 @@ export default function PhoneWorkspace() {
               <div key={item.messageId} className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
                 <div className="min-w-0">
                   <p className="break-all font-mono text-xs text-slate-300">{item.messageId}</p>
-                  <p className="text-xs text-slate-500">revision {item.revision} · {item.deleted ? 'deleted' : (item.expiresAt ? `expires ${new Date(item.expiresAt * 1000).toLocaleString()}` : 'no expiry')}</p>
+                  <p className="text-xs text-slate-400">revision {item.revision} · {item.deleted ? 'deleted' : (item.expiresAt ? `expires ${new Date(item.expiresAt * 1000).toLocaleString()}` : 'no expiry')}</p>
                 </div>
                 {!item.deleted && <div className="flex shrink-0 gap-1">
                   <button type="button" className="rounded border border-slate-700 px-2 py-1 text-xs text-cyan-200" onClick={() => { setMessageEditId(item.messageId); setMessageEditText(''); }}>Edit</button>
@@ -1274,7 +1274,7 @@ export default function PhoneWorkspace() {
           placeholder="Directed message (up to 120 UTF-8 bytes)"
           className="w-full resize-y rounded-lg border border-slate-700 bg-slate-950 p-3 text-sm text-white outline-none focus:border-cyan-400" />
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-slate-500">{new TextEncoder().encode(directMessage).length}/120 bytes · unknown routes flood to discover a path</span>
+          <span className="text-xs text-slate-400">{new TextEncoder().encode(directMessage).length}/120 bytes · unknown routes flood to discover a path</span>
           <button className={primaryClass} disabled={!runtime.native || !runtime.running || !/^[A-Za-z0-9_-]{1,32}$/.test(directDestination) || directDestination === runtime.localNodeId || !directMessage.trim() || new TextEncoder().encode(directMessage).length > 120}
             onClick={() => {
               const accepted = native?.sendDirectMessage(directDestination, directMessage.trim()) === true;
@@ -1294,7 +1294,7 @@ export default function PhoneWorkspace() {
         {!runtime.groupDeliveryProgressStatus.available ? (
           <p className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-100">Delivery evidence is unavailable ({runtime.groupDeliveryProgressStatus.reason || 'unknown'}); no empty-state conclusion is shown.</p>
         ) : runtime.groupDeliveryProgressStatus.rows.length === 0 ? (
-          <p className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-500">No durable v7 group deliveries are recorded on this device.</p>
+          <p className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-400">No durable v7 group deliveries are recorded on this device.</p>
         ) : (
           <ul className="space-y-2">
             {runtime.groupDeliveryProgressStatus.rows.map((delivery) => (
@@ -1303,7 +1303,7 @@ export default function PhoneWorkspace() {
                   <div className="min-w-0">
                     <p className="break-all font-mono text-xs text-slate-300">{delivery.messageId}</p>
                     <p className="mt-1 text-xs text-slate-200">{delivery.label}</p>
-                    <p className="mt-1 text-xs text-slate-500">{delivery.deliveredRecipients}/{delivery.totalRecipients} delivered · {delivery.readRecipients} read · {delivery.attempts} dispatch attempts</p>
+                    <p className="mt-1 text-xs text-slate-400">{delivery.deliveredRecipients}/{delivery.totalRecipients} delivered · {delivery.readRecipients} read · {delivery.attempts} dispatch attempts</p>
                   </div>
                   {delivery.state === 'QUEUED' && delivery.attempts === 0 && (
                     <button type="button" className="shrink-0 rounded-lg border border-rose-500/30 px-2 py-1 text-xs text-rose-200 hover:bg-rose-500/10"
@@ -1343,7 +1343,7 @@ export default function PhoneWorkspace() {
           <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.startLiveVoice(true)}>Join live voice</button>
           <button className={actionClass} disabled={!runtime.native} onClick={() => native?.endLiveVoice()}>End live voice</button>
         </div>
-        <p className="text-xs leading-relaxed text-slate-500">File transfer is limited to 10 MiB per file. Microphone and file permissions are requested only after you invoke the corresponding action.</p>
+        <p className="text-xs leading-relaxed text-slate-400">File transfer is limited to 10 MiB per file. Microphone and file permissions are requested only after you invoke the corresponding action.</p>
       </div>
       </div>
 
@@ -1374,9 +1374,9 @@ export default function PhoneWorkspace() {
         </div>
         {runtime.offlineNetworkRunning ? (
           <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
-            <div className="text-xs uppercase tracking-wide text-slate-500">This device's mesh IP</div>
+            <div className="text-xs uppercase tracking-wide text-slate-400">This device's mesh IP</div>
             <div className="break-all font-mono text-sm text-cyan-200">{runtime.offlineNodeIp}</div>
-            <div className="text-xs uppercase tracking-wide text-slate-500">Offline web portal</div>
+            <div className="text-xs uppercase tracking-wide text-slate-400">Offline web portal</div>
             <div className="break-all font-mono text-xs text-slate-300">{runtime.offlinePortalUrl || 'Starting local portal…'}</div>
             <button className={actionClass + ' w-full'} disabled={!runtime.offlinePortalUrl} onClick={() => native?.openOfflinePortal()}>Open offline portal</button>
           </div>
@@ -1406,12 +1406,12 @@ export default function PhoneWorkspace() {
         <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-semibold text-slate-200">Daily offline spending guard</div>
-            <span className={runtime.offlineWalletBudget.enabled ? 'text-xs font-semibold text-emerald-300' : 'text-xs text-slate-500'}>{runtime.offlineWalletBudget.enabled ? 'ENABLED' : 'DISABLED'}</span>
+            <span className={runtime.offlineWalletBudget.enabled ? 'text-xs font-semibold text-emerald-300' : 'text-xs text-slate-400'}>{runtime.offlineWalletBudget.enabled ? 'ENABLED' : 'DISABLED'}</span>
           </div>
-          <p className="text-xs leading-relaxed text-slate-500">Stored on this device. The cap counts each signed outgoing voucher before radio transmission, including unconfirmed transfers.</p>
+          <p className="text-xs leading-relaxed text-slate-400">Stored on this device. The cap counts each signed outgoing voucher before radio transmission, including unconfirmed transfers.</p>
           <div className="grid grid-cols-2 gap-2 text-xs">
-            <div><span className="text-slate-500">Used today</span><div className="mt-1 font-semibold text-slate-200">{runtime.offlineWalletBudget.spentToday.toLocaleString()} local units</div></div>
-            <div><span className="text-slate-500">Remaining</span><div className="mt-1 font-semibold text-slate-200">{runtime.offlineWalletBudget.enabled ? runtime.offlineWalletBudget.remaining.toLocaleString() : 'No cap'}</div></div>
+            <div><span className="text-slate-400">Used today</span><div className="mt-1 font-semibold text-slate-200">{runtime.offlineWalletBudget.spentToday.toLocaleString()} local units</div></div>
+            <div><span className="text-slate-400">Remaining</span><div className="mt-1 font-semibold text-slate-200">{runtime.offlineWalletBudget.enabled ? runtime.offlineWalletBudget.remaining.toLocaleString() : 'No cap'}</div></div>
           </div>
           {runtime.offlineWalletBudget.alertDue && <p className="text-xs font-medium text-amber-300">Spending has reached the configured {runtime.offlineWalletBudget.alertPercent}% alert threshold.</p>}
           {runtime.offlineWalletBudget.clockRollbackDetected && <p className="text-xs text-rose-300">Device clock rollback detected. New offline spending is locked to prevent resetting the daily cap.</p>}
@@ -1442,9 +1442,9 @@ export default function PhoneWorkspace() {
         <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-semibold text-slate-200">Indexed escrow settlement (read-only)</div>
-            <span className="text-xs text-slate-500">{runtime.settlementLookup.busy ? 'LOOKING UP' : runtime.settlementLookup.available ? 'INDEXED EVENT' : 'NOT LOADED'}</span>
+            <span className="text-xs text-slate-400">{runtime.settlementLookup.busy ? 'LOOKING UP' : runtime.settlementLookup.available ? 'INDEXED EVENT' : 'NOT LOADED'}</span>
           </div>
-          <p className="text-xs leading-relaxed text-slate-500">Looks up a finalized Anchor escrow event by order address using the signed control plane. It does not send funds, confirm an unindexed payment, or change the offline local-unit wallet.</p>
+          <p className="text-xs leading-relaxed text-slate-400">Looks up a finalized Anchor escrow event by order address using the signed control plane. It does not send funds, confirm an unindexed payment, or change the offline local-unit wallet.</p>
           <label className="block text-xs text-slate-400" htmlFor="settlement-order-pda">Order address (Base58)</label>
           <input id="settlement-order-pda" value={settlementOrderPda} onChange={(event) => setSettlementOrderPda(event.target.value.trim())} maxLength={100} spellCheck={false} autoCapitalize="none" placeholder="Solana order PDA" className="min-h-10 w-full rounded-lg border border-slate-700 bg-slate-900 px-2 font-mono text-xs text-white" />
           <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running || runtime.settlementLookup.busy || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(settlementOrderPda)} onClick={() => {
@@ -1453,7 +1453,7 @@ export default function PhoneWorkspace() {
             refresh();
           }}>Look up finalized event</button>
           {!runtime.settlementLookup.available ? (
-            <p className="text-xs text-slate-500">{runtime.settlementLookup.reason || 'No indexed settlement loaded.'}</p>
+            <p className="text-xs text-slate-400">{runtime.settlementLookup.reason || 'No indexed settlement loaded.'}</p>
           ) : runtime.settlementLookup.record ? (
             <div className="space-y-1 break-all text-xs text-slate-300">
               <div>Status: <span className="font-semibold text-cyan-200">{runtime.settlementLookup.record.status || 'UNKNOWN'}</span></div>
@@ -1469,7 +1469,7 @@ export default function PhoneWorkspace() {
 
         <div className="space-y-3 rounded-lg border border-cyan-500/25 bg-slate-950/70 p-3">
           <div className="text-xs font-semibold text-slate-200">Bilateral settlement and chain-finalized wallet reconciliation</div>
-          <p className="text-xs leading-relaxed text-slate-500">Both named parties must sign the same order, amount and evidence digest. The two ledger entries remain PENDING until the configured finalized escrow indexer reports the matching order and amount. This does not transfer funds or settle the offline local-unit wallet.</p>
+          <p className="text-xs leading-relaxed text-slate-400">Both named parties must sign the same order, amount and evidence digest. The two ledger entries remain PENDING until the configured finalized escrow indexer reports the matching order and amount. This does not transfer funds or settle the offline local-unit wallet.</p>
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-xs text-slate-400">Buyer device ID
               <input value={settlementBuyerId} onChange={(event) => setSettlementBuyerId(event.target.value.trim())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
@@ -1516,7 +1516,7 @@ export default function PhoneWorkspace() {
         </div>
         <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
           <div className="text-xs font-semibold text-slate-200">Receiver-signed delivery attestation</div>
-          <p className="text-xs leading-relaxed text-slate-500">The receiving enrolled device signs the transfer/session byte counts. The server checks the session cap and gateway-observed downstream bytes. This attestation alone is not payable.</p>
+          <p className="text-xs leading-relaxed text-slate-400">The receiving enrolled device signs the transfer/session byte counts. The server checks the session cap and gateway-observed downstream bytes. This attestation alone is not payable.</p>
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-xs text-slate-400">Gateway session ID
               <input value={receiverSessionId} onChange={(event) => setReceiverSessionId(event.target.value.trim())} maxLength={64} className="mt-1 min-h-10 w-full rounded-lg border border-slate-700 bg-black px-2 font-mono text-xs text-white" />
@@ -1566,7 +1566,7 @@ export default function PhoneWorkspace() {
           <input type="checkbox" className="mt-1 h-4 w-4 accent-cyan-400" checked={runtime.onlineIntegrationsEnabled}
             disabled={!runtime.native} onChange={(event) => native?.setOnlineIntegrationsEnabled(event.target.checked)} />
           <span>Allow optional online integrations
-            <span className="mt-1 block text-xs leading-relaxed text-slate-500">{onlineDescription}</span>
+            <span className="mt-1 block text-xs leading-relaxed text-slate-400">{onlineDescription}</span>
           </span>
         </label>
         <div className="flex flex-wrap gap-2">
@@ -1593,7 +1593,7 @@ export default function PhoneWorkspace() {
             <p className="text-xs leading-relaxed text-amber-200/80">This action requires internet, wallet approval, and an MWA wallet that supports sign-and-send. It sends native SOL on Devnet only; it is separate from the offline local-unit wallet and does not send mainnet funds.</p>
           </div>
         )}
-        <p className="text-xs leading-relaxed text-slate-500">Online integrations are off by default. Enabling this setting permits the explicitly requested wallet adapter and Devnet RPC flow only; it does not enable cloud messaging, analytics, telemetry, remote fonts, or automatic uploads.</p>
+        <p className="text-xs leading-relaxed text-slate-400">Online integrations are off by default. Enabling this setting permits the explicitly requested wallet adapter and Devnet RPC flow only; it does not enable cloud messaging, analytics, telemetry, remote fonts, or automatic uploads.</p>
       </div>
       </div>
     </div>
@@ -1616,8 +1616,8 @@ export default function PhoneWorkspace() {
           </select>
           <button className={actionClass} disabled={!runtime.native || !runtime.running || !privateFileRecipient}
             onClick={() => native?.selectPrivateOfflineContent(privateFileRecipient)}>Choose file and publish privately</button>
-          <p className="text-xs text-slate-500">Peer labels are truncated device IDs, not verified personal names. Confirm the recipient's device identity out of band before granting access.</p>
-          {runtime.privateFileRecipients.length === 0 && <p className="text-xs text-slate-500">No other locally verified ACTIVE group member is available. Membership sync may be needed.</p>}
+          <p className="text-xs text-slate-400">Peer labels are truncated device IDs, not verified personal names. Confirm the recipient's device identity out of band before granting access.</p>
+          {runtime.privateFileRecipients.length === 0 && <p className="text-xs text-slate-400">No other locally verified ACTIVE group member is available. Membership sync may be needed.</p>}
         </div>
         <div className="flex gap-2">
           <input value={libraryQuery} onChange={(event) => setLibraryQuery(event.target.value)}
@@ -1630,15 +1630,15 @@ export default function PhoneWorkspace() {
         {librarySearchResults.length > 0 && <div className="rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-3">
           <div className="mb-2 text-xs font-semibold text-cyan-200">Authorized search results</div>
           {librarySearchResults.map((item) => <div key={item.id} className="flex justify-between gap-3 border-t border-slate-800 py-2 text-xs">
-            <span className="min-w-0 break-all text-slate-200">{item.name}</span><span className="shrink-0 text-slate-500">{(item.size / 1024).toFixed(1)} KiB</span>
+            <span className="min-w-0 break-all text-slate-200">{item.name}</span><span className="shrink-0 text-slate-400">{(item.size / 1024).toFixed(1)} KiB</span>
           </div>)}
         </div>}
-        <div className="flex items-center justify-between text-xs text-slate-500">
+        <div className="flex items-center justify-between text-xs text-slate-400">
           <span>{runtime.offlineLibrary.filter((item) => item.local).length} stored locally</span>
           <span>{runtime.offlineLibrary.filter((item) => !item.local).length} discovered on mesh</span>
         </div>
         {runtime.offlineLibrary.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-slate-700 p-4 text-center text-xs text-slate-500">No published or discovered content yet. Publish a document or media file to seed this offline library.</p>
+          <p className="rounded-lg border border-dashed border-slate-700 p-4 text-center text-xs text-slate-400">No published or discovered content yet. Publish a document or media file to seed this offline library.</p>
         ) : (
           <div className="space-y-2">
             {runtime.offlineLibrary.map((item) => (
@@ -1646,9 +1646,9 @@ export default function PhoneWorkspace() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="break-all text-xs font-semibold text-slate-100">{item.name}</div>
-                    <div className="mt-1 text-xs text-slate-500">{(item.size / 1024).toFixed(1)} KiB · {item.local ? 'Available on this device' : `Shared by ${item.origin || 'another node'}`}</div>
+                    <div className="mt-1 text-xs text-slate-400">{(item.size / 1024).toFixed(1)} KiB · {item.local ? 'Available on this device' : `Shared by ${item.origin || 'another node'}`}</div>
                     {item.visibility === 'PRIVATE' && <div className="mt-1 text-xs font-semibold text-amber-300">PRIVATE · owner-authorized READ / DOWNLOAD</div>}
-                    <div className="mt-1 break-all font-mono text-xs text-slate-600">{item.id}</div>
+                    <div className="mt-1 break-all font-mono text-xs text-slate-400">{item.id}</div>
                   </div>
                   {item.local ? (
                     <div className="flex flex-col gap-2">

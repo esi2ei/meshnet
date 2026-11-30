@@ -67,7 +67,7 @@ export default function App() {
           <div className="flex items-center gap-3">
             <img src="./meshnet-mark.svg" alt="" className="h-11 w-11 shrink-0 rounded-2xl shadow-lg shadow-teal-950/30" width="44" height="44" />
             <div>
-              <div className="flex flex-wrap items-center gap-2 text-lg font-bold tracking-wide text-white">MESH<span className="text-teal-400">NET</span><span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-cyan-200">Offline-first</span></div>
+              <div className="flex flex-wrap items-center gap-2 text-lg font-bold tracking-wide text-white">MESH<span className="text-teal-400">NET</span><span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-xs font-semibold uppercase tracking-wider text-cyan-200">Offline-first</span></div>
               <p className="mt-0.5 text-xs text-slate-400">Private-by-default · offline-first mesh</p>
             </div>
           </div>
@@ -81,7 +81,7 @@ export default function App() {
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-300">Live device telemetry</p>
             <h1 className="mt-2 text-xl font-semibold text-white sm:text-2xl">Observe the real mesh, not a sample network.</h1>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">Topology and event history come from Android transport callbacks. Only established connections are drawn; discovered peers and simulated links are never presented as live connections.</p>
-            <div className="mt-4 flex flex-wrap gap-2 text-[11px] text-slate-300">
+            <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-300">
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2"><Bluetooth className="h-3.5 w-3.5 text-cyan-300" /> BLE / GATT</span>
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2"><Wifi className="h-3.5 w-3.5 text-cyan-300" /> Local Wi-Fi transports</span>
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2"><Smartphone className="h-3.5 w-3.5 text-cyan-300" /> Android runtime</span>
@@ -92,7 +92,7 @@ export default function App() {
         </div>
         <aside className="order-1 min-w-0 xl:order-2" id="device-controls">
           <div className="mb-3 text-center">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Native runtime</span>
+            <span className="text-xs font-bold uppercase tracking-widest text-slate-400">Native runtime</span>
             <h2 className="mt-1 text-xs font-semibold uppercase tracking-wide text-slate-300">Device controls and services</h2>
           </div>
           <PhoneWorkspace />

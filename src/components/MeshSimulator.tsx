@@ -82,9 +82,9 @@ export default function MeshSimulator({ running, native, peers, routes, localNod
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-semibold text-white">Live radio topology</h3>
-          <p className="mt-1 text-xs text-slate-500">Established BLE/GATT and local Wi-Fi data-channel connections</p>
+          <p className="mt-1 text-xs text-slate-400">Established BLE/GATT and local Wi-Fi data-channel connections</p>
         </div>
-        <span className={`rounded-full border px-2.5 py-1 text-[11px] ${running ? 'border-emerald-500/30 text-emerald-300' : 'border-slate-700 text-slate-400'}`}>
+        <span className={`rounded-full border px-2.5 py-1 text-xs ${running ? 'border-emerald-500/30 text-emerald-300' : 'border-slate-700 text-slate-400'}`}>
           {running ? 'Mesh service running' : 'Mesh service stopped'}
         </span>
       </div>
@@ -123,12 +123,12 @@ export default function MeshSimulator({ running, native, peers, routes, localNod
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 className="text-sm font-semibold text-white">Observed multi-hop routes</h4>
-                <p className="mt-1 text-xs text-slate-500">Paths reconstructed from group-key-authenticated frame hop histories</p>
+                <p className="mt-1 text-xs text-slate-400">Paths reconstructed from group-key-authenticated frame hop histories</p>
               </div>
-              <span className="rounded-lg border border-slate-700 px-2 py-1 text-[10px] text-slate-400">{allValidRoutes.length} observed path{allValidRoutes.length === 1 ? '' : 's'}</span>
+              <span className="rounded-lg border border-slate-700 px-2 py-1 text-xs text-slate-400">{allValidRoutes.length} observed path{allValidRoutes.length === 1 ? '' : 's'}</span>
             </div>
             {allValidRoutes.length === 0 || !localNodeId ? (
-              <p className="mt-3 rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs leading-5 text-slate-500">
+              <p className="mt-3 rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs leading-5 text-slate-400">
                 No forwarded route has reached this device yet. When a message crosses relay nodes, its group-key-authenticated hop history will appear here. These observations expire and are not presented as currently active links.
               </p>
             ) : (
@@ -154,7 +154,7 @@ export default function MeshSimulator({ running, native, peers, routes, localNod
                 <ul className="mt-3 divide-y divide-slate-800">
                   {validRoutes.slice(0, 6).map(route => <li key={route.id} className="py-2 text-xs">
                     <p className="break-all font-mono leading-5 text-slate-300">{route.nodes.join(' → ')}</p>
-                    <p className="mt-1 text-[10px] text-slate-500">{route.observations} observation{route.observations === 1 ? '' : 's'} · last seen {new Date(route.observedAt).toLocaleTimeString()}</p>
+                    <p className="mt-1 text-xs text-slate-400">{route.observations} observation{route.observations === 1 ? '' : 's'} · last seen {new Date(route.observedAt).toLocaleTimeString()}</p>
                   </li>)}
                 </ul>
               </>

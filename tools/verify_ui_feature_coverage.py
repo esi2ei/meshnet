@@ -53,7 +53,20 @@ if declared_tabs != nav_ids or declared_tabs - rendered_panels:
         f"state={sorted(declared_tabs)}, nav={sorted(nav_ids)}, panels={sorted(rendered_panels)}"
     )
 
+# Keep dashboard body copy readable against its dark surfaces and preserve tap-target sizing.
+for relative in ("src/App.tsx", "src/components/PhoneWorkspace.tsx", "src/components/MeshSimulator.tsx", "src/components/SystemInfo.tsx"):
+    source = (ROOT / relative).read_text(encoding="utf-8")
+    if "text-slate-500" in source or "text-slate-600" in source:
+        fail(f"Low-contrast muted text class remains in {relative}")
+    if re.search(r"text-\[(?:9|10|11)px\]", source):
+        fail(f"Dashboard text below 12 px remains in {relative}")
+
+styles = (ROOT / "src/index.css").read_text(encoding="utf-8")
+if not re.search(r"\.meshnet-control\s+:is\(button, input, select, textarea\)\s*\{[^}]*min-height:\s*48px", styles, re.S):
+    fail("Dashboard interactive controls must retain 48 px minimum targets")
+
 print(
     f"PASS: {len(typed_methods)}/{len(android_methods)} Android bridge methods are exposed "
     f"and called by the UI; {len(declared_tabs)} navigation sections have rendered panels."
 )
+print("PASS: dashboard text floor (12 px), muted-text contrast tokens and 48 px control targets")
