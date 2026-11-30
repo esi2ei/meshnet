@@ -485,6 +485,10 @@ if "const moreMenuButtonRef = useRef<HTMLButtonElement | null>(null);" not in wo
     fail("The More navigation control must have a focus-return target")
 if "if (event.key !== 'Escape') return;" not in workspace or "moreMenuButtonRef.current?.focus();" not in workspace:
     fail("Escape must close the More menu and return keyboard focus to its toggle")
+back_handler_start = workspace.index("onSystemBackPressed: () => {")
+back_handler_end = workspace.index("\n      },", back_handler_start)
+if "moreMenuButtonRef.current?.focus();" not in workspace[back_handler_start:back_handler_end]:
+    fail("Android system Back must return keyboard focus when it dismisses the More menu")
 if "override fun onBackPressed()" not in activity or "window.MeshNetUI.onSystemBackPressed()" not in activity:
     fail("The Android Activity must delegate system Back to the bundled dashboard before finishing")
 if "SYSTEM_BACK_FALLBACK_DELAY_MS = 750L" not in activity or "handler.removeCallbacks(timeout)" not in activity:
