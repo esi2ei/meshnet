@@ -62,6 +62,7 @@ class MeshFileTransfer(
     private val incoming = ConcurrentHashMap<String, Incoming>()
     private val senderAcks = ConcurrentHashMap<String, SenderAck>()
     private val activeSends = ConcurrentHashMap.newKeySet<String>()
+    private val activePrivateSends = ConcurrentHashMap.newKeySet<String>()
     private val activeSendThreads = ConcurrentHashMap<String, Thread>()
     private val activeTransferIdFiles = ConcurrentHashMap<String, File>()
     private val activeSendDestinations = ConcurrentHashMap<String, String>()
@@ -143,6 +144,7 @@ class MeshFileTransfer(
             report("File transfer $id is already active on this device")
             return false
         }
+        if (privateFileId != null) activePrivateSends.add(id)
         val ackState = senderAcks.computeIfAbsent(id) { SenderAck(destination) }
         if (destination != null) activeSendDestinations[id] = destination
         activeSendThreads[id] = Thread.currentThread()
@@ -227,6 +229,7 @@ class MeshFileTransfer(
             return false
         } finally {
             activeSends.remove(id)
+            activePrivateSends.remove(id)
             activeSendThreads.remove(id, Thread.currentThread())
             activeTransferIdFiles.remove(id)
             activeSendDestinations.remove(id)
@@ -253,7 +256,10 @@ class MeshFileTransfer(
             }
             thread.interrupt()
         }
-        onEvent("Cancellation requested for ${active.size} outgoing file transfer(s)")
+        reportEvent(
+            "Cancellation requested for ${active.size} outgoing file transfer(s)",
+            privateContent = active.any { (id, _) -> id in activePrivateSends }
+        )
         return true
     }
 
