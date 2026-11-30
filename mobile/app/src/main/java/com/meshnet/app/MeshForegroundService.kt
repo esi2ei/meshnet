@@ -3908,7 +3908,10 @@ class MeshForegroundService : Service() {
                 }
             }
         }
-        persistPendingOfflinePayments()
+        runCatching { persistPendingOfflinePayments() }.onFailure { error ->
+            android.util.Log.e("MeshForegroundService", "Pending offline payment state could not be rewritten during startup", error)
+            emit("Pending offline payment state could not be saved; retained items may need a later retry")
+        }
     }
 
     private fun processCompletedPendingOfflinePayments() {
