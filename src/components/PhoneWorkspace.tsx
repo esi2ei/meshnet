@@ -282,8 +282,10 @@ export default function PhoneWorkspace() {
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuOpenRef = useRef(moreMenuOpen);
   const moreMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const returnFocusToMoreRef = useRef(false);
   const activeTabRef = useRef(activeTab);
   const navigateToTab = (tab: typeof activeTab) => {
+    returnFocusToMoreRef.current = ['group', 'wallet', 'settings', 'activity'].includes(tab);
     activeTabRef.current = tab;
     moreMenuOpenRef.current = false;
     setActiveTab(tab);
@@ -369,6 +371,12 @@ export default function PhoneWorkspace() {
   useEffect(() => {
     moreMenuOpenRef.current = moreMenuOpen;
   }, [moreMenuOpen]);
+
+  useEffect(() => {
+    if (!returnFocusToMoreRef.current) return;
+    returnFocusToMoreRef.current = false;
+    moreMenuButtonRef.current?.focus();
+  }, [activeTab, moreMenuOpen]);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
