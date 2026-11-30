@@ -61,6 +61,18 @@ for relative in ("src/App.tsx", "src/components/PhoneWorkspace.tsx", "src/compon
     if re.search(r"text-\[(?:9|10|11)px\]", source):
         fail(f"Dashboard text below 12 px remains in {relative}")
 
+# The launcher manifest uses one mipmap name for both adaptive (API 26+) and
+# pre-adaptive Android. Keep the generic fallback beside the API 26 override.
+manifest = (ROOT / "mobile/app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
+legacy_icon = ROOT / "mobile/app/src/main/res/mipmap-anydpi/ic_meshnet.xml"
+adaptive_icon = ROOT / "mobile/app/src/main/res/mipmap-anydpi-v26/ic_meshnet.xml"
+if 'android:icon="@mipmap/ic_meshnet"' not in manifest:
+    fail("Android launcher manifest must reference the shared MeshNet mipmap")
+if not legacy_icon.is_file() or "<vector" not in legacy_icon.read_text(encoding="utf-8"):
+    fail("Legacy Android launcher mipmap fallback is missing or invalid")
+if not adaptive_icon.is_file() or "<adaptive-icon" not in adaptive_icon.read_text(encoding="utf-8"):
+    fail("Android API 26+ adaptive launcher icon is missing or invalid")
+
 styles = (ROOT / "src/index.css").read_text(encoding="utf-8")
 if not re.search(r"\.meshnet-control\s+:is\(button, input, select, textarea\)\s*\{[^}]*min-height:\s*48px", styles, re.S):
     fail("Dashboard interactive controls must retain 48 px minimum targets")
