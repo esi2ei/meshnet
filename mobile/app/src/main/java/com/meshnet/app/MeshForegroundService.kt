@@ -1272,6 +1272,23 @@ class MeshForegroundService : Service() {
         }
     }
 
+    /** Return the one process-local coordinator used by all UI and maintenance operations. */
+    @Synchronized
+    private fun e2eeCoordinatorFor(identity: MeshDeviceIdentity): MeshE2eeCoordinator =
+        e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+
+    /** Serialize Forget with every operation on the current coordinator, then detach that generation. */
+    @Synchronized
+    private fun clearE2eeStateForForget() {
+        try {
+            val current = e2eeCoordinator
+            if (current != null) current.clearAllState()
+            else MeshE2eeStateStore(applicationContext).clearAll()
+        } finally {
+            e2eeCoordinator = null
+        }
+    }
+
     /** Enrollment and group-key distribution are asynchronous; the feature is never enabled on partial setup. */
     fun setGroupE2eeEnabled(enabled: Boolean): Boolean {
         val groupId = localMembershipJoin?.groupId ?: return false
@@ -1295,10 +1312,12 @@ class MeshForegroundService : Service() {
         e2eeStateLabel = "PREPARING"
         e2eeStateDetail = "Local opt-in saved; publishing signed Olm identity and waiting for every ACTIVE member"
         emit("Group E2EE opt-in saved. This device will publish its keys and wait until all ACTIVE members are ready")
+        // Capture the coordinator generation when the user opts in, before this task can
+        // wait in the executor queue. A later Forget then fences this stale queued operation.
+        val coordinator = e2eeCoordinatorFor(identity)
         e2eeExecutor.execute {
             try {
                 val client = MeshControlPlaneClient(baseUrl, identity)
-                val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
                 coordinator.initializeAndPublishPrekeys(client, allowActivationAfterForget = true)
                 val readiness = client.e2eeReadiness(groupId)
                 val ready = readiness.optInt("readyCount", 0)
@@ -1344,7 +1363,7 @@ class MeshForegroundService : Service() {
         requireActiveLocalMessageMember()
         val baseUrl = prefs.getString(KEY_E2EE_CONTROL_PLANE_URL, null) ?: throw IllegalStateException("E2EE control plane is not configured")
         val client = MeshControlPlaneClient(baseUrl, identity)
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         require(expiresInSeconds == 0L || expiresInSeconds in 60L..(30L * 24L * 60L * 60L)) {
             "Message expiry must be 0 (never) or between one minute and 30 days"
         }
@@ -1367,7 +1386,7 @@ class MeshForegroundService : Service() {
         val (groupId, client) = activeSignedGroupControlPlane()
         check(e2eeEnabled(groupId)) { "Group E2EE must be enabled to mutate encrypted messages" }
         val identity = deviceIdentity ?: throw SecurityException("Device identity is unavailable")
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         val bytes = replacementText?.toByteArray(Charsets.UTF_8)
         val result = coordinator.mutateGroupMessage(client, groupId, messageId, kind, bytes)
         emit("E2EE message $messageId ${kind.name.lowercase(java.util.Locale.ROOT)} committed at revision ${result.optLong("revision")}")
@@ -1378,7 +1397,7 @@ class MeshForegroundService : Service() {
         val groupId = localMembershipJoin?.groupId ?: return JSONArray()
         if (!e2eeEnabled(groupId)) return JSONArray()
         val identity = deviceIdentity ?: return JSONArray()
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         return coordinator.ownedGroupMessages(groupId)
     }
 
@@ -1415,7 +1434,7 @@ class MeshForegroundService : Service() {
         val identity = deviceIdentity ?: return null
         val prefs = getSharedPreferences(E2EE_PREFERENCES, MODE_PRIVATE)
         val baseUrl = prefs.getString(KEY_E2EE_CONTROL_PLANE_URL, null)?.takeIf { it.isNotBlank() } ?: return null
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         val localFingerprint = com.meshnet.app.roadmap.RoadmapPrimitives.sha256(identity.publicKey.toByteArray(Charsets.UTF_8))
         val protector = MeshE2eePrivateContentKeyProtector(
             groupId, ownerId, localFingerprint, coordinator, MeshControlPlaneClient(baseUrl, identity)
@@ -1438,7 +1457,7 @@ class MeshForegroundService : Service() {
         val identity = deviceIdentity ?: return null
         val prefs = getSharedPreferences(E2EE_PREFERENCES, MODE_PRIVATE)
         val baseUrl = prefs.getString(KEY_E2EE_CONTROL_PLANE_URL, null)?.takeIf { it.isNotBlank() } ?: return null
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         val localFingerprint = com.meshnet.app.roadmap.RoadmapPrimitives.sha256(identity.publicKey.toByteArray(Charsets.UTF_8))
         val protector = MeshE2eePrivateContentKeyProtector(
             groupId, nodeId, localFingerprint, coordinator, MeshControlPlaneClient(baseUrl, identity)
@@ -1457,7 +1476,7 @@ class MeshForegroundService : Service() {
         val identity = deviceIdentity ?: throw SecurityException("Device identity is unavailable")
         require(destinationDeviceId in requireActiveLocalMessageMember()) { "Recipient is not an ACTIVE member of this group" }
         val baseUrl = prefs.getString(KEY_E2EE_CONTROL_PLANE_URL, null) ?: throw IllegalStateException("E2EE control plane is not configured")
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         val result = coordinator.sendToDevice(MeshControlPlaneClient(baseUrl, identity), groupId, destinationDeviceId, message.toByteArray(Charsets.UTF_8))
         emit(if (result.optBoolean("queuedForRetry")) "E2EE direct message encrypted and saved for retry" else "E2EE direct message encrypted and relayed")
         return true
@@ -1468,7 +1487,7 @@ class MeshForegroundService : Service() {
         val prefs = getSharedPreferences(E2EE_PREFERENCES, MODE_PRIVATE)
         if (!prefs.getBoolean(e2eeEnabledKey(groupId), false)) return JSONArray()
         val identity = deviceIdentity ?: return JSONArray()
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         val source = coordinator.pendingInbox(groupId)
         val result = JSONArray()
         for (index in 0 until source.length()) {
@@ -1488,7 +1507,7 @@ class MeshForegroundService : Service() {
     fun acknowledgeE2eeInboxEvent(sequence: Long): Boolean {
         val groupId = localMembershipJoin?.groupId ?: return false
         val identity = deviceIdentity ?: return false
-        val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+        val coordinator = e2eeCoordinatorFor(identity)
         coordinator.acknowledgeInboxEvent(groupId, sequence)
         return true
     }
@@ -1514,7 +1533,7 @@ class MeshForegroundService : Service() {
         e2eeExecutor.execute {
             try {
                 val client = MeshControlPlaneClient(baseUrl, identity)
-                val coordinator = e2eeCoordinator ?: MeshE2eeCoordinator(applicationContext, identity).also { e2eeCoordinator = it }
+                val coordinator = e2eeCoordinatorFor(identity)
                 coordinator.initializeAndPublishPrekeys(client)
                 val readiness = client.e2eeReadiness(groupId)
                 if (readiness.optBoolean("allReady", false) && readiness.optInt("memberCount", 0) >= 2) {
@@ -1607,13 +1626,12 @@ class MeshForegroundService : Service() {
                 val e2eeStateCleared = runCatching {
                     // This durable generation fence blocks old coordinator instances from
                     // recreating private pickles/ratchets after the vault is deleted.
-                    e2eeCoordinator?.clearAllState() ?: MeshE2eeStateStore(applicationContext).clearAll()
+                    clearE2eeStateForForget()
                 }.onFailure { emit("Could not clear encrypted Olm/Megolm account, session and inbox state: ${it.message}") }
                     .isSuccess
                 val e2eePreferencesCleared = runCatching {
                     getSharedPreferences(E2EE_PREFERENCES, MODE_PRIVATE).edit().clear().commit()
                 }.getOrDefault(false)
-                e2eeCoordinator = null
                 e2eeStateLabel = "DISABLED"
                 e2eeStateDetail = "E2EE state was explicitly forgotten on this device"
                 val secretCleared = runCatching { secretStore.clear() }
