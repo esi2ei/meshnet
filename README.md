@@ -1,4 +1,4 @@
-> **Roadmap housekeeping (2026-11-30):** the active queue is `ROADMAP_BACKLOG.md` (unfinished tasks only). Completed implementation details are represented by the current source and the v27 integration audit; superseded historical snapshots are not part of the active documentation set. PR #51 is merged. Its exact-head CI passed web/typecheck, offline infrastructure validation, 6 native Rust tests and 236 focused Android API 36 instrumentation tests; the full Android instrumentation suite and physical-device acceptance were not run.
+> **Roadmap housekeeping (2026-11-30):** the active queue is `ROADMAP_BACKLOG.md` (unfinished tasks only). Completed implementation details are represented by the current source and the v27 integration audit; superseded historical snapshots are not part of the active documentation set. PR #51 is merged. Its historical exact-head CI passed web/typecheck, offline infrastructure validation, 6 native Rust tests and 236 focused Android API 36 instrumentation tests. The unmerged Draft PR #55 has a newer passing exact-head CI run (#551): Node 22 web typecheck/build, 23 offline/roadmap checks, 6 Rust tests, APK signature verification and 443 API 36 emulator instrumentation tests all passed. PR #55 remains unmerged; these results are not mainline or physical-device acceptance.
 
 # MeshNet
 
@@ -37,7 +37,7 @@ Optional online integrations are disabled by default and can be enabled in the d
 
 ## Web development
 
-Requirements: Node.js 22+. Pull requests run the web build/typecheck on Node 22 and focused Android API 36 instrumentation tests. The complete Android instrumentation suite remains a manual workflow option. Manual workflow dispatch is available when a downloadable APK or test report is explicitly needed.
+Requirements: Node.js 22+. The PR workflow runs the Node 22 typecheck and production build, offline infrastructure/roadmap validation, Android debug APK/signature checks, and the full Android API 36 emulator instrumentation suite. Draft PR #55 exact-head CI run #551 completed 443 tests with 0 skipped and 0 failures; emulator evidence is not a substitute for physical-device BLE/Wi-Fi, VPN, or OEM lifecycle acceptance. Manual workflow dispatch is available when a downloadable APK or test report is explicitly needed.
 
     npm install
     npm run dev
