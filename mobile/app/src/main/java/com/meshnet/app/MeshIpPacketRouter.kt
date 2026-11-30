@@ -143,11 +143,6 @@ internal class MeshIpPacketAdmissionSession(
         }
 }
 
-internal enum class MeshIpPacketQueueWaitResult {
-    AVAILABLE,
-    TIMED_OUT,
-    CANCELLED
-}
 
 /**
  * Split-tunnel IPv4 overlay for node-to-node traffic in 100.64.0.0/10.
