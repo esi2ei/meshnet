@@ -409,6 +409,8 @@ for primary in ("Home", "Messages", "Network", "Files"):
         fail(f"Primary navigation is missing the {primary} destination")
 if "onSystemBackPressed?: () => boolean;" not in workspace or "onSystemBackPressed: () => {" not in workspace:
     fail("The React workspace must expose a typed system-Back callback for secondary navigation")
+if "moreMenuOpenRef.current" not in workspace or "setMoreMenuOpen(false)" not in workspace:
+    fail("Android system Back must dismiss the open More menu before navigating away")
 if "activeTabRef.current !== 'home'" not in workspace:
     fail("System Back must return secondary destinations to the Home tab")
 if "override fun onBackPressed()" not in activity or "window.MeshNetUI.onSystemBackPressed()" not in activity:
