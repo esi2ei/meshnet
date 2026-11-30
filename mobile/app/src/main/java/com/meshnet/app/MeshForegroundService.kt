@@ -2145,7 +2145,12 @@ class MeshForegroundService : Service() {
     fun awaitIpPacketQueueCapacity(
         timeoutMillis: Long,
         shouldContinue: () -> Boolean
-    ): Boolean = ipPacketRouter?.awaitPendingQueueCapacity(timeoutMillis, shouldContinue) == true
+    ): Boolean {
+        val current = ipPacketRouter ?: return false
+        return current.awaitPendingQueueCapacity(timeoutMillis) {
+            shouldContinue() && ipPacketRouter === current
+        }
+    }
 
     fun stopIpOverlay() {
         ipPacketRouter?.wakePendingQueueWaiters()
