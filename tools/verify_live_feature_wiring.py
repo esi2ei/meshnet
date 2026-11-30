@@ -9,7 +9,7 @@ checks = {
         "GroupAclAndDirectAcl.allowed(",
         "MessageAction.SEND",
         "activeRouter.sendMessage(message)",
-        "activeRouter.sendMessageTo(destinationNodeId, message)",
+        "activeRouter.sendMessageTo(destinationNodeId, message, notify = false)",
         "offlineWallet.recordOutgoing(voucher)",
         "fun exportPublicDeviceIdentity(passphrase: CharArray)",
         "DeviceExportAndRecovery(",
