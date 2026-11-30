@@ -105,7 +105,18 @@ class MeshE2eeVaultTest {
             )
 
             fresh.clearAll()
-            fresh.activateAfterExplicitOptIn()
+            assertTrue(
+                "A coordinator that performed Forget must not reactivate itself",
+                runCatching { fresh.activateAfterExplicitOptIn() }.isFailure
+            )
+            val reactivated = MeshE2eeStateStore(context)
+            reactivated.activateAfterExplicitOptIn()
+            reactivated.write("reactivated-olm-account", "new-session-after-second-explicit-opt-in")
+            assertEquals(
+                "A newly created coordinator may initialize the next empty generation",
+                "new-session-after-second-explicit-opt-in",
+                reactivated.read("reactivated-olm-account")
+            )
         } finally {
             // Leave no test state or Keystore material behind for other instrumentation tests.
             runCatching { MeshE2eeStateStore(context).clearAll() }
