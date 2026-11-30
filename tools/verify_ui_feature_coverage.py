@@ -111,8 +111,12 @@ for disclosure in (
 ):
     if disclosure not in workspace:
         fail(f"Advanced feature grouping is missing: {disclosure}")
-if "grid-cols-2 gap-1 rounded-2xl" not in workspace or "xl:grid-cols-7" not in workspace:
-    fail("Seven navigation destinations must remain readable on phones and expanded screens")
+if "grid-cols-2 gap-1 rounded-2xl" not in workspace or "xl:grid-cols-8" not in workspace:
+    fail("Eight navigation destinations must remain readable on phones and expanded screens")
+if "id: 'settings'" not in workspace or "activeTab !== 'settings'" not in workspace:
+    fail("A dedicated Settings destination must be reachable from the primary navigation")
+if "getLastCrashReport" not in workspace or "copyLastCrashReport" not in workspace:
+    fail("Settings must expose the locally stored crash report for user-controlled sharing")
 if workspace.count("runtime.e2eeInbox.map") != 1 or workspace.find("Received encrypted messages") < workspace.find("Queue encrypted message") or workspace.find("Received encrypted messages") > workspace.find("Destination-aware routing"):
     fail("The decrypted inbox must be displayed in the Messages section, next to the composer")
 for optional_panel in (
