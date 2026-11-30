@@ -472,15 +472,15 @@ export default function PhoneWorkspace() {
           <div className="grid gap-2">
             <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-white">1. Open the Android app</span>
-                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${runtime.native ? 'bg-emerald-500/10 text-emerald-200' : 'bg-amber-500/10 text-amber-200'}`}>{runtime.native ? 'Ready' : 'Required for device controls'}</span>
+                <span className="text-sm font-semibold text-white">1. Use the installed Android app</span>
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${runtime.native ? 'bg-emerald-500/10 text-emerald-200' : 'bg-amber-500/10 text-amber-200'}`}>{runtime.native ? 'Ready' : 'Android APK required'}</span>
               </div>
               <p className="mt-1 text-xs leading-relaxed text-slate-400">Bluetooth, Wi-Fi and Android permissions are available in the installed APK. A browser preview can show the dashboard but cannot control the phone radios.</p>
             </div>
             <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm font-semibold text-white">2. Start your local mesh</span>
-                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${runtime.running ? 'bg-emerald-500/10 text-emerald-200' : 'bg-slate-800 text-slate-300'}`}>{runtime.running ? 'Running' : 'Not started'}</span>
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${runtime.running ? 'bg-emerald-500/10 text-emerald-200' : 'bg-slate-800 text-slate-300'}`}>{runtime.running ? 'Running' : runtime.native ? 'Not started' : 'Android APK required'}</span>
               </div>
               <p className="mt-1 text-xs leading-relaxed text-slate-400">Start or resume the mesh on this device. Use the same strong group passphrase on devices that should join the same local group.</p>
               <button type="button" className={primaryClass + ' mt-3 w-full'} onClick={() => setActiveTab('network')}>Open network setup</button>
@@ -1284,7 +1284,11 @@ export default function PhoneWorkspace() {
                     <div className="text-xs text-cyan-200">{item.type} · {item.senderDeviceId?.slice(0, 12) || 'group event'} · #{item.sequence}</div>
                     <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-100">{item.plaintext || 'Encrypted group control event'}</p>
                   </div>
-                  <button type="button" className="shrink-0 rounded-lg border border-slate-700 px-2 py-1 text-xs text-slate-300" onClick={() => { native?.acknowledgeE2eeInboxEvent(item.sequence); refresh(); }}>Acknowledge</button>
+                  <button type="button" className="shrink-0 rounded-lg border border-slate-700 px-2 py-1 text-xs text-slate-300" onClick={() => {
+                    const acknowledged = native?.acknowledgeE2eeInboxEvent(item.sequence) === true;
+                    setLastEvent(acknowledged ? 'Message acknowledged on this device' : 'Could not acknowledge this message');
+                    if (acknowledged) refresh();
+                  }}>Acknowledge</button>
                 </div>
               </div>
             ))}
@@ -1406,7 +1410,10 @@ export default function PhoneWorkspace() {
         <div className="grid grid-cols-2 gap-2">
           <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.selectFile()}><FileUp className="h-4 w-4" /> Send file</button>
           <button className={actionClass} disabled={!runtime.native} onClick={() => native?.saveReceivedFile()}><FileDown className="h-4 w-4" /> Save received</button>
-          <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.cancelFileTransfer()}>Cancel transfer</button>
+          <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => {
+            const cancelled = native?.cancelFileTransfer() === true;
+            setLastEvent(cancelled ? 'File transfer cancellation requested' : 'No active file transfer could be cancelled');
+          }}>Cancel transfer</button>
           <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.toggleVoiceNote()}><Mic className="h-4 w-4" /> Record voice note</button>
           <button className={actionClass} disabled={!runtime.native} onClick={() => native?.playVoiceNote()}><MicOff className="h-4 w-4" /> Play latest voice</button>
           <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.startLiveVoice(false)}><Activity className="h-4 w-4" /> Start live voice</button>
