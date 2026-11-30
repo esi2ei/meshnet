@@ -83,13 +83,24 @@ internal class MeshE2eeVault(context: Context) {
     fun clearAll() {
         val stateFile = fileFor(STATE_RECORD_ID)
         AtomicFile(stateFile).delete()
-        check(!stateFile.exists()) { "Could not delete the encrypted E2EE state record" }
+        check(!stateFile.exists() &&
+            !File(stateFile.path + ".bak").exists() &&
+            !File(stateFile.path + ".new").exists()) {
+            "Could not delete the encrypted E2EE state record and AtomicFile recovery copies"
+        }
 
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         if (store.containsAlias(KEY_ALIAS)) {
             store.deleteEntry(KEY_ALIAS)
             check(!store.containsAlias(KEY_ALIAS)) { "Could not delete the E2EE Keystore key" }
         }
+    }
+
+    @Synchronized
+    fun hasPersistedStateArtifacts(): Boolean {
+        val stateFile = fileFor(STATE_RECORD_ID)
+        return stateFile.exists() || File(stateFile.path + ".bak").exists() ||
+            File(stateFile.path + ".new").exists()
     }
 
     private fun fileFor(recordId: String): File {
