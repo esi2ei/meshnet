@@ -114,3 +114,10 @@ A device logcat is needed to identify the original force-close stack trace with 
 
 - Group policy rebroadcast and server-acknowledgement of owner-signed device revocation both require the active local group/control-plane context in the Android service. Their UI buttons are now disabled while the mesh is stopped, matching the native prerequisites.
 - The offline verifier guards both active-mesh conditions.
+
+### Follow-up: truthful Devnet transfer feedback
+
+- Changed the Android JavaScript bridge to return whether the Devnet transfer request passed local checks and was accepted for wallet handoff. Validation failures (including disabled optional-online consent, missing wallet authorization, invalid amount/address and wallet-association setup failures) return `false`; asynchronous wallet signing/chain submission remains a later operation and is not reported as completed by this return value.
+- Updated the TypeScript bridge contract to `boolean` and the wallet button to distinguish “accepted by Android; waiting for wallet authorization” from “Android did not start the transfer”. The UI no longer shows a successful wallet handoff merely because the user tapped the button.
+- Added an Android instrumentation regression for rejection while optional online integrations are disabled, and extended the offline source verifier to guard the consent check ordering, Kotlin/TypeScript return type and non-optimistic UI copy.
+- Verification boundary: this test exercises local consent rejection only; real MWA wallet approval, signing, Devnet submission and confirmation still require the external wallet/device and network.
