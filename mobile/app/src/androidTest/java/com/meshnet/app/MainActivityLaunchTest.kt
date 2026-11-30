@@ -6,6 +6,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +41,34 @@ class MainActivityLaunchTest {
                         "The native preference write must be reflected in the next runtime snapshot",
                         !originalValue,
                         updated.getBoolean("onlineIntegrationsEnabled")
+                    )
+                } finally {
+                    bridge.setOnlineIntegrationsEnabled(originalValue)
+                }
+            }
+        } finally {
+            scenario.close()
+        }
+    }
+
+    @Test
+    fun devnetTransferIsRejectedWhenOptionalOnlineIntegrationsAreDisabled() {
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            scenario.onActivity { activity ->
+                val bridge = activity.MeshNetBridge()
+                val originalValue = org.json.JSONObject(bridge.getRuntimeStatus())
+                    .getBoolean("onlineIntegrationsEnabled")
+                try {
+                    bridge.setOnlineIntegrationsEnabled(false)
+                    assertFalse(
+                        "A Devnet transfer must not start without explicit online-integration consent",
+                        bridge.sendSolanaDevnetTransfer("11111111111111111111111111111111", "0.01")
+                    )
+                    assertEquals(
+                        "A rejected request must not leave the wallet operation marked busy",
+                        false,
+                        org.json.JSONObject(bridge.getRuntimeStatus()).getBoolean("walletBusy")
                     )
                 } finally {
                     bridge.setOnlineIntegrationsEnabled(originalValue)
