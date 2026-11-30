@@ -440,7 +440,9 @@ class MainActivity : Activity() {
             .put("alertPercent", 80).put("alertDue", false).put("day", "").put("clockRollbackDetected", false))
         .put("offlineLibrary", JSONArray()).put("privateFileRecipients", JSONArray())
         .put("offlineNetworkRunning", false).put("offlineNodeIp", JSONObject.NULL).put("offlinePortalUrl", JSONObject.NULL)
-        .put("groupCapabilityStatus", JSONObject().put("active", false).put("optedIn", false).put("dataTransfersEnabled", false).put("members", JSONArray()))
+        .put("groupCapabilityStatus", JSONObject().put("active", false).put("optedIn", false).put("dataTransfersEnabled", false)
+            .put("activeMemberCount", 0).put("v7ReadyCount", 0).put("v6OnlyCount", 0).put("expiredCount", 0).put("unknownCount", 0)
+            .put("members", JSONArray()))
         .put("groupDeliveryProgressStatus", JSONObject().put("available", false).put("reason", "status_unavailable").put("rows", JSONArray()))
         .put("groupPolicyJournalStatus", JSONObject().put("available", false).put("reason", "status_unavailable").put("rows", JSONArray()))
         .put("groupPolicyTally", JSONObject().put("available", false).put("reason", "status_unavailable").put("proposals", JSONArray()))
@@ -458,9 +460,15 @@ class MainActivity : Activity() {
 
     private fun publishRuntimeStatus(message: String? = null) {
         val view = webView ?: return
+        // Native callbacks can arrive while a database, Keystore or radio provider is
+        // recovering. A status-provider exception must never escape a WebView callback
+        // and terminate the host Activity; publish a complete unavailable snapshot instead.
+        val status = runCatching { JSONObject(runtimeStatusJson()) }
+            .onFailure { android.util.Log.e("MainActivity", "Runtime status event snapshot failed", it) }
+            .getOrElse { JSONObject(runtimeStatusUnavailableJson()) }
         val event = JSONObject()
             .put("message", message ?: JSONObject.NULL)
-            .put("status", JSONObject(runtimeStatusJson()))
+            .put("status", status)
         val script = "window.MeshNetUI&&window.MeshNetUI.onNativeEvent($event)"
         view.post { runCatching { view.evaluateJavascript(script, null) } }
     }

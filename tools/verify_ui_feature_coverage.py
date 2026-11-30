@@ -105,6 +105,8 @@ if "window.setInterval(readNativeStatus, 3000)" not in app:
     fail("Runtime status polling must use the reduced foreground interval")
 if "onRenderProcessGone" not in activity or "runtimeStatusUnavailableJson" not in activity:
     fail("Android WebView renderer recovery and safe runtime status fallback are required")
+if "Runtime status event snapshot failed" not in activity or "getOrElse { JSONObject(runtimeStatusUnavailableJson()) }" not in activity:
+    fail("Native status publication must contain runtime-provider failures instead of crashing the host Activity")
 for settings_copy in ("App settings", "Device access and permissions", "Allow optional online integrations", "Security and experimental features", "Device data and recovery"):
     if settings_copy not in workspace:
         fail(f"Settings screen is missing: {settings_copy}")
