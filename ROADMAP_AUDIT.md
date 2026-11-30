@@ -89,6 +89,10 @@ PR [#77](https://github.com/esi2ei/meshnet/pull/77) isolates authenticated v6 ch
 
 Regression tests cover the v6 callback split, message sender/plaintext redaction, private filename/recipient redaction, and readability of ordinary service events. The change does not alter wire format, crypto, persistence, offline queueing or the React/native bridge. It is an open PR, not merged. Exact-head Node 22/offline/Android API 36/native E2EE checks remain the merge gate. Physical lock-screen, notification-history, wearable and OEM behavior remains under NOTIF-01 and is not inferred from emulator helper tests.
 
+### PR #77 follow-up — private routing metadata and republish stability
+
+The exact-head Android run exposed a real regression in MeshOfflineLibrary.publish(): selecting an already-private local item regenerated its revision because an older public-publication tombstone still existed. The republish path now returns the existing private item unchanged, preserving its owner, revision and private visibility. Directed routing adds an explicit notification policy; private download/grant/revocation/direct-message and file-transfer sends suppress recipient-bearing operational notifications while keeping a generic in-app/service status. The versioned catalogue-revocation handler captures the prior visibility before removal and does not display a private content ID. Focused API 36 regressions and offline source-verifier guards accompany these changes. The exact-head CI run for this follow-up is the required evidence; physical notification-shade, lock-screen, history, wearable and OEM checks remain open.
+
 ## Remaining acceptance work
 
 The product is not roadmap-complete or release-ready. The active queue records only unfinished work, including:

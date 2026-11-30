@@ -83,6 +83,29 @@ class MeshRouterReceiptTest {
     }
 
     @Test
+    fun privateDirectedSendCanSuppressDestinationStatusEvents() {
+        val events = mutableListOf<String>()
+        val frames = mutableListOf<ByteArray>()
+        val seen = mutableSetOf<String>()
+        val router = MeshRouter(
+            nodeId = "sender_01",
+            crypto = MeshCrypto("a sufficiently long group passphrase".toCharArray()),
+            send = { frames.add(it); true },
+            onMessage = { events.add(it) },
+            hasReceived = { it in seen },
+            markReceived = { id, _ -> !seen.add(id) },
+            acknowledge = { _, _ -> 0 }
+        )
+
+        assertTrue(router.sendMessageTo("private_peer", "~L1G|private-token", notify = false))
+        assertTrue(events.isEmpty())
+        assertTrue(frames.any { MeshFrame.decode(it).destination == "private_peer" })
+
+        assertTrue(router.sendMessageTo("public_peer", "ordinary directed status"))
+        assertTrue(events.any { it.contains("public_peer") })
+    }
+
+    @Test
     fun receiptIsQueuedOnlyAfterPersistentReplayMarkerCommits() {
         val passphrase = "a sufficiently long group passphrase"
         val senderFrames = mutableListOf<ByteArray>()

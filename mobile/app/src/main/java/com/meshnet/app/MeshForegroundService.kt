@@ -2696,7 +2696,7 @@ class MeshForegroundService : Service() {
             )
             "~L1Q2|$id|$token"
         } else "~L1Q|$id"
-        val accepted = try { activeRouter.sendMessageTo(ownerId, request) }
+        val accepted = try { activeRouter.sendMessageTo(ownerId, request, notify = !item.isPrivate) }
         catch (error: Exception) { offlineLibrary.cancelPending(id); pendingOfflineDownloadIds.remove(id); throw error }
         if (!accepted) { offlineLibrary.cancelPending(id); pendingOfflineDownloadIds.remove(id) }
         else if (item.isPrivate) emit("Sent signed approval and private-file request to $ownerId", containsPrivateContent = true)
@@ -2768,7 +2768,7 @@ class MeshForegroundService : Service() {
             envelope.toString().toByteArray(Charsets.UTF_8),
             Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
         )
-        val queued = activeRouter.sendMessageTo(recipientNodeId, "~L1G|$token")
+        val queued = activeRouter.sendMessageTo(recipientNodeId, "~L1G|$token", notify = false)
         if (queued) emit(if (grant.revoked) "Signed private-file revocation queued for $recipientNodeId" else "Signed private-file grant queued for $recipientNodeId", containsPrivateContent = true)
         return queued
     }
@@ -2823,7 +2823,7 @@ class MeshForegroundService : Service() {
             envelope.toString().toByteArray(Charsets.UTF_8),
             Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
         )
-        return activeRouter.sendMessageTo(recipientNodeId, "~L1G|$token")
+        return activeRouter.sendMessageTo(recipientNodeId, "~L1G|$token", notify = false)
     }
 
     /** Retries the durable owner-side revocation queue; only recipient ACKs retire entries. */
@@ -2945,11 +2945,16 @@ class MeshForegroundService : Service() {
             if (fields.size != 4 || !fields[1].matches(Regex("[a-f0-9]{64}")) ||
                 !fields[2].matches(Regex("[a-f0-9]{32}"))) return true
             val revokedAt = fields[3].toLongOrNull() ?: return true
+            val previouslyPrivate = offlineLibrary.remoteItem(fields[1])?.isPrivate == true
             runCatching { offlineLibrary.recordRemoteRevocation(origin, fields[1], fields[2], revokedAt) }
                 .onSuccess { removed ->
                     if (removed) {
                         pendingOfflineDownloadIds.remove(fields[1])
-                        emit("Versioned offline content publication revoked by its provider: ${fields[1]}")
+                        emit(
+                            if (previouslyPrivate) "Private offline content publication revoked by its provider"
+                            else "Versioned offline content publication revoked by its provider: ${fields[1]}",
+                            containsPrivateContent = previouslyPrivate
+                        )
                     }
                 }
                 .onFailure { emit("Ignored invalid offline content revocation: ${it.message}") }
@@ -3350,7 +3355,12 @@ class MeshForegroundService : Service() {
         if (!com.meshnet.app.roadmap.GroupAclAndDirectAcl.allowed(
                 acl, actor, com.meshnet.app.roadmap.MessageAction.SEND
             )) throw SecurityException("Direct-message ACL denied message send")
-        return activeRouter.sendMessageTo(destinationNodeId, message)
+        val queued = activeRouter.sendMessageTo(destinationNodeId, message, notify = false)
+        emit(
+            if (queued) "Direct message encrypted and queued" else "Direct message could not be queued",
+            containsPrivateContent = true
+        )
+        return queued
     }
 
     /** Sends transient packet-plane frames without placing them in the durable outbox. */
@@ -3732,7 +3742,7 @@ class MeshForegroundService : Service() {
                 onEvent = ::emit,
                 canQueueBatch = outbox::canAcceptBatch,
                 onCompleted = ::onOfflineFileCompleted,
-                sendMessageTo = { destination, text -> router?.sendMessageTo(destination, text) == true },
+                sendMessageTo = { destination, text -> router?.sendMessageTo(destination, text, notify = false) == true },
                 localNodeId = nodeId,
                 authorizeIncoming = ::authorizeIncomingOfflineTransfer,
                 authorizePrivateIncoming = ::authorizeIncomingPrivateTransfer,

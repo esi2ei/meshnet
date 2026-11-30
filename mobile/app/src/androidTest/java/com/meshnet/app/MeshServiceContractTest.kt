@@ -229,6 +229,18 @@ class MeshServiceContractTest {
     }
 
     @Test
+    fun privateCatalogueRevocationUsesGenericNotificationText() {
+        val contentId = "a".repeat(64)
+        val notificationText = MeshServiceNotificationText.forEvent(
+            "Private offline content publication revoked by its provider",
+            containsPrivateContent = true
+        )
+
+        assertEquals(MeshServiceNotificationText.PRIVATE_GROUP_ACTIVITY, notificationText)
+        assertFalse(notificationText.contains(contentId))
+    }
+
+    @Test
     fun ordinaryServiceEventsRemainReadableInNotifications() {
         val event = "Offline IPv4 mesh active"
 

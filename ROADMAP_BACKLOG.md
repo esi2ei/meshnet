@@ -12,9 +12,12 @@
 - Keep decrypted v6/v7 group-message payloads, private filenames, private recipient IDs and private-transfer errors out of Android foreground-service notifications and notification history; preserve detailed events only inside the active app UI.
 - Keep ordinary connectivity/service state readable and distinguish generic group-message alerts from generic private-file activity alerts.
 - Instrument the notification text mapping for positive/negative cases; test lock-screen visibility, notification history, wearable/companion mirroring and OEM-specific behavior on physical Android devices.
+- Suppress routed-send operational notifications whenever their destination IDs or protocol metadata are private; retain generic status in the active app UI.
+- Capture the prior visibility of a catalogue row before applying a revocation tombstone so private content IDs remain redacted after removal.
+- Preserve owner, revision and visibility when the same already-private local file is selected again; re-publication must not silently create a new public generation.
 - Decide whether a user-facing notification privacy preference is needed without weakening the safe default.
 
-**Exit evidence:** exact-head Android instrumentation passes; physical-device notification-shade/lock-screen matrix and privacy review are attached. A source helper test alone does not close this item.
+**Exit evidence:** exact-head Android instrumentation passes, including private republish and routed notification regressions; physical-device notification-shade/lock-screen matrix and privacy review are attached. A source helper test alone does not close this item.
 
 
 ### SEC-01 — device lifecycle and cryptographic acceptance

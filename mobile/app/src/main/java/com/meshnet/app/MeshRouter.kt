@@ -79,14 +79,14 @@ internal class MeshRouter(
 
     /** Sends an authenticated unicast frame; unknown routes use bounded flooding. */
     @Synchronized
-    fun sendMessageTo(destination: String, text: String): Boolean {
+    fun sendMessageTo(destination: String, text: String, notify: Boolean = true): Boolean {
         require(destination.matches(Regex("[A-Za-z0-9_-]{1,32}")) && destination != nodeId) {
             "Invalid or local destination node ID"
         }
-        return sendMessageInternal(text, destination)
+        return sendMessageInternal(text, destination, notify)
     }
 
-    private fun sendMessageInternal(text: String, destination: String?): Boolean {
+    private fun sendMessageInternal(text: String, destination: String?, notify: Boolean = true): Boolean {
         require(text.isNotBlank()) { "Message cannot be empty" }
         require(text.toByteArray(Charsets.UTF_8).size <= MAX_PLAINTEXT_BYTES) {
             "Message is too large for a single MeshNet frame"
@@ -112,11 +112,13 @@ internal class MeshRouter(
         if (!accepted) {
             seen.remove(id)
             if (destination != null) forgetDestination(id)
-            onMessage("Outbox rejected message; it was not queued")
+            if (notify) onMessage("Outbox rejected message; it was not queued")
             return false
         }
         markReceived(id, createdAt)
-        onMessage(if (destination == null) "Message encrypted and queued; per-member group delivery confirmation is not available yet" else "Directed message encrypted and queued for $destination")
+        if (notify) {
+            onMessage(if (destination == null) "Message encrypted and queued; per-member group delivery confirmation is not available yet" else "Directed message encrypted and queued for $destination")
+        }
         return true
     }
 
