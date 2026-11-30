@@ -1,8 +1,8 @@
 # MeshNet — GitHub issue and branch triage
 
-**Audit date:** 2026-11-30  
+**Audit date:** 2026-12-01  
 **Repository:** `esi2ei/meshnet`  
-**Audited main SHA:** `8517f0bbd49ed9e236f2756de838a522dd109adb`  
+**Audited main SHA:** `2a3451c702f2d2e36c46e9bd92ca9980eb9424b1`  
 **Purpose:** Keep the GitHub tracker aligned with verified source state. This is a triage register, not a second implementation backlog. Detailed task sequencing and exit evidence remain in [ROADMAP_BACKLOG.md](../ROADMAP_BACKLOG.md).
 
 ## Repository snapshot
@@ -10,11 +10,11 @@
 | Item | Verified state |
 |---|---|
 | Open issues | 14 substantive issues: #17–#28, #31 and #32; #32 remains open because broader backpressure, fairness, physical-device and data/security gates remain |
-| Closed issues | No substantive requirement issue was closed by PR #64, #66, #71 or #74 |
-| Open pull requests | 0. PR [#74](https://github.com/esi2ei/meshnet/pull/74) (bounded TUN read backpressure/group-bound admission), PR [#71](https://github.com/esi2ei/meshnet/pull/71) (receiver TUN ACK integrity) and PR [#68](https://github.com/esi2ei/meshnet/pull/68) (NET-03 docs) are merged; PR #73 (stale-head predecessor to #74), #69 (stale docs) and #70 (duplicate fix) are closed as superseded |
-| Latest runtime merge | PR #74 adds bounded producer-side TUN read backpressure, typed cancellation and per-packet group-router/DNS-resolution isolation; PR #71 provides receiver TUN-write/ACK integrity; PR #66 remains test-only |
-| Main CI | Exact-head PR #74 MeshNet CI #638 passed **467 API 36 tests (0 failed, 0 skipped)**, Node 22 typecheck/build, offline security/roadmap validation and APK build/signature/checksum. Post-merge main CI #639 was running at this snapshot. |
-| Native E2EE CI | PR #74 native E2EE #313 passed Rust Olm/Megolm tests, Android native-library builds and ABI verification. Post-merge main native E2EE #314 was running at this snapshot. |
+| Closed issues | No substantive requirement issue was closed by PR #64, #66, #71, #74 or docs-only PR #75 |
+| Open pull requests | 0. PR [#75](https://github.com/esi2ei/meshnet/pull/75) (docs-only roadmap/triage reconciliation), PR [#74](https://github.com/esi2ei/meshnet/pull/74) (bounded TUN read backpressure/group-bound admission), PR [#71](https://github.com/esi2ei/meshnet/pull/71) (receiver TUN ACK integrity) and PR [#68](https://github.com/esi2ei/meshnet/pull/68) (NET-03 docs) are merged; PR #73 (stale-head predecessor to #74), #69 (stale docs) and #70 (duplicate fix) are closed as superseded |
+| Latest runtime merge | PR #74 adds bounded producer-side TUN read backpressure, typed cancellation and per-packet group-router/DNS-resolution isolation; PR #71 provides receiver TUN-write/ACK integrity. PR #75 is a docs-only reconciliation; PR #66 remains test-only |
+| Main CI | Exact-head PR #74 MeshNet CI #638 passed **467 API 36 tests (0 failed, 0 skipped)**; PR #75 docs-head CI `46504288909` passed Node 22, offline validation and 467/467 API 36 tests. Post-merge current-main run `46511042021` has Node 22 and offline/roadmap jobs passed; Android instrumentation was still running at this snapshot. |
+| Native E2EE CI | PR #74 native E2EE #313 and PR #75 docs-head run `46504288718` passed Rust Olm/Megolm tests, Android native-library builds and ABI verification. Post-merge current-main native run `46511042011` was still running at this snapshot. |
 | Prior VPN CI | PR #64 exact-head #601: 454 API 36 tests; PR #66 exact-head #605: 455 API 36 tests; both had 0 failed/0 skipped and their native E2EE runs passed. |
 | Main branch protection | Branch API says `protected=false`; detailed protection read returned 403 to the connected integration |
 
