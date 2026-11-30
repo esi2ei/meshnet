@@ -127,6 +127,34 @@ class MeshOfflineWalletStoreTest {
     }
 
     @Test
+    fun lostSigningKeyDoesNotRegenerateWalletIdentityAfterAddressOnlyUse() {
+        val originalAddress = sender.address()
+        val preferences = context.getSharedPreferences(
+            "meshnet-offline-wallet-v1-$senderId", Context.MODE_PRIVATE
+        )
+        val originalFingerprint = preferences.getString("signing_identity_fingerprint", null)
+        assertTrue("Wallet creation must persist a signing-key fingerprint", !originalFingerprint.isNullOrBlank())
+
+        val keyAlias = "meshnet-offline-wallet-signing-$senderId"
+        java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            .deleteEntry(keyAlias)
+
+        val failure = runCatching { sender.address() }.exceptionOrNull()
+
+        assertTrue(
+            "A lost key must not change an address that was already issued",
+            failure is IllegalStateException
+        )
+        assertEquals(originalFingerprint, preferences.getString("signing_identity_fingerprint", null))
+        assertFalse(
+            "A replacement key must not be generated over an existing wallet identity marker",
+            java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                .containsAlias(keyAlias)
+        )
+        assertTrue(originalAddress.matches(Regex("[0-9a-f]{64}")))
+    }
+
+    @Test
     fun outgoingTransferJournalSurvivesStoreRecreation() {
         val voucher = sender.createPayment(recipient.address(), 450L)
         sender.recordOutgoing(voucher)
