@@ -1,7 +1,7 @@
 # MeshNet persistence inventory
 
 **Reviewed:** 2026-11-30  
-**Code baseline:** `main` at `9e963fcc4782936694f40e4f3a82db1f36337ad2`; this branch additionally contains the legacy identity-loss guard and its regression coverage.  
+**Code baseline:** `main` at `cd7af1ce7088353e1b613b8329796e5efd7b81a6` (PR #54 merged). The inventory describes mainline storage owners and is not evidence that the unmerged Draft PR #55 closes any persistence or encryption acceptance gate.  
 **Purpose:** record the actual production storage owners, transaction boundaries, encryption properties and recovery limits. This is an inventory, not a claim that DATA-01 is complete.
 
 ## Android backup policy
