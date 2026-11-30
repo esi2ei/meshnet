@@ -1,7 +1,7 @@
 # MeshNet — unfinished roadmap work only
 
 **Reconciled:** 2026-11-30  
-**Source baseline:** `main` at `9e963fcc4782936694f40e4f3a82db1f36337ad2` (PR #52 merged). This branch adds the persistence inventory and focused identity-recovery hardening; it does not replace physical-device or independent-review evidence.  
+**Source baseline:** `main` at `cd7af1ce7088353e1b613b8329796e5efd7b81a6` (PR #54 merged). PR #55 is still an unmerged Draft; its Android UX and bridge changes are not counted as mainline completion. Physical-device and independent-review evidence remains a separate requirement.  
 **Rule:** This file is the active execution queue. Completed implementation tasks and superseded duplicate modules are intentionally omitted. Historical implementation evidence remains in `ROADMAP_AUDIT.md`, `meshnet-roadmap-integration-audit-v27.md`, and `ROADMAP_MODULE_INTEGRATION_DECISIONS.md`. The populated scaffold is retained because it contains source, tests, specifications and external-evidence forms—not merely completed-task notes.
 
 ## P0 — security and messaging acceptance
