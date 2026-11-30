@@ -1604,12 +1604,32 @@ class MeshForegroundService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        // Android starts the foreground-service deadline when the service is launched.
+        // Promote immediately after validating explicit user intent, before any Keystore,
+        // SQLite, membership cleanup or passphrase work can delay this main-thread callback.
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification("Preparing local mesh…"),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification("Preparing local mesh…"))
+            }
+        } catch (error: Exception) {
+            serviceSessionState = ServiceSessionState.STOPPED
+            android.util.Log.e("MeshForegroundService", "Could not enter foreground before mesh startup", error)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         serviceSessionState = ServiceSessionState.STARTING
         val supplied = intent?.getStringExtra(EXTRA_PASSPHRASE)?.takeIf { it.isNotBlank() }
         val stored = try { secretStore.load() } catch (error: Exception) {
             if (supplied == null) {
                 serviceSessionState = ServiceSessionState.STOPPED
                 emit(error.message ?: "Unable to unlock saved group credentials")
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
@@ -1617,6 +1637,7 @@ class MeshForegroundService : Service() {
             if (!cleared) {
                 serviceSessionState = ServiceSessionState.STOPPED
                 emit("Saved credentials could not be safely reset; refusing to continue with a new group")
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
                 return START_NOT_STICKY
             }
@@ -1654,22 +1675,18 @@ class MeshForegroundService : Service() {
         } catch (error: Exception) {
             serviceSessionState = ServiceSessionState.STOPPED
             emit(error.message ?: "Unable to save group credentials")
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return START_NOT_STICKY
         }
 
         if (router == null && !passphrase.isNullOrBlank()) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, notification("Starting local mesh…"),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-            } else {
-                startForeground(NOTIFICATION_ID, notification("Starting local mesh…"))
-            }
             startMesh(passphrase)
             serviceSessionState = if (router != null) ServiceSessionState.CONNECTED else ServiceSessionState.STOPPED
         } else if (router == null) {
             emit("No saved group credentials. Open MeshNet and enter the group passphrase.")
             serviceSessionState = ServiceSessionState.STOPPED
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
             return START_NOT_STICKY
         } else {
