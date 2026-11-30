@@ -8,6 +8,15 @@
 
 ## P0 — security and messaging acceptance
 
+### NOTIF-01 — Android notification privacy boundary
+- Keep decrypted v6/v7 group-message payloads, private filenames, private recipient IDs and private-transfer errors out of Android foreground-service notifications and notification history; preserve detailed events only inside the active app UI.
+- Keep ordinary connectivity/service state readable and distinguish generic group-message alerts from generic private-file activity alerts.
+- Instrument the notification text mapping for positive/negative cases; test lock-screen visibility, notification history, wearable/companion mirroring and OEM-specific behavior on physical Android devices.
+- Decide whether a user-facing notification privacy preference is needed without weakening the safe default.
+
+**Exit evidence:** exact-head Android instrumentation passes; physical-device notification-shade/lock-screen matrix and privacy review are attached. A source helper test alone does not close this item.
+
+
 ### SEC-01 — device lifecycle and cryptographic acceptance
 - Complete the owner recovery lifecycle: recover access without claiming transfer/export of a lost Android Keystore root key; define how existing group memberships are re-established and prove it with restart, loss and replay tests.
 - Make global device revocation delivery resilient beyond peer polling: durable retry scheduling, offline-peer expiry/reconciliation and observable per-recipient ACK completion.
