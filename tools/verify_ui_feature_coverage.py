@@ -159,6 +159,10 @@ if "window.setInterval(readNativeStatus, 3000)" not in app:
     fail("Runtime status polling must use the reduced foreground interval")
 if "onRenderProcessGone" not in activity or "runtimeStatusUnavailableJson" not in activity:
     fail("Android WebView renderer recovery and safe runtime status fallback are required")
+if "if (view === webView && url == DASHBOARD_URL) dashboardRecoveryAttempts = 0" not in activity:
+    fail("A successfully loaded bundled dashboard must reset the consecutive WebView recovery budget")
+if "localWebView.loadUrl(DASHBOARD_URL)" not in activity:
+    fail("The WebView recovery target must use the single bundled-dashboard URL constant")
 if "Runtime status event snapshot failed" not in activity or "getOrElse { JSONObject(runtimeStatusUnavailableJson()) }" not in activity:
     fail("Native status publication must contain runtime-provider failures instead of crashing the host Activity")
 for settings_copy in ("App settings", "Device access and permissions", "Allow optional online integrations", "Security and experimental features", "Device data and recovery"):
