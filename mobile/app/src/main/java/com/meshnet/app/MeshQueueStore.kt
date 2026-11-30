@@ -1024,40 +1024,6 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
-    /**
-     * Used by legacy identity recovery to distinguish a first install from a device whose
-     * Keystore identity disappeared while application records remain. The outbox database
-     * file itself is created before identity loading, so only non-empty user-data tables
-     * count as evidence; an empty schema on first launch must not block enrollment.
-     */
-    @Synchronized
-    internal fun hasPersistedIdentityEvidence(): Boolean {
-        val db = readableDatabase
-        val identityBoundTables = listOf(
-            "outbox",
-            "received_ids",
-            "directed_targets",
-            "outbox_quarantine",
-            "received_ids_quarantine",
-            "delivery_snapshots",
-            "delivery_recipients",
-            "delivery_receipt_events",
-            "v7_group_outbox",
-            "v7_group_recipients",
-            "v7_group_receipt_events",
-            "global_bridge_outbox",
-            "global_bridge_seen",
-            "roadmap_blobs"
-        )
-        return identityBoundTables.any { table ->
-            val exists = db.rawQuery(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-                arrayOf(table)
-            ).use { it.moveToFirst() }
-            exists && db.rawQuery("SELECT 1 FROM $table LIMIT 1", null).use { it.moveToFirst() }
-        }
-    }
-
     private fun digest(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(it) }
