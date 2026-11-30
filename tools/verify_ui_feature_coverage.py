@@ -10,6 +10,7 @@ ACTIVITY = ROOT / "mobile/app/src/main/java/com/meshnet/app/MainActivity.kt"
 SERVICE = ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshForegroundService.kt"
 WORKSPACE = ROOT / "src/components/PhoneWorkspace.tsx"
 APP = ROOT / "src/App.tsx"
+ANDROID_TESTS = ROOT / "mobile/app/src/androidTest/java/com/meshnet/app/MainActivityLaunchTest.kt"
 
 
 def fail(message: str) -> None:
@@ -21,6 +22,7 @@ activity = ACTIVITY.read_text(encoding="utf-8")
 service = SERVICE.read_text(encoding="utf-8")
 workspace = WORKSPACE.read_text(encoding="utf-8")
 app = APP.read_text(encoding="utf-8")
+android_tests = ANDROID_TESTS.read_text(encoding="utf-8")
 
 bridge_block = re.search(r"type NativeBridge = \{(.*?)\n\};", workspace, re.S)
 if not bridge_block:
@@ -406,6 +408,17 @@ if 'aria-label="Main sections"' not in workspace or "className=\"mn-nav\"" not i
     fail("Primary navigation and the accessible More menu must both be present")
 if len(declared_tabs) != 8 or "settings" not in declared_tabs or "group" not in declared_tabs:
     fail("All eight destinations, including Settings and Group & safety, must remain available")
+if "More sections, current section " not in workspace:
+    fail("The More toggle must announce the currently selected secondary destination")
+if "aria-current={activeTab === tab.id ? 'page' : undefined}" not in workspace:
+    fail("More menu entries must expose the current destination to assistive technology")
+if 'button[aria-controls="meshnet-more-menu"]' not in android_tests or "#meshnet-more-menu" not in android_tests:
+    fail("Android Back instrumentation must open More and select Settings through the redesigned navigation")
+if 'button[aria-label^="Settings."]' in android_tests or 'getAttribute(\'aria-pressed\')' in android_tests:
+    fail("Android Back instrumentation must not depend on the removed eight-tab aria-pressed navigation")
+if 'getAttribute("aria-current")' not in android_tests or 'includes(\'Settings\')' not in android_tests:
+    fail("Android Back instrumentation must verify the accessible current-section announcement")
+
 for secondary in ("Group & safety", "Wallet", "Settings", "Activity"):
     if f"label: '{secondary}'" not in workspace:
         fail(f"The More menu is missing the {secondary} destination")
