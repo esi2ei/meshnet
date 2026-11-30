@@ -88,3 +88,9 @@ A device logcat is needed to identify the original force-close stack trace with 
 - The first status audit covered a null Activity service reference, but the normal Android path often binds the service before any group or router is initialized. The Service's own not-initialized JSON branch also needed explicit zero counters; these are now present at their actual source of truth.
 - Confirmed that `append()` already publishes the updated `NativeRuntimeStatus`. The online-integration setter therefore persists the preference and reports the event once; an extra duplicate publish was removed. The React checkbox still updates optimistically and is reconciled from that native snapshot.
 - The verifier now inspects `MeshForegroundService.groupCapabilityStatusJson()`, not just the Activity's disconnected fallback, and asserts the full zero-valued capability contract.
+
+
+### Follow-up: keep every destination visible on mobile
+
+- Replaced the horizontally scrolling eight-tab strip with a responsive 2-column phone grid, 4-column medium-screen grid and 8-column expanded-screen grid. All eight sections are visible without requiring a swipe to discover Settings or Activity.
+- The source verifier now guards the responsive navigation layout and all eight destination panels.

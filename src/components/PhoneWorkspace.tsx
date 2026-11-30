@@ -421,7 +421,7 @@ export default function PhoneWorkspace() {
         </div>
       )}
 
-      <nav aria-label="MeshNet control sections" className="flex gap-1 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-950 p-1">
+      <nav aria-label="MeshNet control sections" className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1 sm:grid-cols-4 xl:grid-cols-8">
         {[
           { id: 'home', label: 'Home', icon: Home, summary: 'Start here: check readiness, follow the setup steps and jump to common tasks.' },
           { id: 'settings', label: 'Settings', icon: Settings2, summary: 'Privacy, device permissions, security options and recovery.' },
@@ -441,7 +441,7 @@ export default function PhoneWorkspace() {
               aria-label={`${tab.label}. ${tab.summary}`}
               title={tab.summary}
               onClick={() => setActiveTab(tab.id as typeof activeTab)}
-              className={`min-w-[82px] flex-none flex min-h-14 flex-col items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold leading-tight transition ${activeTab === tab.id
+              className={`w-full flex min-h-14 flex-col items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold leading-tight transition ${activeTab === tab.id
                 ? 'bg-teal-500/15 text-teal-100 ring-1 ring-inset ring-teal-400/35'
                 : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'}`}
             >

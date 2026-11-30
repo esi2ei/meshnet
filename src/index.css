@@ -78,11 +78,6 @@ body {
   touch-action: manipulation;
 }
 
-.meshnet-control nav {
-  scrollbar-width: thin;
-  overscroll-behavior-x: contain;
-}
-
 .meshnet-control nav button {
   touch-action: manipulation;
 }

@@ -142,8 +142,8 @@ for disclosure in (
 ):
     if disclosure not in workspace:
         fail(f"Advanced feature grouping is missing: {disclosure}")
-if "flex gap-1 overflow-x-auto" not in workspace or "min-w-[82px]" not in workspace:
-    fail("Primary navigation must remain touch-scrollable with readable tab targets")
+if "grid-cols-2 gap-1" not in workspace or "sm:grid-cols-4" not in workspace or "xl:grid-cols-8" not in workspace:
+    fail("All eight primary destinations must be visible in responsive phone, tablet and expanded grids")
 if len(declared_tabs) != 8 or "settings" not in declared_tabs:
     fail("The eight primary destinations, including Settings, must be present")
 if workspace.count("runtime.e2eeInbox.map") != 1 or workspace.find("Received encrypted messages") < workspace.find("Queue encrypted message") or workspace.find("Received encrypted messages") > workspace.find("Destination-aware routing"):
