@@ -130,6 +130,56 @@ if not adaptive_icon.is_file() or "<adaptive-icon" not in adaptive_icon.read_tex
     fail("Android API 26+ adaptive launcher icon is missing or invalid")
 
 styles = (ROOT / "src/index.css").read_text(encoding="utf-8")
+
+def relative_luminance(hex_color: str) -> float:
+    channels = [int(hex_color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+    linear = [
+        channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+        for channel in channels
+    ]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast_ratio(foreground: str, background: str) -> float:
+    lighter, darker = sorted(
+        (relative_luminance(foreground), relative_luminance(background)),
+        reverse=True,
+    )
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+contrast_markers = (
+    ".meshnet-topbar .text-slate-400 { color: #596c7a !important; }",
+    ".mn-eyebrow {",
+    ".mn-more-item small { color: #596c7a;",
+    ".mn-context-label {",
+    ".mn-shortcut-copy small { color: #596c7a;",
+    ".mn-readiness-item small { color: #596c7a;",
+    ".mn-help-content {",
+    ".mn-workspace [class*=\"text-slate-500\"] { color: #596c7a !important; }",
+    ".mn-workspace textarea::placeholder { color: #596c7a !important; }",
+)
+for marker in contrast_markers:
+    if marker not in styles:
+        fail(f"Dashboard secondary text contrast token is missing: {marker}")
+
+for label, foreground, background in (
+    ("top bar secondary text", "#596c7a", "#ffffff"),
+    ("dashboard eyebrow labels", "#536b7d", "#f8fafb"),
+    ("overview labels and helper copy", "#596c7a", "#f8fafb"),
+    ("primary navigation labels", "#596c7a", "#f2f6f8"),
+    ("More-menu descriptions", "#596c7a", "#ffffff"),
+    ("section status labels", "#596c7a", "#fafcfc"),
+    ("Home shortcut descriptions", "#596c7a", "#ffffff"),
+    ("connection readiness descriptions", "#596c7a", "#f8fafb"),
+    ("help disclosure copy", "#596c7a", "#fbfcfd"),
+    ("legacy feature secondary text", "#596c7a", "#f6f9fa"),
+    ("form placeholder text", "#596c7a", "#ffffff"),
+):
+    ratio = contrast_ratio(foreground, background)
+    if ratio < 4.5:
+        fail(f"{label} contrast is below WCAG AA for normal text: {ratio:.2f}:1")
+
 if not re.search(r"\.meshnet-control\s+:is\(button, input, select, textarea\)\s*\{[^}]*min-height:\s*48px", styles, re.S):
     fail("Dashboard interactive controls must retain 48 px minimum targets")
 if not re.search(r"\.meshnet-control\s+summary\s*\{[^}]*min-height:\s*48px", styles, re.S):
