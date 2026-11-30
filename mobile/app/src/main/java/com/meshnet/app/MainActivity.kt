@@ -482,17 +482,31 @@ class MainActivity : Activity() {
         if (Looper.myLooper() == Looper.getMainLooper()) return runCatching(block).getOrNull()
         val result = AtomicReference<Any?>(null)
         val failed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val dispatchState = java.util.concurrent.atomic.AtomicInteger(0)
         val latch = CountDownLatch(1)
         runOnUiThread {
+            // State 0 is queued, 1 is executing, 2 is complete and 3 is cancelled.
+            // A timed-out caller can cancel only a callback that has not started yet.
+            if (!dispatchState.compareAndSet(0, 1)) {
+                latch.countDown()
+                return@runOnUiThread
+            }
             try {
                 result.set(block())
             } catch (_: Exception) {
                 failed.set(true)
             } finally {
+                dispatchState.set(2)
                 latch.countDown()
             }
         }
-        if (!latch.await(5, TimeUnit.SECONDS) || failed.get()) return null
+        if (!latch.await(5, TimeUnit.SECONDS)) {
+            if (dispatchState.compareAndSet(0, 3)) return null
+            // The UI operation has already begun. Wait for its actual result instead of
+            // reporting a false rejection while the privileged action is still running.
+            latch.await()
+        }
+        if (failed.get()) return null
         @Suppress("UNCHECKED_CAST")
         return result.get() as? T
     }
