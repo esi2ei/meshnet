@@ -281,6 +281,7 @@ export default function PhoneWorkspace() {
   const [activeTab, setActiveTab] = useState<'home' | 'settings' | 'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity'>('home');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuOpenRef = useRef(moreMenuOpen);
+  const moreMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const activeTabRef = useRef(activeTab);
   const navigateToTab = (tab: typeof activeTab) => {
     activeTabRef.current = tab;
@@ -367,6 +368,18 @@ export default function PhoneWorkspace() {
 
   useEffect(() => {
     moreMenuOpenRef.current = moreMenuOpen;
+  }, [moreMenuOpen]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      moreMenuOpenRef.current = false;
+      setMoreMenuOpen(false);
+      moreMenuButtonRef.current?.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
   }, [moreMenuOpen]);
 
   const refresh = () => {
@@ -490,6 +503,7 @@ export default function PhoneWorkspace() {
             );
           })}
           <button
+            ref={moreMenuButtonRef}
             type="button"
             aria-expanded={moreMenuOpen}
             aria-controls="meshnet-more-menu"
