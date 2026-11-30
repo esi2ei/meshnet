@@ -2,8 +2,8 @@
 
 **Audited:** 2026-11-30  
 **Repository:** `esi2ei/meshnet`  
-**Baseline:** `main` at `cd62d608b3773513825c032525975dd2ff79e3eb`  
-**Previous merged baseline:** PR #51, merge commit `d423e462f782fdc7d02348a1321a9c3d0f5da412`
+**Baseline:** `main` at `cd7af1ce7088353e1b613b8329796e5efd7b81a6`  
+**Previous merged baseline:** PR #54, merge commit `cd7af1ce7088353e1b613b8329796e5efd7b81a6`
 
 ## Current source and evidence
 
@@ -15,13 +15,20 @@ The roadmap workspace contains 241 registered work products and retains all 151 
 
 ## Verified and unverified boundaries
 
-PR #51 was merged. Its exact-head CI evidence includes:
+PR #51 was merged. Its historical exact-head CI evidence included:
 - Web typecheck and production build.
 - Offline infrastructure/roadmap validation.
 - Native E2EE Rust tests: 6 passed.
 - Focused Android API 36 instrumentation: 236 passed, 0 failed.
 
-The full Android instrumentation suite was not run. The v27 follow-up tests for local wallet reconciliation and device-trust cache were added after that CI evidence and must not be described as tested until exact-head validation runs.
+The unmerged Draft PR #55 (branch fix/android-crash-settings-ux-20261130) has separate, newer exact-head evidence at `d1fb89d2dd4d76229bc9e2e3c15f12a8c39a5ae3`:
+- Node 22 typecheck and production build passed.
+- Offline infrastructure and roadmap validation passed; the Python suite reported 23 tests passed.
+- Native E2EE Rust tests: 6 passed; Android native libraries built and ABI verification passed.
+- Android debug APK assembled; APK signature and checksum verification passed.
+- The full API 36 emulator instrumentation suite completed **443 tests, 0 skipped, 0 failed**.
+
+These results apply to the Draft branch, not the current main baseline, and do not close physical-device interoperability, independent security review, production-service, legal, or release gates. The 443 tests ran on an emulator; they do not prove BLE/Wi-Fi behavior or OEM lifecycle reliability on real hardware.
 
 ## Remaining acceptance work
 
