@@ -342,6 +342,77 @@ class MeshIpPacketRouterTest {
         assertEquals(1, acknowledgements.size)
     }
 
+    @Test fun receiverReplayLedgerAtCapacityFailsClosedWithoutEvictingLiveRecords() {
+        val senderId = "source_node_12345678"
+        val receiverId = "target_node_12345678"
+        val senderIp = MeshIpAddress.forNodeId(senderId)
+        val receiverIp = MeshIpAddress.forNodeId(receiverId)
+        var now = 80_000L
+        val wallNow = 3_000_000L
+        val rows = linkedMapOf<String, ByteArray>()
+        val persistence = object : EncryptedRoadmapBlobPersistence {
+            override fun read(key: String): ByteArray? = rows[key]?.copyOf()
+            override fun writeAtomically(key: String, value: ByteArray): Boolean {
+                rows[key] = value.copyOf()
+                return true
+            }
+            override fun delete(key: String): Boolean = rows.remove(key) != null
+            override fun exists(key: String): Boolean = rows.containsKey(key)
+        }
+        val receiverStore = GroupScopedEncryptedIpRetryStore(persistence)
+        val outbound = mutableListOf<String>()
+        val acknowledgements = mutableListOf<String>()
+        val delivered = mutableListOf<ByteArray>()
+        val status = mutableListOf<String>()
+        val capacity = com.meshnet.app.roadmap.IpRetryQueuePolicy.MAX_COMPLETED_PACKETS
+        val sender = MeshIpPacketRouter(
+            senderId, senderIp, { _, frame -> outbound.add(frame); true },
+            nowMillis = { now }, deliverPacket = {}
+        )
+        val receiver = MeshIpPacketRouter(
+            receiverId, receiverIp, { _, frame -> acknowledgements.add(frame); true },
+            nowMillis = { now }, onTransportStatus = { status.add(it) },
+            retryQueueStore = receiverStore, wallClockMillis = { wallNow },
+            deliverPacket = { delivered.add(it) }
+        )
+        sender.accept(receiverId, receiver.announcement())
+        receiver.accept(senderId, sender.announcement())
+
+        var firstCompletedPacketId: String? = null
+        repeat(capacity) { completedCount ->
+            outbound.clear()
+            acknowledgements.clear()
+            assertTrue(sender.send(ipv4Packet(senderIp, receiverIp, 1)))
+            val fragment = outbound.single { it.startsWith("~IP1P|") }
+            if (completedCount == 0) firstCompletedPacketId = fragment.split('|')[1]
+            receiver.accept(senderId, fragment)
+            assertEquals(completedCount + 1, delivered.size)
+            assertEquals(1, acknowledgements.size)
+            sender.accept(receiverId, acknowledgements.single())
+        }
+
+        val before = receiverStore.loadCompletedPackets(wallNow)
+        assertTrue(before is com.meshnet.app.roadmap.IpCompletedPacketsLoadResult.Loaded)
+        before as com.meshnet.app.roadmap.IpCompletedPacketsLoadResult.Loaded
+        assertEquals(capacity, before.packets.size)
+        assertTrue(before.packets.any { it.packetId == firstCompletedPacketId })
+
+        // A full replay ledger must not evict live evidence to admit another delivery.
+        outbound.clear()
+        acknowledgements.clear()
+        assertTrue(sender.send(ipv4Packet(senderIp, receiverIp, 1)))
+        val overflowFragment = outbound.single { it.startsWith("~IP1P|") }
+        receiver.accept(senderId, overflowFragment)
+        assertEquals(capacity, delivered.size)
+        assertTrue("A packet must not be ACKed without durable replay capacity", acknowledgements.isEmpty())
+        assertTrue(status.any { it.contains("replay ledger is full") })
+
+        val after = receiverStore.loadCompletedPackets(wallNow)
+        assertTrue(after is com.meshnet.app.roadmap.IpCompletedPacketsLoadResult.Loaded)
+        after as com.meshnet.app.roadmap.IpCompletedPacketsLoadResult.Loaded
+        assertEquals(before.packets, after.packets)
+    }
+
     @Test fun missingFragmentIsRetriedAndCompletedWithinBoundedAttemptWindow() {
         val senderId = "source_node_12345678"
         val receiverId = "target_node_12345678"
