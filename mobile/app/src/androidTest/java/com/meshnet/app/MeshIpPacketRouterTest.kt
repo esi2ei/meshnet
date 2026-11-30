@@ -225,15 +225,18 @@ class MeshIpPacketRouterTest {
         val outbound = mutableListOf<String>()
         val acknowledgements = mutableListOf<String>()
         val delivered = mutableListOf<ByteArray>()
+        var now = 10_000L
         var tunAcceptsPacket = false
         val sender = MeshIpPacketRouter(
             senderId, senderIp,
             { _, message -> outbound.add(message); true },
+            nowMillis = { now },
             deliverPacket = { true }
         )
         val receiver = MeshIpPacketRouter(
             receiverId, receiverIp,
             { _, message -> acknowledgements.add(message); true },
+            nowMillis = { now },
             deliverPacket = { packet ->
                 if (!tunAcceptsPacket) {
                     false
@@ -256,10 +259,14 @@ class MeshIpPacketRouterTest {
         assertTrue("A rejected TUN write must not be acknowledged", acknowledgements.isEmpty())
         assertEquals(1, sender.pendingPacketCount())
 
-        // The sender retries the same durable packet after no ACK; once the TUN writer
-        // accepts it, the receiver may persist completion and ACK exactly that delivery.
+        // With no ACK, advance to the first retry slot. The retained packet must be
+        // retransmitted; only the later successful TUN write may unlock completion/ACK.
+        now += 401L
+        assertEquals(1, sender.tick())
+        val retryTransmission = outbound.drop(firstTransmission.size)
+        assertTrue(retryTransmission.isNotEmpty())
         tunAcceptsPacket = true
-        firstTransmission.forEach { receiver.accept(senderId, it) }
+        retryTransmission.forEach { receiver.accept(senderId, it) }
         assertEquals(1, delivered.size)
         assertArrayEquals(packet, delivered.single())
         assertEquals(1, acknowledgements.size)
