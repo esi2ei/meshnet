@@ -2136,7 +2136,7 @@ class MeshForegroundService : Service() {
 
     fun setIpPacketListener(listener: ((ByteArray) -> Boolean)?) { ipPacketListener = listener }
     fun setIpDnsForwarder(forwarder: ((ByteArray) -> ByteArray?)?) { ipDnsForwarder = forwarder }
-    fun sendIpPacketResult(packet: ByteArray): MeshIpPacketSendResult =
+    internal fun sendIpPacketResult(packet: ByteArray): MeshIpPacketSendResult =
         ipPacketRouter?.sendWithResult(packet) ?: MeshIpPacketSendResult.REJECTED
 
     fun sendIpPacket(packet: ByteArray): Boolean =
