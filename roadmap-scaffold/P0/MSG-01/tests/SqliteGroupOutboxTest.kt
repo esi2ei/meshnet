@@ -144,7 +144,7 @@ class SqliteGroupOutboxTest {
         val cancelled = outbox.deliveryProgress(groupId).single()
         assertEquals(GroupDeliveryState.CANCELLED, cancelled.state)
         assertEquals(0, cancelled.deliveredRecipients)
-        assertTrue(cancelled.truthfulLabel().contains("not reported as delivered"))
+        assertTrue(cancelled.truthfulLabel().contains("no delivery receipt confirmed"))
         assertFalse(outbox.cancel(groupId, record.frame.messageId, now + 3))
     }
 
