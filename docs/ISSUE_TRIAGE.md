@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-11-30  
 **Repository:** `esi2ei/meshnet`  
-**Audited main SHA:** `9cd88a83fdbbd86cf2551a9f7a9aa0ff29451f9c`  
+**Audited main SHA:** `9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4`  
 **Purpose:** Keep the GitHub tracker aligned with verified source state. This is a triage register, not a second implementation backlog. Detailed task sequencing and exit evidence remain in [ROADMAP_BACKLOG.md](../ROADMAP_BACKLOG.md).
 
 ## Repository snapshot
@@ -11,11 +11,11 @@
 |---|---|
 | Open issues | 14 substantive issues: #17–#28, #31, #32 (plus PR #62, which GitHub also returns in the issues endpoint) |
 | Closed issues | No closed issues returned by the repository issue search |
-| Open pull requests | 1 Draft PR: [#62](https://github.com/esi2ei/meshnet/pull/62), test-only pre-dispatch CANCELLED retention regression |
-| Latest functional merges | #57 (queue migration rollback tests), #60 (Android startup/settings and lifecycle), #61 (v7 delivery evidence retention) |
-| Main CI | Run [#587](https://github.com/esi2ei/meshnet/actions/runs/46473468647) on 9cd88a8 was in progress; offline validation, Node typecheck/build and APK assembly/signature passed; API 36 instrumentation was running. |
-| Native E2EE CI | Run [#265](https://github.com/esi2ei/meshnet/actions/runs/46473468637) on 9cd88a8 completed successfully (Rust tests, Android native build and ABI checks). |
-| Last full API 36 exact-head result | PR #61 CI #581: 448 passed, 0 failed, 0 skipped |
+| Open pull requests | 1 Draft PR: [#63](https://github.com/esi2ei/meshnet/pull/63), documentation/issue-organization update |
+| Latest functional merges | #57 (queue migration rollback tests), #60 (Android startup/settings and lifecycle), #61 (v7 delivery evidence retention); #62 is a test-only merge with no runtime changes |
+| Main CI | Main #587 and native #265 passed before PR #62. Post-merge main CI [#591](https://github.com/esi2ei/meshnet/actions/runs/46476217165) and native [#268](https://github.com/esi2ei/meshnet/actions/runs/46476216997) were in progress at this update. |
+| Native E2EE CI | PR #62 native #266 passed; docs PR #63 native #267 passed. Post-merge main native #268 was running. |
+| Last full API 36 exact-head results | PR #61 CI #581: 448/448; PR #62 CI #588: 449-test suite completed with no failures/skips reported in progress output |
 | Main branch protection | Branch API says `protected=false`; detailed protection read returned 403 to the connected integration |
 
 The current source baseline is not release-ready. Emulator tests do not establish physical-device radio, OEM background, VPN, battery/performance or real multi-device behavior.
@@ -41,11 +41,11 @@ Priority follows the active roadmap, not the age or number of comments on an iss
 | P1 | [#27](https://github.com/esi2ei/meshnet/issues/27) | Android background operation, local companion and UX controls | Partial. Bundled dashboard/WebView and native settings exist; physical background/radio behavior and complete export/resource/spending UX are not accepted. | Physical Android API/OEM matrix, accurate queue/relay states, authenticated local bridge, accessibility review, resource controls and tested identity/data export-recovery. |
 | P1 | [#28](https://github.com/esi2ei/meshnet/issues/28) | Traceability, integration tests and staged delivery | Partial. Roadmap scaffold, traceability inventory and offline validation exist; they do not prove all requirements or external gates. | Keep requirement-to-source/test/evidence trace current; run exact-head required CI, clean network-isolated build and release/device acceptance; do not close on documentation alone. |
 
-## Current Draft PR review — [#62](https://github.com/esi2ei/meshnet/pull/62)
+## Merged test-only PR — [#62](https://github.com/esi2ei/meshnet/pull/62)
 
 - Scope is one Android instrumentation test only; no production Kotlin, protocol, schema or runtime changes. It exercises cancellation before the first dispatch attempt and calls retention cleanup after 91 days, asserting that the CANCELLED outbox row and recipient snapshot are removed.
 - The cancellation contract requires attempts = 0; SqliteMemberReceiptStore.recordAndAdvance accepts only OPEN or COMPLETE messages. Therefore a pre-dispatch CANCELLED record cannot have a valid receipt event. The test's zero-event assertion confirms that invariant; it does not independently prove pruning of a pre-existing receipt event. The existing fully-delivered retention test covers actual receipt-event cleanup.
-- Exact-head CI #588 was still running when inspected; offline validation, Node typecheck/build and APK build/signature had passed, while API 36 instrumentation was in progress. Native E2EE #266 completed successfully. Keep Draft until the exact-head Android instrumentation run completes successfully and the diff is reviewed again.
+- Exact-head CI #588 completed successfully: offline validator, Node 22 typecheck/build, APK build/signature/checksum and API 36 instrumentation passed; the 449-test suite reported no failures or skips in progress output. Native E2EE #266 passed. PR #62 was squash-merged as `9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4`; it changes no production code.
 ## Labels and tracker conventions
 
 - `enhancement` is applied to requirement issues #17–#28.
@@ -62,10 +62,10 @@ Priority follows the active roadmap, not the age or number of comments on an iss
 | `docs/reconcile-mainline-roadmap-20261130` | 0 ahead / 9 behind; no unique commits | Superseded snapshot. Do not merge; retain until owner-authorized cleanup. |
 | `fix/android-crash-settings-ux-20261130` | 104 ahead / 10 behind; divergent | Contains a large Android/UI/test/doc diff overlapping later mainline integration. Do not merge wholesale or cherry-pick without rebase and per-file test review. |
 | `fix/android-startup-settings-20261130` | 6 ahead / 10 behind; divergent | Small overlapping Android/UI diff. Do not merge until compared against the merged PR #60 behavior and rebased against current main. |
-| `test/group-cancelled-evidence-retention-20261130` | 1 ahead / 0 behind; Draft PR #62 | One focused instrumentation regression. Reviewed as test-only; wait for exact-head API 36 CI before merge. |
-| `docs/issue-triage-audit-20261130` | Documentation branch based on `9cd88a8`; Draft PR pending | Documentation/issue organization only; no runtime behavior change. |
+| `test/group-cancelled-evidence-retention-20261130` | PR #62 merged as `9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4` | One focused instrumentation regression; test-only change. Branch retained; no branch-delete operation exposed. |
+| `docs/issue-triage-audit-20261130` | PR #63 Draft; synced with current main `9eaf4f9` | Documentation/issue organization only; no runtime behavior change. CI #589 Android job was running; native #267 passed. |
 
-Draft PR #62 is the only open PR at the latest snapshot. Its test branch is one commit ahead of main and currently runs exact-head CI. This audit branch is a documentation-only change based on 9cd88a8; no branch has been deleted because the available connected operations do not expose a branch-delete action and the other branches may retain useful history. Main also reports `protected=false`; an administrator must verify and apply the release-required PR/check/ruleset policy.
+Draft PR #63 is the only open PR at this snapshot. PR #62 is merged. This audit branch contains only documentation/issue organization changes and is synced with main; no stale branch has been deleted because the connected integration does not expose a branch-delete action and the divergent Android branches require owner-directed cleanup. Main also reports `protected=false`; an administrator must verify and apply the release-required PR/check/ruleset policy.
 
 ## Documentation ownership
 
