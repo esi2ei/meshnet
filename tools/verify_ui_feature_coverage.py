@@ -92,6 +92,8 @@ for required_copy in (
         fail(f"Guided UI copy is missing: {required_copy}")
 if "Live mesh topology and technical diagnostics" not in app:
     fail("Technical telemetry must remain available in a clearly labeled diagnostics disclosure")
+if "if (interval === null && !document.hidden)" not in app or "if (document.hidden) stopPolling()" not in app:
+    fail("Android runtime polling must pause while the app is backgrounded")
 for disclosure in (
     "Advanced: group proposals and voting",
     "Advanced: disputes and arbitration",
