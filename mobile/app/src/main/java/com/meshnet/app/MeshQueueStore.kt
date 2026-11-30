@@ -1029,6 +1029,58 @@ class MeshQueueStore(context: Context) : SQLiteOpenHelper(
             .joinToString("") { "%02x".format(it) }
 
     companion object {
+        /**
+         * Read legacy outbox state without opening it through SQLiteOpenHelper: its default
+         * corruption handler may delete a damaged database. An unreadable existing file is
+         * retained and treated as identity evidence so a lost device key cannot be replaced.
+         */
+        @JvmStatic
+        internal fun hasPersistedIdentityEvidence(context: Context): Boolean {
+            val file = context.getDatabasePath("meshnet-outbox.db")
+            if (!file.exists() || file.length() == 0L) return false
+            val database = try {
+                SQLiteDatabase.openDatabase(
+                    file.absolutePath,
+                    null,
+                    SQLiteDatabase.OPEN_READONLY,
+                    android.database.DatabaseErrorHandler { /* Preserve damaged evidence for recovery. */ }
+                )
+            } catch (_: Exception) {
+                return true
+            }
+            return try {
+                val identityBoundTables = listOf(
+                    "outbox",
+                    "received_ids",
+                    "directed_targets",
+                    "outbox_quarantine",
+                    "received_ids_quarantine",
+                    "delivery_snapshots",
+                    "delivery_recipients",
+                    "delivery_receipt_events",
+                    "v7_group_outbox",
+                    "v7_group_recipients",
+                    "v7_group_receipt_events",
+                    "global_bridge_outbox",
+                    "global_bridge_seen",
+                    "roadmap_blobs"
+                )
+                identityBoundTables.any { table ->
+                    val exists = database.rawQuery(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                        arrayOf(table)
+                    ).use { it.moveToFirst() }
+                    exists && database.rawQuery(
+                        "SELECT 1 FROM $table LIMIT 1", null
+                    ).use { it.moveToFirst() }
+                }
+            } catch (_: Exception) {
+                true
+            } finally {
+                database.close()
+            }
+        }
+
         private const val MAX_ENTRIES = 6000
         private const val MAX_DELIVERY_SNAPSHOTS = 6000
         private const val MAX_TOTAL_DELIVERY_RECIPIENTS = 250000
