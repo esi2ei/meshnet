@@ -55,7 +55,7 @@ class MeshForegroundService : Service() {
     private var membershipSync: MeshMembershipSyncProtocol? = null
     private var localMembershipJoin: MeshMembershipEvent? = null
     private var fileTransfer: MeshFileTransfer? = null
-    private var ipPacketRouter: MeshIpPacketRouter? = null
+    @Volatile private var ipPacketRouter: MeshIpPacketRouter? = null
     private var ipAddressLeaseStore: com.meshnet.app.roadmap.AddressLeaseStore? = null
     private var ipAddressLease: com.meshnet.app.roadmap.AddressLease? = null
     @Volatile private var ipPacketListener: ((ByteArray) -> Boolean)? = null
@@ -2136,9 +2136,19 @@ class MeshForegroundService : Service() {
 
     fun setIpPacketListener(listener: ((ByteArray) -> Boolean)?) { ipPacketListener = listener }
     fun setIpDnsForwarder(forwarder: ((ByteArray) -> ByteArray?)?) { ipDnsForwarder = forwarder }
-    fun sendIpPacket(packet: ByteArray): Boolean = ipPacketRouter?.send(packet) == true
+    fun sendIpPacketResult(packet: ByteArray): MeshIpPacketSendResult =
+        ipPacketRouter?.sendWithResult(packet) ?: MeshIpPacketSendResult.REJECTED
+
+    fun sendIpPacket(packet: ByteArray): Boolean =
+        sendIpPacketResult(packet) == MeshIpPacketSendResult.ACCEPTED
+
+    fun awaitIpPacketQueueCapacity(
+        timeoutMillis: Long,
+        shouldContinue: () -> Boolean
+    ): Boolean = ipPacketRouter?.awaitPendingQueueCapacity(timeoutMillis, shouldContinue) == true
 
     fun stopIpOverlay() {
+        ipPacketRouter?.wakePendingQueueWaiters()
         ipAnnouncementHandler.removeCallbacks(ipAnnouncementTicker)
         ipAnnouncementHandler.removeCallbacks(ipPacketRetryTicker)
         val wasActive = ipPacketRouter != null || offlinePortalServer != null
