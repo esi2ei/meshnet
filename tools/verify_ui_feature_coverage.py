@@ -221,6 +221,34 @@ for rejection in (
     position = start_command.find(rejection)
     if position >= 0 and "stopForeground(STOP_FOREGROUND_REMOVE)" not in start_command[position:position + 500]:
         fail(f"Foreground startup rejection must remove its notification: {rejection}")
+passphrase_start = start_command.find("val passphrase = try")
+passphrase_end = start_command.find("return START_NOT_STICKY", passphrase_start)
+if min(passphrase_start, passphrase_end) < 0:
+    fail("Group credential transition boundaries were not found")
+group_transition = start_command[passphrase_start:passphrase_end]
+switch_start = group_transition.find("if (stored != supplied)")
+switch_backup = group_transition.find("membershipStore.allEvents()", switch_start)
+if switch_backup < 0:
+    switch_backup = group_transition.find("membershipStore.events(previousGroupId)", switch_start)
+credential_commit = group_transition.find("secretStore.save(supplied)", switch_start)
+membership_delete = min(
+    position for position in (
+        group_transition.find("membershipStore.clearGroup(previousGroupId)", switch_start),
+        group_transition.find("membershipStore.clearAll()", switch_start),
+    ) if position >= 0
+) if any(position >= 0 for position in (
+    group_transition.find("membershipStore.clearGroup(previousGroupId)", switch_start),
+    group_transition.find("membershipStore.clearAll()", switch_start),
+)) else -1
+outbox_delete = group_transition.find("outbox.clearAll()", membership_delete)
+membership_restore = group_transition.find("membershipStore.merge(membershipBackup)", outbox_delete)
+credential_restore = group_transition.find("secretStore.save(stored)", outbox_delete)
+if min(switch_start, switch_backup, credential_commit, membership_delete, outbox_delete, membership_restore, credential_restore) < 0:
+    fail("Group switching must snapshot membership, save the replacement credential first, then clear data with rollback paths")
+if not switch_backup < credential_commit < membership_delete < outbox_delete:
+    fail("Group-switch data deletion must not precede the replacement credential commit")
+if membership_restore < outbox_delete or credential_restore < outbox_delete:
+    fail("A failed group switch must restore membership and the previous credential")
 mesh_start = service.find("private fun startMesh(passphrase: String)")
 mesh_try = service.find("try {\n            // The content catalogue, blobs, pending downloads and revocation tombstones are", mesh_start)
 mesh_failure = service.find('android.util.Log.e("MeshForegroundService", "Group startup initialization failed"', mesh_try)
