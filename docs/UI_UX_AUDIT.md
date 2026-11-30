@@ -123,3 +123,9 @@ A device logcat is needed to identify the original force-close stack trace with 
 - Updated the TypeScript bridge contract to `boolean` and the wallet button to distinguish “accepted by Android; waiting for wallet authorization” from “Android did not start the transfer”. The UI no longer shows a successful wallet handoff merely because the user tapped the button.
 - Added an Android instrumentation regression for rejection while optional online integrations are disabled, and extended the offline source verifier to guard the consent check ordering, Kotlin/TypeScript return type and non-optimistic UI copy.
 - Verification boundary: this test exercises local consent rejection only; real MWA wallet approval, signing, Devnet submission and confirmation still require the external wallet/device and network.
+
+### Startup and service lifecycle follow-up
+
+- Opening the bundled dashboard now binds only to an already-running `MeshForegroundService`; it does not create the stopped foreground service as a side effect of launching the UI. The explicit user-initiated mesh-start path retains `BIND_AUTO_CREATE`.
+- Startup recovery of the offline-library catalogue keeps individually verified entries available in memory when the best-effort index rewrite fails. A targeted instrumentation regression injects that write failure.
+- Restoring pending offline-wallet chunks is guarded against a failed SharedPreferences rewrite so that a persistence error does not abort foreground-service initialization. The validated in-memory state remains available for a later retry; this failure is logged and is not reported as durable persistence success.
