@@ -3,6 +3,7 @@ package com.meshnet.app
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
 
 class MeshWifiLanTransportTest {
     @Test
@@ -20,6 +21,14 @@ class MeshWifiLanTransportTest {
         assertFalse(MeshWifiLanPolicy.shouldInitiateConnection("", "remote-node"))
         assertFalse(MeshWifiLanPolicy.shouldInitiateConnection("local-node", "remote:node"))
         assertFalse(MeshWifiLanPolicy.shouldInitiateConnection("local-node", "x".repeat(33)))
+    }
+
+    @Test
+    fun rejectsPublicAndLoopbackAddressesFromUntrustedDiscoveryRecords() {
+        assertTrue(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("192.168.43.1")))
+        assertTrue(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("169.254.1.1")))
+        assertFalse(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("8.8.8.8")))
+        assertFalse(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("127.0.0.1")))
     }
 
     @Test
