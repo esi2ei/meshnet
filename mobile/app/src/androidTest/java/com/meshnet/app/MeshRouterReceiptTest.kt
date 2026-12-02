@@ -44,6 +44,11 @@ class MeshRouterReceiptTest {
         )
         val valid = sender.createEphemeralFrame(requestPayload, destination = receiverIdentity.nodeId, ttl = 1)
         assertTrue(receiver.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", requestPayload))
+        val wrongChallenge = sender.createEphemeralFrame(
+            MeshWifiLanHandshake.REQUEST_PREFIX + "another-fresh-challenge",
+            destination = receiverIdentity.nodeId, ttl = 1
+        )
+        assertFalse(receiver.authenticateEphemeralHandshake(wrongChallenge, "LAN/192.168.43.2", requestPayload))
         val response = receiver.createEphemeralFrame(responsePayload, destination = senderIdentity.nodeId, ttl = 1)
         assertTrue(sender.authenticateEphemeralHandshake(response, "LAN/192.168.43.3", responsePayload))
         assertFalse(sender.authenticateEphemeralHandshake(response, "LAN/192.168.43.3",
