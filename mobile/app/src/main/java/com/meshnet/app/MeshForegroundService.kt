@@ -3946,7 +3946,7 @@ class MeshForegroundService : Service() {
                         groupMembershipStore?.roster(crypto.groupId).orEmpty().filter { it.memberId == frame.origin }
                     }.getOrDefault(emptyList())
                     when (rows.size) {
-                        0 -> frame.kind == MeshFrame.KIND_EPHEMERAL && (plaintext.startsWith("~GM2|") || plaintext == LAN_HANDSHAKE_PAYLOAD)
+                        0 -> frame.kind == MeshFrame.KIND_EPHEMERAL && plaintext.startsWith("~GM2|")
                         1 -> {
                             val member = rows.single()
                             val keyBound = member.publicKey == frame.deviceKey &&
@@ -3956,7 +3956,7 @@ class MeshForegroundService : Service() {
                                 // An incomplete replica may receive only membership sync pages so
                                 // anti-entropy can repair the local projection; no application data.
                                 "INCOMPLETE" -> keyBound && frame.kind == MeshFrame.KIND_EPHEMERAL &&
-                                    (plaintext.startsWith("~GM2|") || plaintext == LAN_HANDSHAKE_PAYLOAD)
+                                    plaintext.startsWith("~GM2|")
                                 else -> false
                             }
                         }
