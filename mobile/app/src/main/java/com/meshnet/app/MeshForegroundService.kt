@@ -4204,6 +4204,9 @@ class MeshForegroundService : Service() {
 
     @Synchronized
     private fun stopMesh() {
+        // A local-only hotspot owns an Android reservation independent of the mesh sockets.
+        // Release it on every normal/partial shutdown, including group switches and service stop.
+        stopLocalOnlyHotspot()
         serviceSessionState = ServiceSessionState.STOPPED
         val activeJoin = localMembershipJoin
         val membershipStore = groupMembershipStore
