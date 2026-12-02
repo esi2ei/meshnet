@@ -56,18 +56,56 @@ internal class MeshRouter(
         return sendEphemeralInternal(text, destination)
     }
 
-    private fun sendEphemeralInternal(text: String, destination: String?): Boolean {
+    /** Builds an authenticated ephemeral frame without sending it, for transport handshakes. */
+    @Synchronized
+    fun createEphemeralFrame(
+        text: String,
+        destination: String? = null,
+        ttl: Int = MeshFrame.MAX_TTL
+    ): ByteArray {
         require(text.isNotBlank()) { "Ephemeral payload cannot be empty" }
         require(text.toByteArray(Charsets.UTF_8).size <= MAX_PLAINTEXT_BYTES) {
             "Ephemeral payload is too large for one frame"
         }
+        require(ttl in 1..MeshFrame.MAX_TTL) { "Invalid ephemeral frame TTL" }
+        require(destination == null ||
+            (destination.matches(Regex("[A-Za-z0-9_-]{1,32}")) && destination != nodeId)) {
+            "Invalid ephemeral destination"
+        }
         val frame = MeshFrame(
-            origin = nodeId, ttl = MeshFrame.MAX_TTL, hops = listOf(nodeId),
+            origin = nodeId, ttl = ttl, hops = listOf(nodeId),
             nonce = "", ciphertext = "", createdAt = System.currentTimeMillis(),
             id = UUID.randomUUID().toString(), kind = MeshFrame.KIND_EPHEMERAL,
             destination = destination
         )
-        val encoded = encryptOriginFrame(frame, text).encode()
+        return encryptOriginFrame(frame, text).encode()
+    }
+
+    /**
+     * Side-effect-free preflight for the first LAN frame. Only an identity-signed,
+     * group-authorized ephemeral handshake addressed to this node may activate a socket.
+     */
+    @Synchronized
+    fun authenticateEphemeralHandshake(bytes: ByteArray, viaPeer: String?, expectedPayload: String): Boolean {
+        val frame = try { MeshFrame.decode(bytes) } catch (_: Exception) { return false }
+        if (frame.kind != MeshFrame.KIND_EPHEMERAL ||
+            frame.origin == nodeId ||
+            frame.destination != nodeId ||
+            frame.ttl != 1 ||
+            frame.hops != listOf(frame.origin)) return false
+        val plaintext = try {
+            crypto.decrypt(frame.nonce, frame.ciphertext, MeshFrame.aad(frame))
+        } catch (_: Exception) {
+            return false
+        }
+        if (plaintext != expectedPayload) return false
+        // LAN must never fall back to the unsigned legacy-frame path.
+        if (identity == null || !MeshDeviceIdentity.verify(frame, plaintext)) return false
+        return authorizeInboundFrame(frame, plaintext, viaPeer)
+    }
+
+    private fun sendEphemeralInternal(text: String, destination: String?): Boolean {
+        val encoded = createEphemeralFrame(text, destination)
         if (destination == null) return sendEphemeralFrame(encoded)
         val candidates = resolveNextHops(destination)
         if (candidates.any { sendEphemeralToPeer(encoded, it) }) return true
