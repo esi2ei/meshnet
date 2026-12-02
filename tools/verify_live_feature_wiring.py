@@ -21,6 +21,7 @@ checks = {
         "wifiLanTransport = MeshWifiLanTransport(",
         'router?.receive(payload, "LAN/$peer")',
         "wifiLanTransport?.sendToPeers(frame)",
+        "wifiLanTransport?.sendToPeer(frame, address)",
         "wifiLanTransport?.stop()",
         '"Wi-Fi LAN" -> "LAN"',
         "AuthenticatedRouteAdvertisementCodec.verify(activeMember.publicKey, route)",
@@ -46,6 +47,7 @@ checks = {
         "manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery)",
         "manager.resolveService(discovered",
         "MeshWifiLanPolicy.shouldInitiateConnection(localNodeId, remoteNodeId)",
+        "MeshWifiLanPolicy.isLocalAddress(host)",
         "MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS",
         "MeshSocketPolicy.configure(socket)",
         "input.readInt()",
@@ -54,6 +56,7 @@ checks = {
     "mobile/app/src/androidTest/java/com/meshnet/app/MeshWifiLanTransportTest.kt": [
         "onlyOneDeviceInitiatesTheSamePeerConnection",
         "doesNotConnectToItselfOrAnInvalidDiscoveryIdentity",
+        "rejectsPublicAndLoopbackAddressesFromUntrustedDiscoveryRecords",
         "acceptsTheUrlSafeNodeIdAlphabetUsedByDeviceFingerprints",
     ],
     "mobile/app/src/main/java/com/meshnet/app/MeshOfflineWalletStore.kt": [
