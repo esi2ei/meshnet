@@ -5,10 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,6 +52,13 @@ class MeshForegroundService : Service() {
     private var transport: MeshBleTransport? = null
     private var wifiTransport: MeshWifiDirectTransport? = null
     private var wifiAwareTransport: MeshWifiAwareTransport? = null
+    private var wifiLanTransport: MeshWifiLanTransport? = null
+    private var localHotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
+    private var localHotspotSsid: String? = null
+    private var localHotspotPassphrase: String? = null
+    private var localHotspotReadyListener: ((String, String) -> Unit)? = null
+    private var localHotspotStarting = false
+    private var localHotspotGeneration = 0L
     private var router: MeshRouter? = null
     private var groupMembershipStore: MeshGroupMembershipStore? = null
     private var membershipSync: MeshMembershipSyncProtocol? = null
@@ -2283,6 +2292,8 @@ class MeshForegroundService : Service() {
     }
 
     private fun handleEphemeralPayload(origin: String, plaintext: String) {
+        if (plaintext.startsWith(MeshWifiLanHandshake.REQUEST_PREFIX) ||
+            plaintext.startsWith(MeshWifiLanHandshake.RESPONSE_PREFIX)) return
         if (plaintext.startsWith("~V7C1|")) {
             // v7 packet/receipt data requires explicit local opt-in and a fresh signed capability
             // lease. POLICY records are independently authenticated against the ACTIVE roster
@@ -3164,6 +3175,7 @@ class MeshForegroundService : Service() {
                 "BLE/GATT" -> "BLE"
                 "Wi-Fi Direct" -> "P2P"
                 "Wi-Fi Aware" -> "AWARE"
+                "Wi-Fi LAN" -> "LAN"
                 else -> null
             }
             if (routeTransport != null) {
@@ -3380,6 +3392,7 @@ class MeshForegroundService : Service() {
             "BLE" -> transport?.sendToPeer(frame, address) == true
             "P2P" -> wifiTransport?.sendToPeer(frame, address) == true
             "AWARE" -> wifiAwareTransport?.sendToPeer(frame, address) == true
+            "LAN" -> wifiLanTransport?.sendToPeer(frame, address) == true
             else -> false
         }
         linkQualityRegistry.record(peer, accepted, android.os.SystemClock.elapsedRealtime() - startedAt)
@@ -3403,6 +3416,7 @@ class MeshForegroundService : Service() {
             "BLE" -> transport?.sendToPeer(frame, address) == true
             "P2P" -> wifiTransport?.sendToPeer(frame, address) == true
             "AWARE" -> wifiAwareTransport?.sendToPeer(frame, address) == true
+            "LAN" -> wifiLanTransport?.sendToPeer(frame, address) == true
             else -> false
         }
         linkQualityRegistry.record(peer, accepted, android.os.SystemClock.elapsedRealtime() - startedAt)
@@ -3421,8 +3435,9 @@ class MeshForegroundService : Service() {
         val bleSent = transport?.sendToPeers(frame, if (ingressTransport == "BLE") ingressAddress else null) == true
         val p2pSent = wifiTransport?.sendToPeers(frame, if (ingressTransport == "P2P") ingressAddress else null) == true
         val awareSent = wifiAwareTransport?.sendToPeers(frame, if (ingressTransport == "AWARE") ingressAddress else null) == true
-        val accepted = bleSent || p2pSent || awareSent || globalAccepted
-        if (durable && (bleSent || p2pSent || awareSent) && runCatching { MeshFrame.decode(frame).kind == MeshFrame.KIND_ACK }.getOrDefault(false)) {
+        val lanSent = wifiLanTransport?.sendToPeers(frame, if (ingressTransport == "LAN") ingressAddress else null) == true
+        val accepted = bleSent || p2pSent || awareSent || lanSent || globalAccepted
+        if (durable && (bleSent || p2pSent || awareSent || lanSent) && runCatching { MeshFrame.decode(frame).kind == MeshFrame.KIND_ACK }.getOrDefault(false)) {
             outbox.retireAcknowledgement(frame)
         }
         return accepted
@@ -3643,6 +3658,144 @@ class MeshForegroundService : Service() {
         wifiAwareTransport?.start() ?: throw IllegalStateException("Wi-Fi Aware is not ready")
     }
 
+    /**
+     * Starts an Android-managed local-only hotspot for nearby MeshNet devices.
+     * Android owns the radio lifecycle and credentials; the passphrase is returned only
+     * to the foreground Activity that explicitly requested it and is never logged/notified.
+     */
+    @Synchronized
+    fun startLocalOnlyHotspot(onReady: (String, String) -> Unit) {
+        check(router != null && serviceSessionState == ServiceSessionState.CONNECTED) {
+            "Start the local MeshNet session before creating a hotspot"
+        }
+        localHotspotReservation?.let {
+            val ssid = localHotspotSsid ?: throw IllegalStateException("Local hotspot SSID is unavailable")
+            val passphrase = localHotspotPassphrase ?: ""
+            onReady(ssid, passphrase)
+            return
+        }
+        if (localHotspotStarting) {
+            localHotspotReadyListener = onReady
+            emit("Local-only hotspot startup is already in progress")
+            return
+        }
+        val manager = getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            ?: throw IllegalStateException("Android Wi-Fi service is unavailable")
+        localHotspotStarting = true
+        localHotspotReadyListener = onReady
+        localHotspotGeneration += 1L
+        val generation = localHotspotGeneration
+        try {
+            manager.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
+                override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
+                    val credentials = runCatching {
+                        @Suppress("DEPRECATION")
+                        val credentials = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val config = reservation.softApConfiguration
+                            (config.ssid ?: throw IllegalStateException("Android did not return hotspot SSID")) to (config.passphrase ?: "")
+                        } else {
+                            val config = reservation.wifiConfiguration
+                                ?: throw IllegalStateException("Android did not return hotspot configuration")
+                            config.SSID.trim('"') to (config.preSharedKey ?: "")
+                        }
+                        require(MeshLocalHotspotPolicy.hasProtectedCredentials(credentials.first, credentials.second)) {
+                            "Android did not provide a WPA-protected local hotspot configuration"
+                        }
+                        credentials
+                    }.getOrElse { error ->
+                        runCatching { reservation.close() }
+                        synchronized(this@MeshForegroundService) {
+                            if (localHotspotGeneration == generation) {
+                                localHotspotStarting = false
+                                localHotspotReadyListener = null
+                            }
+                        }
+                        if (localHotspotGeneration == generation) {
+                            emit("Local-only hotspot credentials could not be read: ${error.message}")
+                        }
+                        return
+                    }
+                    val callback = synchronized(this@MeshForegroundService) {
+                        if (localHotspotGeneration != generation ||
+                            router == null || serviceSessionState != ServiceSessionState.CONNECTED) {
+                            runCatching { reservation.close() }
+                            if (localHotspotGeneration == generation) {
+                                localHotspotStarting = false
+                                localHotspotReadyListener = null
+                            }
+                            null
+                        } else {
+                            localHotspotReservation = reservation
+                            localHotspotSsid = credentials.first
+                            localHotspotPassphrase = credentials.second
+                            localHotspotStarting = false
+                            localHotspotReadyListener.also { localHotspotReadyListener = null }
+                        }
+                    }
+                    if (callback == null) return
+                    emit("Android local-only hotspot is ready; this network has no Internet uplink")
+                    runCatching { callback(credentials.first, credentials.second) }
+                        .onFailure { error ->
+                            emit("Hotspot is running, but credentials could not be shown in the app: ${error.message}")
+                        }
+                }
+
+                override fun onStopped() {
+                    val current = synchronized(this@MeshForegroundService) {
+                        if (localHotspotGeneration != generation) false else {
+                            localHotspotReservation = null
+                            localHotspotSsid = null
+                            localHotspotPassphrase = null
+                            localHotspotStarting = false
+                            localHotspotReadyListener = null
+                            true
+                        }
+                    }
+                    if (current) emit("Android local-only hotspot stopped by the system or user")
+                }
+
+                override fun onFailed(reason: Int) {
+                    val current = synchronized(this@MeshForegroundService) {
+                        if (localHotspotGeneration != generation) false else {
+                            localHotspotStarting = false
+                            localHotspotReadyListener = null
+                            true
+                        }
+                    }
+                    if (!current) return
+                    val detail = when (reason) {
+                        ERROR_NO_CHANNEL -> "no compatible Wi-Fi channel"
+                        ERROR_INCOMPATIBLE_MODE -> "Wi-Fi is in an incompatible operating mode"
+                        ERROR_TETHERING_DISALLOWED -> "Android or device policy disallows local tethering"
+                        else -> "Android could not create the local Wi-Fi network (code $reason)"
+                    }
+                    emit("Local-only hotspot unavailable: $detail")
+                }
+            }, Handler(Looper.getMainLooper()))
+        } catch (error: Exception) {
+            if (localHotspotGeneration == generation) {
+                localHotspotStarting = false
+                localHotspotReadyListener = null
+            }
+            throw error
+        }
+    }
+
+    @Synchronized
+    fun stopLocalOnlyHotspot() {
+        val reservation = localHotspotReservation
+        val wasStarting = localHotspotStarting
+        localHotspotGeneration += 1L
+        localHotspotReservation = null
+        localHotspotSsid = null
+        localHotspotPassphrase = null
+        localHotspotReadyListener = null
+        localHotspotStarting = false
+        runCatching { reservation?.close() }
+            .onFailure { emit("Android local-only hotspot could not be released: ${it.message}") }
+        if (reservation != null || wasStarting) emit("MeshNet local-only hotspot stop requested")
+    }
+
     private fun startMesh(passphrase: String) {
         capabilityInventoryUpdatedAt = 0L
         capabilityInventoryJson = "{}"
@@ -3772,8 +3925,9 @@ class MeshForegroundService : Service() {
                         val bleAccepted = transport?.sendToPeers(frame) == true
                         val wifiAccepted = wifiTransport?.sendToPeers(frame) == true
                         val awareAccepted = wifiAwareTransport?.sendToPeers(frame) == true
-                        if (bleAccepted || wifiAccepted || awareAccepted) outbox.retireAcknowledgement(frame)
-                        bleAccepted || wifiAccepted || awareAccepted || globalAccepted || outbox.containsFrame(frame)
+                        val lanAccepted = wifiLanTransport?.sendToPeers(frame) == true
+                        if (bleAccepted || wifiAccepted || awareAccepted || lanAccepted) outbox.retireAcknowledgement(frame)
+                        bleAccepted || wifiAccepted || awareAccepted || lanAccepted || globalAccepted || outbox.containsFrame(frame)
                     }
                 },
                 onMessage = ::emit,
@@ -3799,7 +3953,10 @@ class MeshForegroundService : Service() {
                             val keyBound = member.publicKey == frame.deviceKey &&
                                 MeshDeviceIdentity.verifyPublicKeyBinding(member.publicKey, frame.origin)
                             when (member.status) {
-                                "ACTIVE" -> keyBound
+                                "ACTIVE" -> if (plaintext.startsWith(MeshWifiLanHandshake.REQUEST_PREFIX) ||
+                                    plaintext.startsWith(MeshWifiLanHandshake.RESPONSE_PREFIX)) {
+                                    MeshWifiLanPolicy.mayAdmitLanHandshake(member.status, keyBound)
+                                } else keyBound
                                 // An incomplete replica may receive only membership sync pages so
                                 // anti-entropy can repair the local projection; no application data.
                                 "INCOMPLETE" -> keyBound && frame.kind == MeshFrame.KIND_EPHEMERAL &&
@@ -3823,7 +3980,8 @@ class MeshForegroundService : Service() {
                     val bleSent = transport?.sendToPeers(frame) == true
                     val p2pSent = wifiTransport?.sendToPeers(frame) == true
                     val awareSent = wifiAwareTransport?.sendToPeers(frame) == true
-                    bleSent || p2pSent || awareSent
+                    val lanSent = wifiLanTransport?.sendToPeers(frame) == true
+                    bleSent || p2pSent || awareSent || lanSent
                 },
                 onEphemeralPayload = { origin, plaintext ->
                     if (membershipSync?.accept(origin, plaintext) != true) {
@@ -3935,6 +4093,24 @@ class MeshForegroundService : Service() {
                 )
                 runCatching { wifiAwareTransport?.start() }
                     .onFailure { emit("Wi-Fi Aware unavailable; other transports remain active: ${it.message}") }
+                wifiLanTransport = MeshWifiLanTransport(
+                    this,
+                    nodeId,
+                    { remoteNodeId, payload ->
+                        router?.createEphemeralFrame(payload, destination = remoteNodeId, ttl = MeshFrame.MAX_TTL)
+                    },
+                    { peer, frame, expectedPayload ->
+                        router?.authenticateEphemeralHandshake(frame, "LAN/$peer", expectedPayload) == true
+                    },
+                    { peer, payload -> router?.receive(payload, "LAN/$peer") == true },
+                    { state ->
+                        emit(state)
+                        handleTransportState(state)
+                    },
+                    { address, connected -> recordPeerConnection("Wi-Fi LAN", address, connected) }
+                )
+                runCatching { wifiLanTransport?.start() }
+                    .onFailure { emit("Wi-Fi LAN/hotspot transport unavailable; BLE and peer-to-peer Wi-Fi remain active: ${it.message}") }
                 if (transport == null) startWifiDirectFallback("BLE could not initialize")
                 emit("Mesh service started · BLE ${if (transport != null) "initialized" else "unavailable"} · Node $nodeId; local Wi-Fi fallback is available when supported")
                 localMembershipJoin?.let { membershipSync?.publish(it) }
@@ -4003,7 +4179,8 @@ class MeshForegroundService : Service() {
             val bleAccepted = transport?.sendToPeers(frame) == true
             val wifiAccepted = wifiTransport?.sendToPeers(frame) == true
             val awareAccepted = wifiAwareTransport?.sendToPeers(frame) == true
-            if (!bleAccepted && !wifiAccepted && !awareAccepted) return
+            val lanAccepted = wifiLanTransport?.sendToPeers(frame) == true
+            if (!bleAccepted && !wifiAccepted && !awareAccepted && !lanAccepted) return
             outbox.noteReplay(frame)
             outbox.retireAcknowledgement(frame)
             replayIndex++
@@ -4044,6 +4221,9 @@ class MeshForegroundService : Service() {
 
     @Synchronized
     private fun stopMesh() {
+        // A local-only hotspot owns an Android reservation independent of the mesh sockets.
+        // Release it on every normal/partial shutdown, including group switches and service stop.
+        stopLocalOnlyHotspot()
         serviceSessionState = ServiceSessionState.STOPPED
         val activeJoin = localMembershipJoin
         val membershipStore = groupMembershipStore
@@ -4069,6 +4249,7 @@ class MeshForegroundService : Service() {
         capabilityInventoryUpdatedAt = 0L
         capabilityInventoryJson = "{}"
         stopIpOverlay()
+        stopLocalOnlyHotspot()
         // A group switch must not retain a lease-store adapter backed by the previous
         // group's encrypted blob database.
         ipAddressLeaseStore = null
@@ -4093,6 +4274,8 @@ class MeshForegroundService : Service() {
         wifiTransport = null
         wifiAwareTransport?.stop()
         wifiAwareTransport = null
+        wifiLanTransport?.stop()
+        wifiLanTransport = null
         peerRegistry.clear()
         routeRegistry.clear()
         authenticatedRouteControl = null

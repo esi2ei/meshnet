@@ -2,15 +2,34 @@
 
 ## What "offline" means in the current build
 
-MeshNet is an offline-first, device-to-device application. Its Android data plane can use BLE/GATT, Wi-Fi Direct and Wi-Fi Aware to carry MeshNet frames between nearby devices. The router supports bounded multi-hop forwarding, destination-aware delivery, receipts and a durable message outbox. The application also has local file and voice features.
+MeshNet is an offline-first, device-to-device application. Its Android data plane can use BLE/GATT, Wi-Fi Direct, Wi-Fi Aware and Wi-Fi LAN/hotspot transport to carry MeshNet frames between nearby devices. The LAN path also covers Ethernet or USB-tethered local networks when Android exposes local service discovery. The router supports bounded multi-hop forwarding, destination-aware delivery, receipts and a durable message outbox. The application also has local file and voice features.
 
 MeshNet now includes an **opt-in local IPv4 intranet** in addition to its application-frame transports. The Android app uses VpnService/TUN, deterministic per-device addresses in 100.64.0.0/10, bounded IPv4 fragmentation/reassembly over signed ephemeral MeshNet frames, a local DNS resolver for node-fingerprint mesh names, and a small HTTP portal that exposes only files explicitly published to the offline library.
 
 This is still **not public Internet access**. The VPN captures only 100.64.0.0/10; ordinary Internet traffic is not redirected through the mesh. When no node has an upstream connection, public Internet hosts remain unreachable. Gateway election, NAT/uplink sharing, IPv6, and a general-purpose service directory remain out of scope.
 
+
+### Hotspot and ordinary local-network connections
+
+The Android service now starts a Wi-Fi LAN transport alongside the existing radio transports. It advertises a bounded TCP listener using Android Network Service Discovery (DNS-SD/mDNS), discovers other MeshNet devices on the same local network, and sends the same authenticated MeshNet frames through the existing router.
+
+- From the Network screen, a user can explicitly start an Android-managed **local-only hotspot** using `WifiManager.startLocalOnlyHotspot`; Android returns the SSID and credentials to a foreground dialog, and MeshNet releases its reservation when the user stops it or leaves the mesh.
+- This app-managed local-only hotspot has **no Internet uplink**. It is intended only to connect nearby devices for MeshNet traffic. The user can instead enable the ordinary portable hotspot in Android Settings when Internet tethering is also desired.
+- Other phones join either hotspot, and MeshNet's NSD/TCP transport attempts local discovery automatically. The same LAN path can operate on a shared Wi-Fi access point and on Ethernet/USB-tethered LANs when Android exposes the interface to NSD/multicast.
+- The LAN transport holds Android's Wi-Fi multicast lock while NSD discovery is active, then releases it on shutdown. This supports mDNS reception on older Android builds that do not manage multicast reception for foreground apps.
+- The current Android target is API 36. Android 17 (API 37) requires `ACCESS_LOCAL_NETWORK` for apps targeting 37 or higher; that permission is intentionally not requested while MeshNet targets 36. Treat the target-SDK upgrade as a separate permission and UX migration, not a free build-number change.
+- Hotspot startup remains an explicit user action. The app does not silently turn on carrier tethering or persist hotspot credentials; the local-only credentials are displayed only in the foreground dialog and are not written to notifications or logs. Android requires the declared Wi-Fi state and nearby-device permissions, and it may reject local-hotspot startup when an incompatible tethering mode is already active.
+- Discovery TXT records are untrusted hints only. Peer authorization, message signatures and encryption remain enforced by the existing MeshNet frame/router path.
+- A TCP connection is initially pending, not an active peer. The accepting endpoint first sends an unpredictable 128-bit TCP challenge. The initiator returns an identity-signed, encrypted ephemeral `~LANH1|nonce` frame targeted to the accepting node with the protocol-standard TTL and exact target; the accepting endpoint returns its own signed `~LANR1|nonce` response. Both exact nonce-bound frames must pass destination, signature, decryption, current group authorization and `MeshRouter.receive` checks before either socket enters the active peer registry. The protocol-standard TTL preserves the MeshFrame decoder invariant `ttl + hops.size == MAX_TTL + 1`; the exact destination makes it terminal, so the direct LAN handshake is not relayed to other mesh peers.
+- LAN handshake admission requires an already-projected ACTIVE member whose enrolled public key matches the signed device identity. A device with no roster entry or an INCOMPLETE membership projection cannot become an active LAN peer; it must complete membership anti-entropy over an already-established supported transport first. Existing `~GM2|` membership anti-entropy controls remain restricted to the bootstrap path; application data is never accepted through that exception.
+- Active and pending sockets share one eight-slot resource limit. The first-frame handshake times out after 10 seconds, and pending sockets are closed on mesh shutdown. Invalid, unsigned, replayed, misdirected or unauthorized first frames never become active peer links.
+- Some hotspot implementations block client-to-client traffic or multicast discovery. In those cases NSD discovery can fail even though devices show the same Wi-Fi name; manual IP connection is not implemented yet.
+- This is source-level transport integration, not physical-device acceptance. Android vendor, hotspot, AP-isolation, Ethernet/USB, battery and multi-hop tests are still required.
+
+
 ## Implemented foundation
 
-- BLE/GATT and Android Wi-Fi Direct / Wi-Fi Aware transports.
+- BLE/GATT, Android Wi-Fi Direct / Wi-Fi Aware, and NSD/TCP Wi-Fi LAN transports for shared Wi-Fi, phone hotspots and compatible wired LANs.
 - Versioned, authenticated MeshNet frames with TTL and route metadata.
 - Bounded reverse-route learning and peer-targeted delivery.
 - Durable outbox and message receipts.

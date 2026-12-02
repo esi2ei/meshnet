@@ -1146,6 +1146,27 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun startLocalOnlyHotspot() {
+            runOnUiThread {
+                runWifiAction {
+                    meshService?.startLocalOnlyHotspot { ssid, passphrase ->
+                        runOnUiThread { showLocalHotspotCredentials(ssid, passphrase) }
+                    } ?: throw IllegalStateException("Connect to the running MeshNet service first")
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun stopLocalOnlyHotspot() {
+            runOnUiThread {
+                runWifiAction {
+                    meshService?.stopLocalOnlyHotspot()
+                        ?: throw IllegalStateException("Connect to the running MeshNet service first")
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun openAndroidAppSettings() {
             runOnUiThread {
                 runCatching {
@@ -1992,8 +2013,35 @@ class MainActivity : Activity() {
 
     private fun runWifiAction(action: () -> Unit) {
         try { action() } catch (error: Exception) {
-            toast(error.message ?: "Wi-Fi Direct action failed")
+            toast(error.message ?: "Local network action failed")
         }
+    }
+
+    private fun showLocalHotspotCredentials(ssid: String, passphrase: String) {
+        if (isFinishing || isDestroyed || ssid.isBlank()) return
+        val credentials = TextView(this).apply {
+            text = buildString {
+                append("Network name (SSID)\n")
+                append(ssid)
+                append("\n\n")
+                append("Password\n")
+                append(if (passphrase.isBlank()) "No password was supplied by Android" else passphrase)
+                append("\n\n")
+                append("This local-only hotspot does not provide Internet access. Connect trusted nearby devices to this Wi-Fi network; MeshNet discovery will run automatically.")
+            }
+            textSize = 15f
+            setTextIsSelectable(true)
+            setPadding(24, 20, 24, 12)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("MeshNet local hotspot is ready")
+            .setView(credentials)
+            .setPositiveButton("Done", null)
+            .setNeutralButton("Wi-Fi settings") { _, _ ->
+                runCatching { startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)) }
+                    .onFailure { toast(it.message ?: "Could not open Wi-Fi settings") }
+            }
+            .show()
     }
 
     private fun append(line: String) {

@@ -1,6 +1,7 @@
 package com.meshnet.app
 
 import android.content.Context
+import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +9,95 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MeshRouterReceiptTest {
+    @Test
+    fun lanHandshakeRequiresSignedTargetedEphemeralFrameAndAuthorizedMembership() {
+        val passphrase = "a sufficiently long group passphrase"
+        val senderIdentity = MeshDeviceIdentity.generateEphemeral()
+        val receiverIdentity = MeshDeviceIdentity.generateEphemeral()
+        val nonce = Base64.encodeToString(ByteArray(16) { it.toByte() }, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        val requestPayload = MeshWifiLanHandshake.REQUEST_PREFIX + nonce
+        val responsePayload = MeshWifiLanHandshake.RESPONSE_PREFIX + nonce
+        val senderSeen = mutableSetOf<String>()
+        val receiverSeen = mutableSetOf<String>()
+        val authorizeHandshake: (MeshFrame, String, String?) -> Boolean = { frame, plaintext, ingress ->
+            frame.origin == senderIdentity.nodeId &&
+                plaintext == requestPayload && ingress == "LAN/192.168.43.2"
+        }
+        val sender = MeshRouter(
+            nodeId = senderIdentity.nodeId,
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { true },
+            onMessage = {},
+            hasReceived = { it in senderSeen },
+            markReceived = { id, _ -> !senderSeen.add(id) },
+            acknowledge = { _, _ -> 0 },
+            identity = senderIdentity
+        )
+        val receiver = MeshRouter(
+            nodeId = receiverIdentity.nodeId,
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { true },
+            onMessage = {},
+            hasReceived = { it in receiverSeen },
+            markReceived = { id, _ -> !receiverSeen.add(id) },
+            acknowledge = { _, _ -> 0 },
+            identity = receiverIdentity,
+            authorizeInboundFrame = authorizeHandshake
+        )
+        val valid = sender.createEphemeralFrame(requestPayload, destination = receiverIdentity.nodeId, ttl = MeshFrame.MAX_TTL)
+        val decodedHandshake = MeshFrame.decode(valid)
+        assertEquals("handshake frame kind", MeshFrame.KIND_EPHEMERAL, decodedHandshake.kind)
+        assertEquals("handshake destination", receiverIdentity.nodeId, decodedHandshake.destination)
+        assertEquals("handshake TTL follows frame route invariant", MeshFrame.MAX_TTL, decodedHandshake.ttl)
+        assertEquals("handshake route", listOf(senderIdentity.nodeId), decodedHandshake.hops)
+        val decryptedHandshake = MeshCrypto(passphrase.toCharArray()).decrypt(
+            decodedHandshake.nonce, decodedHandshake.ciphertext, MeshFrame.aad(decodedHandshake)
+        )
+        assertEquals("handshake plaintext/AAD", requestPayload, decryptedHandshake)
+        assertTrue("handshake origin signature", MeshDeviceIdentity.verify(decodedHandshake, requestPayload))
+        assertTrue("handshake roster authorization",
+            authorizeHandshake(decodedHandshake, decryptedHandshake, "LAN/192.168.43.2"))
+        assertTrue("router handshake preflight",
+            receiver.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", requestPayload))
+        val wrongChallenge = sender.createEphemeralFrame(
+            MeshWifiLanHandshake.REQUEST_PREFIX + "another-fresh-challenge",
+            destination = receiverIdentity.nodeId, ttl = MeshFrame.MAX_TTL
+        )
+        assertFalse(receiver.authenticateEphemeralHandshake(wrongChallenge, "LAN/192.168.43.2", requestPayload))
+        val response = receiver.createEphemeralFrame(responsePayload, destination = senderIdentity.nodeId, ttl = MeshFrame.MAX_TTL)
+        assertTrue(sender.authenticateEphemeralHandshake(response, "LAN/192.168.43.3", responsePayload))
+        assertFalse(sender.authenticateEphemeralHandshake(response, "LAN/192.168.43.3",
+            MeshWifiLanHandshake.RESPONSE_PREFIX + "different-session-challenge"))
+
+        val wrongDestination = sender.createEphemeralFrame(requestPayload, destination = "other_receiver", ttl = MeshFrame.MAX_TTL)
+        assertFalse(receiver.authenticateEphemeralHandshake(wrongDestination, "LAN/192.168.43.2", requestPayload))
+
+        val unsignedSender = MeshRouter(
+            nodeId = senderIdentity.nodeId,
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { true },
+            onMessage = {},
+            hasReceived = { false },
+            markReceived = { _, _ -> false },
+            acknowledge = { _, _ -> 0 }
+        )
+        val unsigned = unsignedSender.createEphemeralFrame(requestPayload, destination = receiverIdentity.nodeId, ttl = MeshFrame.MAX_TTL)
+        assertFalse(receiver.authenticateEphemeralHandshake(unsigned, "LAN/192.168.43.2", requestPayload))
+
+        val nonMember = MeshRouter(
+            nodeId = receiverIdentity.nodeId,
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { true },
+            onMessage = {},
+            hasReceived = { false },
+            markReceived = { _, _ -> false },
+            acknowledge = { _, _ -> 0 },
+            identity = receiverIdentity,
+            authorizeInboundFrame = { _, _, _ -> false }
+        )
+        assertFalse(nonMember.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", requestPayload))
+    }
+
     @Test
     fun applicationPayloadHandlerReceivesRawAuthenticatedPlaintext() {
         val passphrase = "a sufficiently long group passphrase"
@@ -644,7 +734,7 @@ class MeshRouterReceiptTest {
         )
         val forged = forgedBase.copy(nonce = nonce, ciphertext = ciphertext)
         val deliveredBefore = events.count { it.contains("signed mesh origin") }
-        destination.receive(forged.encode(), "radio/malicious-member")
+        assertFalse(destination.receive(forged.encode(), "radio/malicious-member"))
         assertEquals(deliveredBefore, events.count { it.contains("signed mesh origin") })
         assertTrue(events.any { it.contains("device identity signature") })
     }
