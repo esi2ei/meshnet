@@ -436,7 +436,7 @@ html, body {
 
 .mn-primary-action, .mn-secondary-action {
   display: inline-flex;
-  min-height: 46px;
+  min-height: 48px;
   align-items: center;
   justify-content: center;
   gap: 8px;
