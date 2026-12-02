@@ -2629,6 +2629,48 @@ class MeshForegroundService : Service() {
             .put("visibility", item.visibility).put("ownerId", item.ownerId ?: org.json.JSONObject.NULL)) }
     }
 
+    /**
+     * Exports only the signed JOIN/LEAVE event history for the currently active group.
+     * Device private keys, group credentials, messages, sync cursors and authorization are excluded.
+     */
+    @Synchronized
+    fun exportGroupMembershipBackup(passphrase: CharArray): ByteArray {
+        try {
+            val groupId = localMembershipJoin?.groupId
+                ?: throw IllegalStateException("Join the target group before exporting its membership history")
+            val store = groupMembershipStore
+                ?: throw IllegalStateException("Group membership storage is unavailable")
+            return store.exportGroupBackup(groupId, passphrase)
+        } finally {
+            passphrase.fill('\u0000')
+        }
+    }
+
+    /**
+     * Restores signed history into the already active matching group. This does not restore
+     * device identity, group credentials or membership authority for the current installation.
+     */
+    @Synchronized
+    fun restoreGroupMembershipBackup(encryptedBundle: ByteArray, passphrase: CharArray): Int {
+        try {
+            val groupId = localMembershipJoin?.groupId
+                ?: throw IllegalStateException("Join the target group before restoring its membership history")
+            val store = groupMembershipStore
+                ?: throw IllegalStateException("Group membership storage is unavailable")
+            val inserted = store.restoreGroupBackup(groupId, encryptedBundle, passphrase)
+            emit(
+                if (inserted > 0) {
+                    "Restored $inserted verified signed membership-history event(s); this device's identity and group authorization were not changed"
+                } else {
+                    "Membership-history backup is already present; no records were added"
+                }
+            )
+            return inserted
+        } finally {
+            passphrase.fill('\u0000')
+        }
+    }
+
     /** Creates an encrypted, signed public identity proof. Private Keystore key material is never exported. */
     @Synchronized
     fun exportPublicDeviceIdentity(passphrase: CharArray): ByteArray {

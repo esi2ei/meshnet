@@ -12,6 +12,8 @@ import org.junit.Test
 
 class MeshGroupMembershipStoreTest {
     private lateinit var store: MeshGroupMembershipStore
+    private var restoredStore: MeshGroupMembershipStore? = null
+    private val restoredDatabase = "meshnet-membership-restore-test.db"
     private val group = "a".repeat(64)
 
     @Before
@@ -24,8 +26,10 @@ class MeshGroupMembershipStoreTest {
     @After
     fun tearDown() {
         store.close()
-        ApplicationProvider.getApplicationContext<Context>()
-            .deleteDatabase("meshnet-group-membership.db")
+        restoredStore?.close()
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase("meshnet-group-membership.db")
+        context.deleteDatabase(restoredDatabase)
     }
 
     @Test
@@ -189,6 +193,84 @@ class MeshGroupMembershipStoreTest {
         assertEquals("LEFT", store.roster(group).single().status)
         assertEquals(1, store.events(otherGroup).size)
         assertEquals(3, store.allEvents().size)
+    }
+
+    @Test
+    fun encryptedGroupBackupRestoresOnlyVerifiedHistoryAndIsIdempotent() {
+        val identity = MeshDeviceIdentity.generateEphemeral()
+        val join = MeshMembershipEvent.create(identity, group, 1, MeshMembershipEvent.JOIN)
+        val leave = MeshMembershipEvent.create(identity, group, 2, MeshMembershipEvent.LEAVE)
+        assertTrue(store.append(join))
+        assertTrue(store.append(leave))
+
+        val backup = store.exportGroupBackup(group, "meshnet history backup phrase".toCharArray())
+        assertTrue(backup.copyOfRange(0, 8).contentEquals("MNETMEM1".toByteArray(Charsets.US_ASCII)))
+        assertFalse(String(backup, Charsets.UTF_8).contains(group))
+        assertFalse(String(backup, Charsets.UTF_8).contains(join.signature))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        restoredStore = MeshGroupMembershipStore(context, restoredDatabase)
+        val target = requireNotNull(restoredStore)
+        assertEquals(2, target.restoreGroupBackup(group, backup, "meshnet history backup phrase".toCharArray()))
+        assertEquals(listOf(join.encode(), leave.encode()), target.events(group).map { it.encode() })
+        assertEquals("LEFT", target.roster(group).single().status)
+        assertEquals(0, target.restoreGroupBackup(group, backup, "meshnet history backup phrase".toCharArray()))
+        assertEquals(2, target.events(group).size)
+    }
+
+    @Test
+    fun membershipBackupRejectsWrongPassphraseTamperingAndForeignGroupWithoutWrites() {
+        val identity = MeshDeviceIdentity.generateEphemeral()
+        val event = MeshMembershipEvent.create(identity, group, 1, MeshMembershipEvent.JOIN)
+        assertTrue(store.append(event))
+        val backup = store.exportGroupBackup(group, "meshnet history backup phrase".toCharArray())
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        restoredStore = MeshGroupMembershipStore(context, restoredDatabase)
+        val target = requireNotNull(restoredStore)
+        assertFalse(runCatching {
+            target.restoreGroupBackup(group, backup, "a completely wrong passphrase".toCharArray())
+        }.isSuccess)
+        assertTrue(target.events(group).isEmpty())
+
+        val tampered = backup.copyOf().also { it[it.lastIndex] = (it.last().toInt() xor 1).toByte() }
+        assertFalse(runCatching {
+            target.restoreGroupBackup(group, tampered, "meshnet history backup phrase".toCharArray())
+        }.isSuccess)
+        assertTrue(target.events(group).isEmpty())
+
+        assertFalse(runCatching {
+            target.restoreGroupBackup("b".repeat(64), backup, "meshnet history backup phrase".toCharArray())
+        }.isSuccess)
+        assertTrue(target.events("b".repeat(64)).isEmpty())
+    }
+
+    @Test
+    fun membershipBackupConflictDoesNotPartiallyRestoreOtherEvents() {
+        val firstIdentity = MeshDeviceIdentity.generateEphemeral()
+        val secondIdentity = MeshDeviceIdentity.generateEphemeral()
+        val first = MeshMembershipEvent.create(firstIdentity, group, 1, MeshMembershipEvent.JOIN)
+        val second = MeshMembershipEvent.create(secondIdentity, group, 1, MeshMembershipEvent.JOIN)
+        assertTrue(store.append(first))
+        assertTrue(store.append(second))
+        val backup = store.exportGroupBackup(group, "meshnet history backup phrase".toCharArray())
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        restoredStore = MeshGroupMembershipStore(context, restoredDatabase)
+        val target = requireNotNull(restoredStore)
+        val unsignedConflict = second.copy(type = MeshMembershipEvent.LEAVE, signature = "")
+        val conflict = unsignedConflict.copy(
+            signature = secondIdentity.signDetached(
+                "meshnet.group.membership.v1",
+                unsignedConflict.canonicalPayload()
+            )
+        )
+        assertTrue(target.append(conflict))
+        val before = target.events(group).map { it.encode() }
+        assertFalse(runCatching {
+            target.restoreGroupBackup(group, backup, "meshnet history backup phrase".toCharArray())
+        }.isSuccess)
+        assertEquals(before, target.events(group).map { it.encode() })
     }
 
     @Test

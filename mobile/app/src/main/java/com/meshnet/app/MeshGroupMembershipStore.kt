@@ -330,48 +330,53 @@ internal class MeshGroupMembershipStore(
         } finally { db.endTransaction() }
     }
 
+    private fun insertEventInTransaction(db: SQLiteDatabase, event: MeshMembershipEvent): Boolean {
+        require(event.verify()) { "Invalid membership event signature or identity binding" }
+        val encoded = event.encode()
+        val existing = db.rawQuery(
+            "SELECT encoded FROM membership_events WHERE group_id = ? AND event_id = ?",
+            arrayOf(event.groupId, event.eventId)
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        if (existing != null) {
+            require(existing == encoded) { "Membership event ID equivocation detected" }
+            return false
+        }
+        val count = db.rawQuery(
+            "SELECT COUNT(*) FROM membership_events WHERE group_id = ?",
+            arrayOf(event.groupId)
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else MAX_EVENTS_PER_GROUP }
+        val totalCount = db.rawQuery("SELECT COUNT(*) FROM membership_events", null).use {
+            if (it.moveToFirst()) it.getInt(0) else MAX_TOTAL_EVENTS
+        }
+        require(count < MAX_EVENTS_PER_GROUP && totalCount < MAX_TOTAL_EVENTS) {
+            "Membership log is full; export or reconcile before accepting more events"
+        }
+        db.insertOrThrow(
+            "membership_events", null,
+            ContentValues().apply {
+                put("group_id", event.groupId)
+                put("event_id", event.eventId)
+                put("member_id", event.memberId)
+                put("public_key", event.publicKey)
+                put("counter", event.counter)
+                put("event_type", event.type)
+                put("created_at", event.createdAt)
+                put("signature", event.signature)
+                put("encoded", encoded)
+            }
+        )
+        return true
+    }
+
     /** Returns true for a new event and false for an exact idempotent retry. */
     @Synchronized
     fun append(event: MeshMembershipEvent): Boolean {
-        require(event.verify()) { "Invalid membership event signature or identity binding" }
         val db = writableDatabase
         db.beginTransaction()
         try {
-            val existing = db.rawQuery(
-                "SELECT encoded FROM membership_events WHERE group_id = ? AND event_id = ?",
-                arrayOf(event.groupId, event.eventId)
-            ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-            if (existing != null) {
-                require(existing == event.encode()) { "Membership event ID equivocation detected" }
-                db.setTransactionSuccessful()
-                return false
-            }
-            val count = db.rawQuery(
-                "SELECT COUNT(*) FROM membership_events WHERE group_id = ?",
-                arrayOf(event.groupId)
-            ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else MAX_EVENTS_PER_GROUP }
-            val totalCount = db.rawQuery("SELECT COUNT(*) FROM membership_events", null).use {
-                if (it.moveToFirst()) it.getInt(0) else MAX_TOTAL_EVENTS
-            }
-            require(count < MAX_EVENTS_PER_GROUP && totalCount < MAX_TOTAL_EVENTS) {
-                "Membership log is full; export or reconcile before accepting more events"
-            }
-            db.insertOrThrow(
-                "membership_events", null,
-                ContentValues().apply {
-                    put("group_id", event.groupId)
-                    put("event_id", event.eventId)
-                    put("member_id", event.memberId)
-                    put("public_key", event.publicKey)
-                    put("counter", event.counter)
-                    put("event_type", event.type)
-                    put("created_at", event.createdAt)
-                    put("signature", event.signature)
-                    put("encoded", event.encode())
-                }
-            )
+            val inserted = insertEventInTransaction(db, event)
             db.setTransactionSuccessful()
-            return true
+            return inserted
         } finally {
             db.endTransaction()
         }
@@ -418,6 +423,54 @@ internal class MeshGroupMembershipStore(
                 }
             }
         }
+
+    /**
+     * Creates a portable, passphrase-encrypted snapshot of one group's signed JOIN/LEAVE history.
+     * Device keys, group credentials, message data, sync cursors and authorization are excluded.
+     */
+    @Synchronized
+    fun exportGroupBackup(groupId: String, passphrase: CharArray): ByteArray =
+        MeshGroupMembershipBackupCodec.export(groupId, events(groupId), passphrase)
+
+    /**
+     * Restores only verified history for the currently selected group. All inserts share one
+     * SQLite transaction; a conflict, capacity error or process-level failure leaves no partial
+     * restore. Repeating the same import is safe and inserts zero additional rows.
+     */
+    @Synchronized
+    fun restoreGroupBackup(groupId: String, encryptedBundle: ByteArray, passphrase: CharArray): Int {
+        require(groupId.matches(Regex("[a-f0-9]{64}"))) { "Invalid current group ID" }
+        val imported = MeshGroupMembershipBackupCodec.import(groupId, encryptedBundle, passphrase)
+        val current = events(groupId).associateBy { it.eventId }
+        imported.forEach { event ->
+            val existing = current[event.eventId]
+            require(existing == null || existing.encode() == event.encode()) {
+                "Membership backup conflicts with an existing event ID"
+            }
+        }
+        val additions = imported.count { it.eventId !in current }
+        require(current.size + additions <= MAX_EVENTS_PER_GROUP) {
+            "Restored membership history exceeds this group's event limit"
+        }
+        val totalCount = allEvents().size
+        require(totalCount + additions <= MAX_TOTAL_EVENTS) {
+            "Restored membership history exceeds the local event limit"
+        }
+        if (additions == 0) return 0
+
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            var inserted = 0
+            imported.forEach { event ->
+                if (insertEventInTransaction(db, event)) inserted++
+            }
+            db.setTransactionSuccessful()
+            return inserted
+        } finally {
+            db.endTransaction()
+        }
+    }
 
     /** Stable keyset page over the append-only SQLite rowid sequence. */
     @Synchronized
