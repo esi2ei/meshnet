@@ -483,6 +483,8 @@ if "moreMenuOpenRef.current" not in workspace or "setMoreMenuOpen(false)" not in
     fail("Android system Back must dismiss the open More menu before navigating away")
 if "activeTabRef.current !== 'home'" not in workspace:
     fail("System Back must return secondary destinations to the Home tab")
+if "onClick={() => setActiveTab(" in workspace:
+    fail("All in-app destination changes must use navigateToTab to keep Back state and focus restoration synchronized")
 if "const moreMenuButtonRef = useRef<HTMLButtonElement | null>(null);" not in workspace:
     fail("The More navigation control must have a focus-return target")
 if "const nextOpen = !moreMenuOpenRef.current;" not in workspace or "moreMenuOpenRef.current = nextOpen;" not in workspace:
