@@ -248,8 +248,10 @@ for method, commit in (("fun publish(", "temp.renameTo(dest)"), ("fun completeDo
     assertions += 1
 
 backend = contents["infra/control-plane/server.py"]
-if '"NO_RECIPIENTS"' not in backend or '"complete": bool(recipients) and pending == 0' not in backend:
-    raise SystemExit("FAIL: empty revocation recipient snapshots must not be reported as ACK-complete")
+if ('"required_recipients_json"' not in backend or
+        'required_recipients = json.loads(event["required_recipients_json"])' not in backend or
+        '"complete": bool(required_recipients) and pending == 0' not in backend):
+    raise SystemExit("FAIL: revocation status must use the immutable recipient snapshot and fail closed on missing delivery rows")
 if "'NO_RECIPIENTS'" not in bridge or "no peer ACK was expected" not in bridge:
     raise SystemExit("FAIL: dashboard must distinguish revocations with no required peer recipients")
 
