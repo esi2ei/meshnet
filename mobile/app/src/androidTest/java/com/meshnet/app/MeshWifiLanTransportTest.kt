@@ -37,4 +37,12 @@ class MeshWifiLanTransportTest {
         assertFalse(MeshWifiLanPolicy.isValidNodeId("node id"))
         assertFalse(MeshWifiLanPolicy.isValidNodeId("node/other"))
     }
+
+    @Test
+    fun boundsConcurrentOutboundConnectionAttempts() {
+        assertTrue(MeshWifiLanPolicy.canStartConnectionAttempt(true, 0))
+        assertTrue(MeshWifiLanPolicy.canStartConnectionAttempt(true, 7))
+        assertFalse(MeshWifiLanPolicy.canStartConnectionAttempt(true, 8))
+        assertFalse(MeshWifiLanPolicy.canStartConnectionAttempt(false, 0))
+    }
 }
