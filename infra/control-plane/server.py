@@ -1635,7 +1635,7 @@ class Handler(BaseHTTPRequestHandler):
         """Return the owner's recent revocation events and per-device ACK evidence."""
         with self.db.session() as conn:
             events = self.db.fetchall(conn,
-                "SELECT event_id,target_device_id,key_fingerprint,generation,created_at "
+                "SELECT event_id,target_device_id,key_fingerprint,generation,created_at,required_recipients_json "
                 "FROM device_revocation_events WHERE owner_device_id=? "
                 "ORDER BY created_at DESC,event_id DESC LIMIT 100",
                 (actor,))
@@ -1649,30 +1649,41 @@ class Handler(BaseHTTPRequestHandler):
                 "ORDER BY event_id,recipient_device_id",
                 tuple(event_ids))
 
-        by_event = {event_id: [] for event_id in event_ids}
+        by_event = {event_id: {} for event_id in event_ids}
         for row in deliveries:
-            acknowledged_at = row["acknowledged_at"]
-            by_event[row["event_id"]].append({
-                "deviceId": row["recipient_device_id"],
-                "status": "ACKNOWLEDGED" if acknowledged_at is not None else "PENDING",
-                "acknowledged": acknowledged_at is not None,
-                "acknowledgedAt": int(acknowledged_at) if acknowledged_at is not None else None,
-            })
+            by_event[row["event_id"]][row["recipient_device_id"]] = row["acknowledged_at"]
 
         result = []
         for event in events:
-            recipients = by_event[event["event_id"]]
+            # The immutable, owner-signed recipient snapshot is authoritative. A missing
+            # delivery row must remain unacknowledged rather than becoming NO_RECIPIENTS.
+            required_recipients = json.loads(event["required_recipients_json"])
+            if (not isinstance(required_recipients, list) or
+                    any(not isinstance(device_id, str) for device_id in required_recipients) or
+                    len(set(required_recipients)) != len(required_recipients)):
+                raise RuntimeError("Stored device-revocation recipient snapshot is invalid")
+            delivery_rows = by_event[event["event_id"]]
+            recipients = []
+            for device_id in required_recipients:
+                acknowledged_at = delivery_rows.get(device_id)
+                acknowledged = acknowledged_at is not None
+                recipients.append({
+                    "deviceId": device_id,
+                    "status": "ACKNOWLEDGED" if acknowledged else "PENDING",
+                    "acknowledged": acknowledged,
+                    "acknowledgedAt": int(acknowledged_at) if acknowledged else None,
+                })
             acknowledged = sum(1 for recipient in recipients if recipient["acknowledged"])
-            pending = len(recipients) - acknowledged
+            pending = len(required_recipients) - acknowledged
             result.append({
                 "eventId": event["event_id"],
                 "deviceId": event["target_device_id"],
                 "fingerprint": event["key_fingerprint"],
                 "generation": int(event["generation"]),
                 "createdAt": int(event["created_at"]),
-                "state": "NO_RECIPIENTS" if not recipients else ("COMPLETE" if pending == 0 else "PENDING"),
-                "complete": bool(recipients) and pending == 0,
-                "requiredRecipientCount": len(recipients),
+                "state": "NO_RECIPIENTS" if not required_recipients else ("COMPLETE" if pending == 0 else "PENDING"),
+                "complete": bool(required_recipients) and pending == 0,
+                "requiredRecipientCount": len(required_recipients),
                 "acknowledgedCount": acknowledged,
                 "pendingCount": pending,
                 "recipients": recipients,
