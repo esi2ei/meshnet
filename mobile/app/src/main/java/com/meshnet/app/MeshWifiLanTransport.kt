@@ -34,7 +34,7 @@ class MeshWifiLanTransport(
     private val sockets = ConcurrentHashMap<String, Socket>()
     private val connecting = ConcurrentHashMap.newKeySet<String>()
     private val resolving = ConcurrentHashMap.newKeySet<String>()
-    private val serviceName = "MeshNet-\${localNodeId.take(12)}"
+    private val serviceName = "MeshNet-${localNodeId.take(12)}"
 
     @Volatile private var server: ServerSocket? = null
     @Volatile private var acceptThread: Thread? = null
@@ -147,7 +147,7 @@ class MeshWifiLanTransport(
             })
         } catch (error: Exception) {
             resolving.remove(discovered.serviceName)
-            if (running.get()) onState("Wi-Fi LAN peer resolution failed: \${error.message}")
+            if (running.get()) onState("Wi-Fi LAN peer resolution failed: ${error.message}")
         }
     }
 
@@ -162,9 +162,9 @@ class MeshWifiLanTransport(
                 startReader(socket)
             }
         } catch (error: IOException) {
-            if (running.get()) onState("Wi-Fi LAN listener stopped: \${error.message}")
+            if (running.get()) onState("Wi-Fi LAN listener stopped: ${error.message}")
         } catch (error: Exception) {
-            if (running.get()) onState("Wi-Fi LAN listener failed: \${error.message}")
+            if (running.get()) onState("Wi-Fi LAN listener failed: ${error.message}")
         }
     }
 
@@ -202,7 +202,7 @@ class MeshWifiLanTransport(
                     }
                 }
                 if (running.get()) {
-                    onState("Wi-Fi LAN connection failed: \${lastError?.message ?: "peer unavailable"}")
+                    onState("Wi-Fi LAN connection failed: ${lastError?.message ?: "peer unavailable"}")
                 }
             } finally {
                 connecting.remove(remoteNodeId)
@@ -258,7 +258,7 @@ class MeshWifiLanTransport(
                     onPayload(address, frame)
                 }
             } catch (error: Exception) {
-                if (running.get()) onState("Wi-Fi LAN peer stream ended: \${error.message}")
+                if (running.get()) onState("Wi-Fi LAN peer stream ended: ${error.message}")
             } finally {
                 closeConnection(address, socket)
             }
