@@ -28,6 +28,7 @@ checks = {
         "reservation.softApConfiguration",
         "MeshLocalHotspotPolicy.hasProtectedCredentials(credentials.first, credentials.second)",
         "fun stopLocalOnlyHotspot()",
+        "private fun stopMesh() {\n        // A local-only hotspot owns an Android reservation independent of the mesh sockets.\n        // Release it on every normal/partial shutdown, including group switches and service stop.\n        stopLocalOnlyHotspot()",
         '"Wi-Fi LAN" -> "LAN"',
         "AuthenticatedRouteAdvertisementCodec.verify(activeMember.publicKey, route)",
         "authenticatedRouteControl?.accept(route, nodeId)",
