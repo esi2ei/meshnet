@@ -3686,6 +3686,10 @@ class MeshForegroundService : Service() {
                             val config = reservation.wifiConfiguration
                                 ?: throw IllegalStateException("Android did not return hotspot configuration")
                             config.SSID.trim('"') to (config.preSharedKey ?: "")
+                        }.also { (ssid, passphrase) ->
+                            require(MeshLocalHotspotPolicy.hasProtectedCredentials(ssid, passphrase)) {
+                                "Android did not provide a WPA-protected local hotspot configuration"
+                            }
                         }
                     }.getOrElse { error ->
                         runCatching { reservation.close() }
