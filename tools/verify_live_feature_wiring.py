@@ -26,6 +26,7 @@ checks = {
         "fun startLocalOnlyHotspot(onReady: (String, String) -> Unit)",
         "manager.startLocalOnlyHotspot(",
         "reservation.softApConfiguration",
+        "MeshLocalHotspotPolicy.hasProtectedCredentials(credentials.first, credentials.second)",
         "fun stopLocalOnlyHotspot()",
         '"Wi-Fi LAN" -> "LAN"',
         "AuthenticatedRouteAdvertisementCodec.verify(activeMember.publicKey, route)",
@@ -46,6 +47,15 @@ checks = {
     "mobile/app/src/main/AndroidManifest.xml": [
         'android:name="android.permission.CHANGE_WIFI_STATE"',
         'android:name="android.permission.NEARBY_WIFI_DEVICES"',
+    ],
+    "mobile/app/src/main/java/com/meshnet/app/MeshLocalHotspotPolicy.kt": [
+        "internal object MeshLocalHotspotPolicy",
+        "ssid.isNotBlank() && passphrase.length in 8..63",
+    ],
+    "mobile/app/src/androidTest/java/com/meshnet/app/MeshLocalHotspotPolicyTest.kt": [
+        "acceptsOnlyNamedWpaProtectedHotspots",
+        'assertFalse(MeshLocalHotspotPolicy.hasProtectedCredentials("MeshNet-Local", ""))',
+        'assertFalse(MeshLocalHotspotPolicy.hasProtectedCredentials("MeshNet-Local", "1234567"))',
     ],
     "mobile/app/src/main/java/com/meshnet/app/MeshWifiLanTransport.kt": [
         "class MeshWifiLanTransport(",
