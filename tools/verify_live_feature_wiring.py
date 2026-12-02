@@ -96,6 +96,8 @@ checks = {
         "var pendingReserved = false",
         "if (!reservePendingSocket(socket))",
         "startReader(socket, remoteNodeId, responsePayload, pendingReserved = true)",
+        "val requestPayload = MeshWifiLanHandshake.REQUEST_PREFIX + nonceToken",
+        "val responsePayload = MeshWifiLanHandshake.RESPONSE_PREFIX + nonceToken",
         "private const val HANDSHAKE_NONCE_BYTES = 16",
         "SecureRandom().nextBytes(nonce)",
         "challengeInput.readFully(nonce)",
@@ -129,6 +131,7 @@ checks = {
     ],
     "mobile/app/src/androidTest/java/com/meshnet/app/MeshRouterReceiptTest.kt": [
         "lanHandshakeRequiresSignedTargetedEphemeralFrameAndAuthorizedMembership",
+        "val wrongChallenge = sender.createEphemeralFrame(",
         "val response = receiver.createEphemeralFrame(responsePayload, destination = senderIdentity.nodeId, ttl = 1)",
         'assertFalse(nonMember.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", handshake))',
     ],
