@@ -700,6 +700,12 @@ class MainActivity : Activity() {
         }.getOrElse { JSONObject().put("ok", false).put("reason", it.message ?: "revocation_ack_failed").toString() }
 
         @JavascriptInterface
+        fun ownedDeviceRevocations(): String = runCatching {
+            meshService?.ownedDeviceRevocationsJson()?.toString()
+                ?: throw IllegalStateException("Mesh service is not connected")
+        }.getOrElse { JSONObject().put("available", false).put("events", JSONArray()).put("reason", it.message ?: "owned_revocation_status_failed").toString() }
+
+        @JavascriptInterface
         fun createSignedRelayOffer(maxBytes: Long, legalPolicyVersion: String): String = requireNativeConfirmation(
             "Publish relay service offer",
             "Authorize this device to offer up to " + maxBytes + " bytes under policy " + legalPolicyVersion + " for one hour?"

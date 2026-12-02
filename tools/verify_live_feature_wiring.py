@@ -310,4 +310,23 @@ for method, commit in (("fun publish(", "temp.renameTo(dest)"), ("fun completeDo
         raise SystemExit(f"FAIL: storage quota is not enforced before commit in {method}")
     assertions += 1
 
+backend = contents["infra/control-plane/server.py"]
+if ('"required_recipients_json"' not in backend or
+        'required_recipients = json.loads(event["required_recipients_json"])' not in backend or
+        '"complete": bool(required_recipients) and pending == 0' not in backend):
+    raise SystemExit("FAIL: revocation status must use the immutable recipient snapshot and fail closed on missing delivery rows")
+if "'NO_RECIPIENTS'" not in bridge or "no peer ACK was expected" not in bridge:
+    raise SystemExit("FAIL: dashboard must distinguish revocations with no required peer recipients")
+
+control_client = (ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshControlPlaneClient.kt").read_text(encoding="utf-8")
+for relative, content, token in (
+    ("MeshControlPlaneClient.kt", control_client, "fun ownedDeviceRevocations()"),
+    ("MeshForegroundService.kt", service, "fun ownedDeviceRevocationsJson()"),
+    ("MainActivity.kt", activity, "fun ownedDeviceRevocations(): String"),
+    ("PhoneWorkspace.tsx", bridge, "Refresh global revocation status"),
+):
+    if token not in content:
+        raise SystemExit(f"FAIL: owner-visible revocation ACK status is not wired in {relative}")
+    assertions += 1
+
 print(f"PASS: {assertions} live-feature source wiring assertions across {len(checks)} files")

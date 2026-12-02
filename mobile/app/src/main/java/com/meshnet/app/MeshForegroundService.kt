@@ -412,6 +412,12 @@ class MeshForegroundService : Service() {
         return client.acknowledgeDeviceRevocation(eventId)
     }
 
+    /** Returns owner-visible per-recipient ACK evidence; absence of an ACK is not proof of offline state. */
+    fun ownedDeviceRevocationsJson(): JSONObject {
+        val (_, client) = activeSignedGroupControlPlane()
+        return client.ownedDeviceRevocations()
+    }
+
     fun createSignedRelayOffer(maxBytes: Long, legalPolicyVersion: String): JSONObject {
         require(maxBytes in 1L..1_000_000_000_000L &&
             legalPolicyVersion.matches(Regex("[A-Za-z0-9._-]{1,64}"))) { "Invalid relay offer terms" }
