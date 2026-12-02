@@ -134,7 +134,7 @@ checks = {
         "lanHandshakeRequiresSignedTargetedEphemeralFrameAndAuthorizedMembership",
         "val wrongChallenge = sender.createEphemeralFrame(",
         "val response = receiver.createEphemeralFrame(responsePayload, destination = senderIdentity.nodeId, ttl = MeshFrame.MAX_TTL)",
-        'assertFalse(nonMember.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", handshake))',
+        'assertFalse(nonMember.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", requestPayload))',
     ],
     "mobile/app/src/androidTest/java/com/meshnet/app/MeshWifiLanTransportTest.kt": [
         "onlyOneDeviceInitiatesTheSamePeerConnection",
