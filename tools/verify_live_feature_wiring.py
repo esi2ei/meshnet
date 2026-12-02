@@ -78,6 +78,10 @@ checks = {
         "output.write(handshake)",
         "if (!authenticateHandshake(address, frame))",
         "if (!registerSocket(socket))",
+        "if (outboundNodeId == null)",
+        "val response = createHandshakeFrame(remoteNodeId)",
+        "writeFrame(socket, response)",
+        "private fun writeFrame(socket: Socket, frame: ByteArray)",
         "pendingSockets.toList().forEach",
         "class MeshWifiLanTransport(",
         "Android NSD (DNS-SD/mDNS)",
@@ -104,6 +108,7 @@ checks = {
     ],
     "mobile/app/src/androidTest/java/com/meshnet/app/MeshRouterReceiptTest.kt": [
         "lanHandshakeRequiresSignedTargetedEphemeralFrameAndAuthorizedMembership",
+        "val response = receiver.createEphemeralFrame(handshake, destination = senderIdentity.nodeId, ttl = 1)",
         'assertFalse(nonMember.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", handshake))',
     ],
     "mobile/app/src/androidTest/java/com/meshnet/app/MeshWifiLanTransportTest.kt": [
