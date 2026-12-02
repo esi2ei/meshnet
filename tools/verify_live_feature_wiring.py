@@ -46,6 +46,7 @@ checks = {
         "manager.registerService(advertisedService, NsdManager.PROTOCOL_DNS_SD, registration)",
         "manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery)",
         "manager.resolveService(discovered",
+        "remoteAddress == null || !MeshWifiLanPolicy.isLocalAddress(remoteAddress)",
         "MeshWifiLanPolicy.shouldInitiateConnection(localNodeId, remoteNodeId)",
         "MeshWifiLanPolicy.isLocalAddress(host)",
         "MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS",
