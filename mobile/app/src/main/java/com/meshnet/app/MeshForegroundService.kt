@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
@@ -3669,7 +3670,7 @@ class MeshForegroundService : Service() {
             emit("Local-only hotspot startup is already in progress")
             return
         }
-        val manager = getSystemService(WIFI_SERVICE) as? WifiManager
+        val manager = getSystemService(Context.WIFI_SERVICE) as? WifiManager
             ?: throw IllegalStateException("Android Wi-Fi service is unavailable")
         localHotspotStarting = true
         localHotspotReadyListener = onReady
