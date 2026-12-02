@@ -704,6 +704,21 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
         self.assertTrue(status["complete"])
         self.assertEqual((status["requiredRecipientCount"],status["acknowledgedCount"],status["pendingCount"]),(2,2,0))
         self.assertTrue(all(row["status"]=="ACKNOWLEDGED" and row["acknowledgedAt"] > 0 for row in status["recipients"]))
+
+        # A missing delivery row cannot erase a recipient from the signed snapshot
+        # or make a revocation appear complete.
+        with api.DB.session(write=True) as conn:
+            api.DB.execute(conn,
+                "DELETE FROM device_revocation_deliveries WHERE event_id=? AND recipient_device_id=?",
+                (event_id,peer.device))
+        incomplete=owner.request("GET","/v1/devices/revocations/owned")["events"][0]
+        self.assertEqual(incomplete["state"],"PENDING")
+        self.assertFalse(incomplete["complete"])
+        self.assertEqual((incomplete["requiredRecipientCount"],incomplete["acknowledgedCount"],incomplete["pendingCount"]),(2,1,1))
+        missing=next(row for row in incomplete["recipients"] if row["deviceId"]==peer.device)
+        self.assertEqual(missing["status"],"PENDING")
+        self.assertIsNone(missing["acknowledgedAt"])
+
         with api.DB.session() as conn:
             row=api.DB.fetchone(conn,"SELECT state FROM devices WHERE device_id=?",(linked.device,))
         self.assertEqual(row["state"],"REVOKED")
