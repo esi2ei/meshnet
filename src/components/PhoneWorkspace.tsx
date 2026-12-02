@@ -183,6 +183,8 @@ type NativeBridge = {
   discoverWifiDirect: () => void;
   connectWifiDirect: (address: string) => void;
   resumeWifiAware: () => void;
+  startLocalOnlyHotspot: () => void;
+  stopLocalOnlyHotspot: () => void;
   connectWallet: () => void;
   disconnectWallet: () => void;
   sendSolanaDevnetTransfer: (recipientAddress: string, amountSol: string) => boolean;
@@ -1587,7 +1589,10 @@ export default function PhoneWorkspace() {
           <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.resumeWifiAware()}>Use Wi-Fi Aware</button>
           <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.discoverWifiDirect()}>Discover Wi-Fi Direct</button>
           <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.createWifiDirectGroup()}>Create Wi-Fi Direct group</button>
+          <button className={primaryClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.startLocalOnlyHotspot()}>Start local-only hotspot</button>
+          <button className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.stopLocalOnlyHotspot()}>Stop local-only hotspot</button>
         </div>
+        <p className="text-xs leading-relaxed text-slate-400">A local-only hotspot lets nearby devices join this mesh without a router. It has no Internet access; Android shows the Wi-Fi name and password after startup.</p>
         <label className="block text-xs text-slate-400" htmlFor="wifi-peer-address">Wi-Fi Direct peer address</label>
         <div className="flex gap-2">
           <input id="wifi-peer-address" value={wifiAddress} onChange={(event) => setWifiAddress(event.target.value)}
