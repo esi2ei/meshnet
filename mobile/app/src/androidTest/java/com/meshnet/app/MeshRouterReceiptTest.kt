@@ -1,6 +1,7 @@
 package com.meshnet.app
 
 import android.content.Context
+import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,7 +14,7 @@ class MeshRouterReceiptTest {
         val passphrase = "a sufficiently long group passphrase"
         val senderIdentity = MeshDeviceIdentity.generateEphemeral()
         val receiverIdentity = MeshDeviceIdentity.generateEphemeral()
-        val nonce = "fresh-session-challenge-128"
+        val nonce = Base64.encodeToString(ByteArray(16) { it.toByte() }, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
         val requestPayload = MeshWifiLanHandshake.REQUEST_PREFIX + nonce
         val responsePayload = MeshWifiLanHandshake.RESPONSE_PREFIX + nonce
         val senderSeen = mutableSetOf<String>()
