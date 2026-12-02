@@ -461,6 +461,10 @@ class MeshWifiLanTransport(
 }
 
 internal object MeshWifiLanPolicy {
+    /** LAN sockets require an ACTIVE member whose enrolled key matches the signed frame. */
+    fun mayAdmitLanHandshake(memberStatus: String?, keyBound: Boolean): Boolean =
+        memberStatus == "ACTIVE" && keyBound
+
     fun canStartConnectionAttempt(running: Boolean, pendingAttempts: Int): Boolean =
         running && pendingAttempts in 0 until MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS
 
