@@ -13,9 +13,10 @@ This is still **not public Internet access**. The VPN captures only 100.64.0.0/1
 
 The Android service now starts a Wi-Fi LAN transport alongside the existing radio transports. It advertises a bounded TCP listener using Android Network Service Discovery (DNS-SD/mDNS), discovers other MeshNet devices on the same local network, and sends the same authenticated MeshNet frames through the existing router.
 
-- A phone can enable its portable hotspot in Android Settings; other phones join that hotspot and MeshNet attempts local discovery automatically.
-- The same path can operate on a shared Wi-Fi access point and on Ethernet/USB-tethered LANs when Android exposes the interface to NSD/multicast.
-- Hotspot activation and credentials remain under the user's control in Android Settings. MeshNet does not silently enable tethering or read/share the hotspot password.
+- From the Network screen, a user can explicitly start an Android-managed **local-only hotspot** using `WifiManager.startLocalOnlyHotspot`; Android returns the SSID and credentials to a foreground dialog, and MeshNet releases its reservation when the user stops it or leaves the mesh.
+- This app-managed local-only hotspot has **no Internet uplink**. It is intended only to connect nearby devices for MeshNet traffic. The user can instead enable the ordinary portable hotspot in Android Settings when Internet tethering is also desired.
+- Other phones join either hotspot, and MeshNet's NSD/TCP transport attempts local discovery automatically. The same LAN path can operate on a shared Wi-Fi access point and on Ethernet/USB-tethered LANs when Android exposes the interface to NSD/multicast.
+- Hotspot startup remains an explicit user action. The app does not silently turn on carrier tethering or persist hotspot credentials; the local-only credentials are displayed only in the foreground dialog and are not written to notifications or logs. Android requires the declared Wi-Fi state and nearby-device permissions, and it may reject local-hotspot startup when an incompatible tethering mode is already active.
 - Discovery TXT records are untrusted hints only. Peer authorization, message signatures and encryption remain enforced by the existing MeshNet frame/router path.
 - Some hotspot implementations block client-to-client traffic or multicast discovery. In those cases NSD discovery can fail even though devices show the same Wi-Fi name; manual IP connection is not implemented yet.
 - This is source-level transport integration, not physical-device acceptance. Android vendor, hotspot, AP-isolation, Ethernet/USB, battery and multi-hop tests are still required.
