@@ -1,0 +1,345 @@
+package com.meshnet.app
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Local-network transport for infrastructure Wi-Fi, phone hotspots and wired LANs.
+ *
+ * The service advertises a bounded TCP listener with Android NSD (DNS-SD/mDNS).
+ * MeshNet frames remain authenticated/encrypted by the existing MeshRouter; discovery
+ * metadata is only a connection hint and never grants peer authorization.
+ */
+class MeshWifiLanTransport(
+    context: Context,
+    private val localNodeId: String,
+    private val onPayload: (String, ByteArray) -> Unit,
+    private val onState: (String) -> Unit,
+    private val onPeerConnection: (String, Boolean) -> Unit
+) {
+    private val app = context.applicationContext
+    private val nsdManager = app.getSystemService(Context.NSD_SERVICE) as? NsdManager
+    private val running = AtomicBoolean(false)
+    private val sockets = ConcurrentHashMap<String, Socket>()
+    private val connecting = ConcurrentHashMap.newKeySet<String>()
+    private val resolving = ConcurrentHashMap.newKeySet<String>()
+    private val serviceName = "MeshNet-\${localNodeId.take(12)}"
+
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var acceptThread: Thread? = null
+    @Volatile private var registrationListener: NsdManager.RegistrationListener? = null
+    @Volatile private var discoveryListener: NsdManager.DiscoveryListener? = null
+
+    fun start() {
+        if (!running.compareAndSet(false, true)) return
+        require(MeshWifiLanPolicy.isValidNodeId(localNodeId)) {
+            "A valid local MeshNet device identity is required for LAN discovery"
+        }
+        val manager = nsdManager
+        if (manager == null) {
+            running.set(false)
+            onState("Wi-Fi LAN/hotspot discovery is unavailable on this Android device")
+            return
+        }
+
+        try {
+            val listener = ServerSocket(0)
+            server = listener
+            acceptThread = Thread({ acceptLoop(listener) }, "meshnet-wifi-lan-accept").apply {
+                isDaemon = true
+                start()
+            }
+
+            val advertisedService = NsdServiceInfo().apply {
+                serviceName = this@MeshWifiLanTransport.serviceName
+                serviceType = SERVICE_TYPE
+                port = listener.localPort
+                setAttribute(NODE_ATTRIBUTE, localNodeId)
+            }
+            val registration = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                    if (running.get()) onState("Wi-Fi LAN/hotspot service advertised")
+                }
+
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    if (running.get()) onState("Wi-Fi LAN service advertisement failed: $errorCode")
+                }
+
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
+
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    if (running.get()) onState("Wi-Fi LAN service unregistration failed: $errorCode")
+                }
+            }
+            registrationListener = registration
+            manager.registerService(advertisedService, NsdManager.PROTOCOL_DNS_SD, registration)
+
+            val discovery = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(serviceType: String) {
+                    if (running.get()) onState("Wi-Fi LAN/hotspot discovery active")
+                }
+
+                override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                    if (!running.get() ||
+                        serviceInfo.serviceType.trimEnd('.') != SERVICE_TYPE.trimEnd('.') ||
+                        serviceInfo.serviceName == serviceName ||
+                        !resolving.add(serviceInfo.serviceName)) return
+                    resolvePeer(manager, serviceInfo)
+                }
+
+                override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                    resolving.remove(serviceInfo.serviceName)
+                }
+
+                override fun onDiscoveryStopped(serviceType: String) = Unit
+
+                override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                    if (running.get()) onState("Wi-Fi LAN discovery failed: $errorCode")
+                    runCatching { manager.stopServiceDiscovery(this) }
+                }
+
+                override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                    if (running.get()) onState("Wi-Fi LAN discovery could not stop: $errorCode")
+                }
+            }
+            discoveryListener = discovery
+            manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery)
+            onState("Wi-Fi LAN transport ready; same-Wi-Fi and hotspot peers can be discovered")
+        } catch (error: Exception) {
+            stop()
+            throw error
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolvePeer(manager: NsdManager, discovered: NsdServiceInfo) {
+        try {
+            manager.resolveService(discovered, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                    resolving.remove(serviceInfo.serviceName)
+                    if (running.get()) onState("Wi-Fi LAN peer resolution failed: $errorCode")
+                }
+
+                override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                    resolving.remove(serviceInfo.serviceName)
+                    if (!running.get()) return
+                    val remoteNodeId = serviceInfo.attributes[NODE_ATTRIBUTE]
+                        ?.toString(Charsets.UTF_8)
+                        ?.takeIf { MeshWifiLanPolicy.isValidNodeId(it) }
+                    val host = serviceInfo.host
+                    val port = serviceInfo.port
+                    if (remoteNodeId == null || host == null || port !in 1..65535 ||
+                        !MeshWifiLanPolicy.shouldInitiateConnection(localNodeId, remoteNodeId)) return
+                    connectToPeer(remoteNodeId, host, port)
+                }
+            })
+        } catch (error: Exception) {
+            resolving.remove(discovered.serviceName)
+            if (running.get()) onState("Wi-Fi LAN peer resolution failed: \${error.message}")
+        }
+    }
+
+    private fun acceptLoop(listener: ServerSocket) {
+        try {
+            while (running.get() && !listener.isClosed) {
+                val socket = listener.accept()
+                if (!registerSocket(socket)) continue
+                val address = socket.inetAddress?.hostAddress ?: "unknown"
+                onPeerConnection(address, true)
+                onState("Wi-Fi LAN data channel ready: $address")
+                startReader(socket)
+            }
+        } catch (error: IOException) {
+            if (running.get()) onState("Wi-Fi LAN listener stopped: \${error.message}")
+        } catch (error: Exception) {
+            if (running.get()) onState("Wi-Fi LAN listener failed: \${error.message}")
+        }
+    }
+
+    private fun connectToPeer(remoteNodeId: String, host: InetAddress, port: Int) {
+        if (!running.get() || !connecting.add(remoteNodeId)) return
+        Thread({
+            var lastError: Exception? = null
+            try {
+                for (attempt in 0 until CONNECT_ATTEMPTS) {
+                    if (!running.get()) break
+                    val socket = Socket()
+                    try {
+                        MeshSocketPolicy.configure(socket)
+                        socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+                        if (!running.get() || !registerSocket(socket)) {
+                            runCatching { socket.close() }
+                            break
+                        }
+                        val address = socket.inetAddress?.hostAddress ?: host.hostAddress ?: "unknown"
+                        onPeerConnection(address, true)
+                        onState("Wi-Fi LAN data channel ready: $address")
+                        startReader(socket)
+                        return@Thread
+                    } catch (error: Exception) {
+                        lastError = error
+                        runCatching { socket.close() }
+                        if (attempt + 1 < CONNECT_ATTEMPTS && running.get()) {
+                            try {
+                                Thread.sleep(RETRY_DELAY_MS)
+                            } catch (_: InterruptedException) {
+                                Thread.currentThread().interrupt()
+                                break
+                            }
+                        }
+                    }
+                }
+                if (running.get()) {
+                    onState("Wi-Fi LAN connection failed: \${lastError?.message ?: "peer unavailable"}")
+                }
+            } finally {
+                connecting.remove(remoteNodeId)
+            }
+        }, "meshnet-wifi-lan-connect").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun registerSocket(socket: Socket): Boolean = synchronized(sockets) {
+        val address = socket.inetAddress?.hostAddress
+        if (address.isNullOrBlank()) {
+            runCatching { socket.close() }
+            return@synchronized false
+        }
+        val existing = sockets[address]
+        if (existing != null && !existing.isClosed && existing.isConnected) {
+            runCatching { socket.close() }
+            return@synchronized false
+        }
+        if (sockets.size >= MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS) {
+            runCatching { socket.close() }
+            if (running.get()) onState("Wi-Fi LAN peer rejected: connection limit reached")
+            return@synchronized false
+        }
+        try {
+            MeshSocketPolicy.configure(socket)
+            sockets[address] = socket
+            true
+        } catch (_: Exception) {
+            runCatching { socket.close() }
+            false
+        }
+    }
+
+    private fun startReader(socket: Socket) {
+        val address = socket.inetAddress?.hostAddress ?: "unknown"
+        Thread({
+            try {
+                val input = DataInputStream(socket.getInputStream())
+                while (running.get() && !socket.isClosed) {
+                    val size = try {
+                        input.readInt()
+                    } catch (_: EOFException) {
+                        break
+                    }
+                    if (size !in 1..MeshFrame.MAX_FRAME_BYTES) {
+                        throw IllegalArgumentException("Invalid Wi-Fi LAN frame length")
+                    }
+                    val frame = ByteArray(size)
+                    input.readFully(frame)
+                    onPayload(address, frame)
+                }
+            } catch (error: Exception) {
+                if (running.get()) onState("Wi-Fi LAN peer stream ended: \${error.message}")
+            } finally {
+                closeConnection(address, socket)
+            }
+        }, "meshnet-wifi-lan-reader").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun closeConnection(address: String, socket: Socket) {
+        val removed = sockets.remove(address, socket)
+        runCatching { socket.close() }
+        if (removed) onPeerConnection(address, false)
+    }
+
+    fun sendToPeers(frame: ByteArray, excludePeer: String? = null, onlyPeer: String? = null): Boolean {
+        if (frame.isEmpty() || frame.size > MeshFrame.MAX_FRAME_BYTES) return false
+        var sent = false
+        sockets.entries.toList()
+            .filter { (address, socket) ->
+                address != excludePeer && (onlyPeer == null || address == onlyPeer) &&
+                    !socket.isClosed && socket.isConnected
+            }
+            .forEach { (address, socket) ->
+                try {
+                    synchronized(socket) {
+                        val output = DataOutputStream(socket.getOutputStream())
+                        output.writeInt(frame.size)
+                        output.write(frame)
+                        output.flush()
+                    }
+                    sent = true
+                } catch (_: Exception) {
+                    closeConnection(address, socket)
+                }
+            }
+        return sent
+    }
+
+    fun sendToPeer(frame: ByteArray, address: String): Boolean =
+        sendToPeers(frame, onlyPeer = address)
+
+    fun stop() {
+        if (!running.getAndSet(false)) return
+        val manager = nsdManager
+        discoveryListener?.let { listener ->
+            runCatching { manager?.stopServiceDiscovery(listener) }
+        }
+        registrationListener?.let { listener ->
+            runCatching { manager?.unregisterService(listener) }
+        }
+        discoveryListener = null
+        registrationListener = null
+        resolving.clear()
+        connecting.clear()
+        runCatching { server?.close() }
+        server = null
+        acceptThread?.interrupt()
+        acceptThread = null
+        sockets.entries.toList().forEach { (address, socket) ->
+            closeConnection(address, socket)
+        }
+        onState("Wi-Fi LAN transport stopped")
+    }
+
+    companion object {
+        private const val SERVICE_TYPE = "_meshnet._tcp."
+        private const val NODE_ATTRIBUTE = "node"
+        private const val CONNECT_TIMEOUT_MS = 5_000
+        private const val CONNECT_ATTEMPTS = 3
+        private const val RETRY_DELAY_MS = 800L
+    }
+}
+
+internal object MeshWifiLanPolicy {
+    fun isValidNodeId(value: String): Boolean =
+        value.length in 1..32 && value.all {
+            it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-'
+        }
+
+    /** Each pair gets exactly one TCP initiator, preventing crossed duplicate connections. */
+    fun shouldInitiateConnection(localNodeId: String, remoteNodeId: String): Boolean =
+        isValidNodeId(localNodeId) && isValidNodeId(remoteNodeId) &&
+            localNodeId != remoteNodeId && localNodeId < remoteNodeId
+}
