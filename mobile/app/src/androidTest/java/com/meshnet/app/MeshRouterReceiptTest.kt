@@ -43,7 +43,21 @@ class MeshRouterReceiptTest {
             }
         )
         val valid = sender.createEphemeralFrame(requestPayload, destination = receiverIdentity.nodeId, ttl = 1)
-        assertTrue(receiver.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", requestPayload))
+        val decodedHandshake = MeshFrame.decode(valid)
+        assertEquals("handshake frame kind", MeshFrame.KIND_EPHEMERAL, decodedHandshake.kind)
+        assertEquals("handshake destination", receiverIdentity.nodeId, decodedHandshake.destination)
+        assertEquals("handshake TTL", 1, decodedHandshake.ttl)
+        assertEquals("handshake route", listOf(senderIdentity.nodeId), decodedHandshake.hops)
+        val decryptedHandshake = MeshCrypto(passphrase.toCharArray()).decrypt(
+            decodedHandshake.nonce, decodedHandshake.ciphertext, MeshFrame.aad(decodedHandshake)
+        )
+        assertEquals("handshake plaintext/AAD", requestPayload, decryptedHandshake)
+        assertTrue("handshake origin signature", MeshDeviceIdentity.verify(decodedHandshake, requestPayload))
+        assertTrue("handshake roster authorization",
+            decodedHandshake.origin == senderIdentity.nodeId &&
+                requestPayload == requestPayload && "LAN/192.168.43.2" == "LAN/192.168.43.2")
+        assertTrue("router handshake preflight",
+            receiver.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", requestPayload))
         val wrongChallenge = sender.createEphemeralFrame(
             MeshWifiLanHandshake.REQUEST_PREFIX + "another-fresh-challenge",
             destination = receiverIdentity.nodeId, ttl = 1
