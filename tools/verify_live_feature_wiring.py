@@ -41,7 +41,7 @@ checks = {
     ],
     "mobile/app/src/main/java/com/meshnet/app/MeshWifiLanTransport.kt": [
         "class MeshWifiLanTransport(",
-        "Android Network Service Discovery (DNS-SD/mDNS)",
+        "Android NSD (DNS-SD/mDNS)",
         'private const val SERVICE_TYPE = "_meshnet._tcp."',
         "manager.registerService(advertisedService, NsdManager.PROTOCOL_DNS_SD, registration)",
         "manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery)",
