@@ -228,6 +228,7 @@ class MeshWifiLanTransport(
                 for (attempt in 0 until CONNECT_ATTEMPTS) {
                     if (!running.get()) break
                     val socket = Socket()
+                    var pendingReserved = false
                     try {
                         MeshSocketPolicy.configure(socket)
                         socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
@@ -235,6 +236,10 @@ class MeshWifiLanTransport(
                             runCatching { socket.close() }
                             break
                         }
+                        if (!reservePendingSocket(socket)) {
+                            throw IOException("Wi-Fi LAN pending peer capacity is full")
+                        }
+                        pendingReserved = true
                         socket.soTimeout = HANDSHAKE_TIMEOUT_MS
                         val challengeInput = DataInputStream(socket.getInputStream())
                         val magic = ByteArray(HANDSHAKE_MAGIC.size)
@@ -250,12 +255,16 @@ class MeshWifiLanTransport(
                         val handshake = createHandshakeFrame(remoteNodeId, requestPayload)
                             ?: throw IOException("MeshNet LAN handshake could not be created")
                         writeFrame(socket, handshake)
-                        startReader(socket, remoteNodeId, responsePayload)
+                        startReader(socket, remoteNodeId, responsePayload, pendingReserved = true)
                         readerOwnsAttempt = true
                         return@Thread
                     } catch (error: Exception) {
                         lastError = error
-                        runCatching { socket.close() }
+                        if (pendingReserved) {
+                            closeConnection(socket.inetAddress?.hostAddress ?: "unknown", socket)
+                        } else {
+                            runCatching { socket.close() }
+                        }
                         if (attempt + 1 < CONNECT_ATTEMPTS && running.get()) {
                             try {
                                 Thread.sleep(RETRY_DELAY_MS)
@@ -315,9 +324,9 @@ class MeshWifiLanTransport(
         }
     }
 
-    private fun startReader(socket: Socket, outboundNodeId: String? = null, expectedFirstPayload: String? = null) {
+    private fun startReader(socket: Socket, outboundNodeId: String? = null, expectedFirstPayload: String? = null, pendingReserved: Boolean = false) {
         val address = socket.inetAddress?.hostAddress ?: "unknown"
-        if (!reservePendingSocket(socket)) {
+        if (!pendingReserved && !reservePendingSocket(socket)) {
             outboundNodeId?.let { synchronized(connecting) { connecting.remove(it) } }
             return
         }
