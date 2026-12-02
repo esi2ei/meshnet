@@ -46,6 +46,7 @@ checks = {
     ],
     "mobile/app/src/main/AndroidManifest.xml": [
         'android:name="android.permission.CHANGE_WIFI_STATE"',
+        'android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"',
         'android:name="android.permission.NEARBY_WIFI_DEVICES"',
     ],
     "mobile/app/src/main/java/com/meshnet/app/MeshLocalHotspotPolicy.kt": [
@@ -63,6 +64,10 @@ checks = {
         'private const val SERVICE_TYPE = "_meshnet._tcp."',
         "manager.registerService(advertisedService, NsdManager.PROTOCOL_DNS_SD, registration)",
         "manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discovery)",
+        "acquireMulticastLock()",
+        'createMulticastLock("meshnet-wifi-lan-nsd")',
+        "private fun releaseMulticastLock()",
+        "releaseMulticastLock()",
         "manager.resolveService(discovered",
         "remoteAddress == null || !MeshWifiLanPolicy.isLocalAddress(remoteAddress)",
         "MeshWifiLanPolicy.shouldInitiateConnection(localNodeId, remoteNodeId)",
