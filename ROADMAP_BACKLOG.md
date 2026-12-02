@@ -11,9 +11,10 @@
 
 ### NET-04 — hotspot, infrastructure Wi-Fi and wired LAN interoperability
 - The Android runtime now starts an NSD/DNS-SD TCP transport with the local mesh session. It can carry the same authenticated MeshNet frames over a phone hotspot, shared Wi-Fi access point, and Ethernet/USB-tethered LAN where Android exposes multicast service discovery.
-- The portable hotspot remains user-controlled in Android Settings; the app does not silently activate tethering or handle the hotspot password.
+- The Network screen now offers Android `WifiManager.startLocalOnlyHotspot` as an explicit user-controlled mesh-only hotspot. Android supplies SSID/credentials to a foreground dialog; the app releases the reservation on stop. This network has no Internet uplink and can be unavailable while ordinary tethering or another incompatible operating mode is active.
+- Ordinary portable hotspot remains user-controlled in Android Settings when upstream Internet tethering is desired; MeshNet does not silently enable carrier tethering or persist the hotspot password.
 - Discovery metadata is not an authorization boundary. Keep peer identity, frame signatures, group membership checks and bounded socket admission in the existing security path.
-- Validate on physical phones across Android/OEM combinations: hotspot owner-to-client, client-to-client, normal AP, AP/client isolation, multicast filtering, Wi-Fi-to-cellular transitions, multiple peers, relay routing, connection teardown/reconnect, and battery/data usage.
+- Validate on physical phones across Android/OEM combinations: app-managed local-only hotspot, normal tethered hotspot owner-to-client, client-to-client, normal AP, AP/client isolation, multicast filtering, Wi-Fi-to-cellular transitions, multiple peers, relay routing, connection teardown/reconnect, and battery/data usage.
 - Add a manual IP/port fallback for networks that suppress mDNS; evaluate Bluetooth Classic RFCOMM as an explicitly paired-device fallback. NFC may assist out-of-band bootstrap but is not a bulk data transport.
 
 **Exit evidence:** two- and three-device physical test matrix with exact Android versions/OEMs, mDNS visibility, TCP connection and authenticated frame delivery, hotspot/AP isolation findings, reconnect/route-churn results, and resource measurements. Emulator/source tests alone do not close this item.
