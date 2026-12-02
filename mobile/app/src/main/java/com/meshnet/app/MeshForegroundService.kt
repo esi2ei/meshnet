@@ -4097,7 +4097,7 @@ class MeshForegroundService : Service() {
                     this,
                     nodeId,
                     { remoteNodeId, payload ->
-                        router?.createEphemeralFrame(payload, destination = remoteNodeId, ttl = 1)
+                        router?.createEphemeralFrame(payload, destination = remoteNodeId, ttl = MeshFrame.MAX_TTL)
                     },
                     { peer, frame, expectedPayload ->
                         router?.authenticateEphemeralHandshake(frame, "LAN/$peer", expectedPayload) == true
