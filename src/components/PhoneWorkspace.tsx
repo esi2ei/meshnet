@@ -669,7 +669,7 @@ export default function PhoneWorkspace() {
             <button type="button" className={actionClass} onClick={() => navigateToTab('network')}>Network setup</button>
             <button type="button" className={actionClass} onClick={() => navigateToTab('group')}>Group and safety</button>
             <button type="button" className={actionClass} onClick={() => navigateToTab('wallet')}>Wallet tools</button>
-            <button type="button" className={actionClass} onClick={() => setActiveTab('activity')}>Activity and diagnostics</button>
+            <button type="button" className={actionClass} onClick={() => navigateToTab('activity')}>Activity and diagnostics</button>
           </div>
         </section>
       </div>
@@ -1898,7 +1898,7 @@ export default function PhoneWorkspace() {
       <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-white"><Wallet className="h-4 w-4 text-cyan-400" /> Devnet wallet</div>
         <p className="text-xs leading-relaxed text-slate-400">Online integrations are controlled in Settings. {onlineDescription}</p>
-        <button type="button" className={actionClass} onClick={() => setActiveTab('settings')}>Open settings</button>
+        <button type="button" className={actionClass} onClick={() => navigateToTab('settings')}>Open settings</button>
         <div className="flex flex-wrap gap-2">
           <button className={actionClass} disabled={!runtime.native || !runtime.onlineIntegrationsEnabled || runtime.walletBusy}
             onClick={() => native?.connectWallet()}><Wallet className="h-4 w-4" /> Connect Solana Devnet wallet</button>
