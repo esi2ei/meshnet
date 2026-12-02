@@ -9,6 +9,71 @@ import org.junit.Test
 
 class MeshRouterReceiptTest {
     @Test
+    fun lanHandshakeRequiresSignedTargetedEphemeralFrameAndAuthorizedMembership() {
+        val passphrase = "a sufficiently long group passphrase"
+        val senderIdentity = MeshDeviceIdentity.generateEphemeral()
+        val receiverIdentity = MeshDeviceIdentity.generateEphemeral()
+        val handshake = "~LANH1"
+        val senderSeen = mutableSetOf<String>()
+        val receiverSeen = mutableSetOf<String>()
+        val sender = MeshRouter(
+            nodeId = senderIdentity.nodeId,
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { true },
+            onMessage = {},
+            hasReceived = { it in senderSeen },
+            markReceived = { id, _ -> !senderSeen.add(id) },
+            acknowledge = { _, _ -> 0 },
+            identity = senderIdentity
+        )
+        val receiver = MeshRouter(
+            nodeId = receiverIdentity.nodeId,
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { true },
+            onMessage = {},
+            hasReceived = { it in receiverSeen },
+            markReceived = { id, _ -> !receiverSeen.add(id) },
+            acknowledge = { _, _ -> 0 },
+            identity = receiverIdentity,
+            authorizeInboundFrame = { frame, plaintext, ingress ->
+                frame.origin == senderIdentity.nodeId &&
+                    plaintext == handshake && ingress == "LAN/192.168.43.2"
+            }
+        )
+        val valid = sender.createEphemeralFrame(handshake, destination = receiverIdentity.nodeId, ttl = 1)
+        assertTrue(receiver.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", handshake))
+        assertFalse(receiver.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", "wrong-handshake"))
+
+        val wrongDestination = sender.createEphemeralFrame(handshake, destination = "other_receiver", ttl = 1)
+        assertFalse(receiver.authenticateEphemeralHandshake(wrongDestination, "LAN/192.168.43.2", handshake))
+
+        val unsignedSender = MeshRouter(
+            nodeId = senderIdentity.nodeId,
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { true },
+            onMessage = {},
+            hasReceived = { false },
+            markReceived = { _, _ -> false },
+            acknowledge = { _, _ -> 0 }
+        )
+        val unsigned = unsignedSender.createEphemeralFrame(handshake, destination = receiverIdentity.nodeId, ttl = 1)
+        assertFalse(receiver.authenticateEphemeralHandshake(unsigned, "LAN/192.168.43.2", handshake))
+
+        val nonMember = MeshRouter(
+            nodeId = receiverIdentity.nodeId,
+            crypto = MeshCrypto(passphrase.toCharArray()),
+            send = { true },
+            onMessage = {},
+            hasReceived = { false },
+            markReceived = { _, _ -> false },
+            acknowledge = { _, _ -> 0 },
+            identity = receiverIdentity,
+            authorizeInboundFrame = { _, _, _ -> false }
+        )
+        assertFalse(nonMember.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", handshake))
+    }
+
+    @Test
     fun applicationPayloadHandlerReceivesRawAuthenticatedPlaintext() {
         val passphrase = "a sufficiently long group passphrase"
         val frames = mutableListOf<ByteArray>()
