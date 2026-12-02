@@ -4091,7 +4091,7 @@ class MeshForegroundService : Service() {
                 wifiLanTransport = MeshWifiLanTransport(
                     this,
                     nodeId,
-                    { peer, payload -> router?.receive(payload, "LAN/$peer") },
+                    { peer, payload -> router?.receive(payload, "LAN/$peer") == true },
                     { state ->
                         emit(state)
                         handleTransportState(state)
