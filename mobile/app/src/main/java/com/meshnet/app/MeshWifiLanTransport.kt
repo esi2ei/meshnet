@@ -25,6 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MeshWifiLanTransport(
     context: Context,
     private val localNodeId: String,
+    private val createHandshakeFrame: (String) -> ByteArray?,
+    private val authenticateHandshake: (String, ByteArray) -> Boolean,
     private val onPayload: (String, ByteArray) -> Boolean,
     private val onState: (String) -> Unit,
     private val onPeerConnection: (String, Boolean) -> Unit
@@ -34,6 +36,7 @@ class MeshWifiLanTransport(
     private val running = AtomicBoolean(false)
     private val sockets = ConcurrentHashMap<String, Socket>()
     private val connecting = ConcurrentHashMap.newKeySet<String>()
+    private val pendingSockets = ConcurrentHashMap.newKeySet<Socket>()
     private val resolving = ConcurrentHashMap.newKeySet<String>()
     private val serviceName = "MeshNet-${localNodeId.take(12)}"
 
@@ -189,11 +192,13 @@ class MeshWifiLanTransport(
                     if (running.get()) onState("Wi-Fi LAN peer rejected: non-local source address")
                     continue
                 }
-                if (!registerSocket(socket)) continue
-                val address = socket.inetAddress?.hostAddress ?: "unknown"
-                onPeerConnection(address, true)
-                onState("Wi-Fi LAN data channel ready: $address")
-                startReader(socket)
+                // Keep unauthenticated TCP clients out of the active peer registry.
+                try {
+                    startReader(socket)
+                } catch (error: Exception) {
+                    runCatching { socket.close() }
+                    if (running.get()) onState("Wi-Fi LAN peer reader could not start: ${error.message}")
+                }
             }
         } catch (error: IOException) {
             if (running.get()) onState("Wi-Fi LAN listener stopped: ${error.message}")
@@ -215,6 +220,7 @@ class MeshWifiLanTransport(
         }
         Thread({
             var lastError: Exception? = null
+            var readerOwnsAttempt = false
             try {
                 for (attempt in 0 until CONNECT_ATTEMPTS) {
                     if (!running.get()) break
@@ -222,14 +228,21 @@ class MeshWifiLanTransport(
                     try {
                         MeshSocketPolicy.configure(socket)
                         socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
-                        if (!running.get() || !registerSocket(socket)) {
+                        if (!running.get()) {
                             runCatching { socket.close() }
                             break
                         }
-                        val address = socket.inetAddress?.hostAddress ?: host.hostAddress ?: "unknown"
-                        onPeerConnection(address, true)
-                        onState("Wi-Fi LAN data channel ready: $address")
-                        startReader(socket)
+                        val handshake = createHandshakeFrame(remoteNodeId)
+                            ?: throw IOException("MeshNet LAN handshake could not be created")
+                        if (handshake.isEmpty() || handshake.size > MeshFrame.MAX_FRAME_BYTES) {
+                            throw IOException("Invalid MeshNet LAN handshake frame")
+                        }
+                        val output = DataOutputStream(socket.getOutputStream())
+                        output.writeInt(handshake.size)
+                        output.write(handshake)
+                        output.flush()
+                        startReader(socket, remoteNodeId)
+                        readerOwnsAttempt = true
                         return@Thread
                     } catch (error: Exception) {
                         lastError = error
@@ -248,7 +261,7 @@ class MeshWifiLanTransport(
                     onState("Wi-Fi LAN connection failed: ${lastError?.message ?: "peer unavailable"}")
                 }
             } finally {
-                synchronized(connecting) { connecting.remove(remoteNodeId) }
+                if (!readerOwnsAttempt) synchronized(connecting) { connecting.remove(remoteNodeId) }
             }
         }, "meshnet-wifi-lan-connect").apply {
             isDaemon = true
@@ -282,42 +295,63 @@ class MeshWifiLanTransport(
         }
     }
 
-    private fun startReader(socket: Socket) {
+    private fun startReader(socket: Socket, outboundNodeId: String? = null) {
         val address = socket.inetAddress?.hostAddress ?: "unknown"
-        Thread({
-            try {
-                // Do not let an unauthenticated local TCP client occupy a peer slot forever.
-                // The first frame must pass MeshRouter's cryptographic and membership checks.
-                socket.soTimeout = HANDSHAKE_TIMEOUT_MS
-                val input = DataInputStream(socket.getInputStream())
+        pendingSockets.add(socket)
+        try {
+            Thread({
                 var authenticated = false
-                while (running.get() && !socket.isClosed) {
-                    val size = try {
-                        input.readInt()
-                    } catch (_: EOFException) {
-                        break
+                try {
+                    // The initiator sends a targeted signed handshake first. The socket remains
+                    // pending until both the side-effect-free preflight and Router acceptance pass.
+                    socket.soTimeout = HANDSHAKE_TIMEOUT_MS
+                    val input = DataInputStream(socket.getInputStream())
+                    while (running.get() && !socket.isClosed) {
+                        val size = try {
+                            input.readInt()
+                        } catch (_: EOFException) {
+                            break
+                        }
+                        if (size !in 1..MeshFrame.MAX_FRAME_BYTES) {
+                            throw IllegalArgumentException("Invalid Wi-Fi LAN frame length")
+                        }
+                        val frame = ByteArray(size)
+                        input.readFully(frame)
+                        if (!authenticated) {
+                            if (!authenticateHandshake(address, frame)) {
+                                throw IOException("Wi-Fi LAN handshake rejected by signature or membership policy")
+                            }
+                            if (!onPayload(address, frame)) {
+                                throw IOException("Wi-Fi LAN handshake was not accepted by MeshRouter")
+                            }
+                            if (!registerSocket(socket)) {
+                                throw IOException("Wi-Fi LAN peer could not be admitted to the active socket registry")
+                            }
+                            authenticated = true
+                            pendingSockets.remove(socket)
+                            socket.soTimeout = 0
+                            onPeerConnection(address, true)
+                            onState("Wi-Fi LAN data channel ready: $address")
+                        } else if (!onPayload(address, frame)) {
+                            throw IOException("Wi-Fi LAN frame rejected by authentication or membership policy")
+                        }
                     }
-                    if (size !in 1..MeshFrame.MAX_FRAME_BYTES) {
-                        throw IllegalArgumentException("Invalid Wi-Fi LAN frame length")
-                    }
-                    val frame = ByteArray(size)
-                    input.readFully(frame)
-                    if (!onPayload(address, frame)) {
-                        throw IOException("Wi-Fi LAN frame rejected by authentication or membership policy")
-                    }
-                    if (!authenticated) {
-                        authenticated = true
-                        socket.soTimeout = 0
-                    }
+                } catch (error: Exception) {
+                    if (running.get()) onState("Wi-Fi LAN peer stream ended: ${error.message}")
+                } finally {
+                    pendingSockets.remove(socket)
+                    outboundNodeId?.let { synchronized(connecting) { connecting.remove(it) } }
+                    closeConnection(address, socket)
                 }
-            } catch (error: Exception) {
-                if (running.get()) onState("Wi-Fi LAN peer stream ended: ${error.message}")
-            } finally {
-                closeConnection(address, socket)
+            }, "meshnet-wifi-lan-reader").apply {
+                isDaemon = true
+                start()
             }
-        }, "meshnet-wifi-lan-reader").apply {
-            isDaemon = true
-            start()
+        } catch (error: Exception) {
+            pendingSockets.remove(socket)
+            outboundNodeId?.let { synchronized(connecting) { connecting.remove(it) } }
+            runCatching { socket.close() }
+            throw error
         }
     }
 
@@ -367,6 +401,8 @@ class MeshWifiLanTransport(
         registrationListener = null
         resolving.clear()
         connecting.clear()
+        pendingSockets.toList().forEach { socket -> runCatching { socket.close() } }
+        pendingSockets.clear()
         runCatching { server?.close() }
         server = null
         releaseMulticastLock()
