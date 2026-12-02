@@ -2015,12 +2015,12 @@ class MainActivity : Activity() {
         if (isFinishing || isDestroyed || ssid.isBlank()) return
         val credentials = TextView(this).apply {
             text = buildString {
-                append("Network name (SSID)\\n")
+                append("Network name (SSID)\n")
                 append(ssid)
-                append("\\n\\n")
-                append("Password\\n")
+                append("\n\n")
+                append("Password\n")
                 append(if (passphrase.isBlank()) "No password was supplied by Android" else passphrase)
-                append("\\n\\n")
+                append("\n\n")
                 append("This local-only hotspot does not provide Internet access. Connect trusted nearby devices to this Wi-Fi network; MeshNet discovery will run automatically.")
             }
             textSize = 15f
