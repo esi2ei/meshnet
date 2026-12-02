@@ -42,10 +42,10 @@ class MeshWifiLanTransport(
     @Volatile private var discoveryListener: NsdManager.DiscoveryListener? = null
 
     fun start() {
-        if (!running.compareAndSet(false, true)) return
         require(MeshWifiLanPolicy.isValidNodeId(localNodeId)) {
             "A valid local MeshNet device identity is required for LAN discovery"
         }
+        if (!running.compareAndSet(false, true)) return
         val manager = nsdManager
         if (manager == null) {
             running.set(false)
@@ -94,6 +94,7 @@ class MeshWifiLanTransport(
                     if (!running.get() ||
                         serviceInfo.serviceType.trimEnd('.') != SERVICE_TYPE.trimEnd('.') ||
                         serviceInfo.serviceName == serviceName ||
+                        resolving.size >= MAX_DISCOVERY_CANDIDATES ||
                         !resolving.add(serviceInfo.serviceName)) return
                     resolvePeer(manager, serviceInfo)
                 }
@@ -330,6 +331,7 @@ class MeshWifiLanTransport(
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val CONNECT_ATTEMPTS = 3
         private const val RETRY_DELAY_MS = 800L
+        private const val MAX_DISCOVERY_CANDIDATES = 64
     }
 }
 
