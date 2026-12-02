@@ -3,6 +3,7 @@ package com.meshnet.app
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
@@ -37,6 +38,7 @@ class MeshWifiLanTransport(
     private val serviceName = "MeshNet-${localNodeId.take(12)}"
 
     @Volatile private var server: ServerSocket? = null
+    @Volatile private var multicastLock: WifiManager.MulticastLock? = null
     @Volatile private var acceptThread: Thread? = null
     @Volatile private var registrationListener: NsdManager.RegistrationListener? = null
     @Volatile private var discoveryListener: NsdManager.DiscoveryListener? = null
@@ -54,6 +56,7 @@ class MeshWifiLanTransport(
         }
 
         try {
+            acquireMulticastLock()
             val listener = ServerSocket(0)
             server = listener
             acceptThread = Thread({ acceptLoop(listener) }, "meshnet-wifi-lan-accept").apply {
@@ -121,6 +124,30 @@ class MeshWifiLanTransport(
             stop()
             throw error
         }
+    }
+
+    /**
+     * Some older Android releases do not deliver Wi-Fi mDNS packets to an app unless
+     * it holds a multicast lock. T+ extension 7 and newer foreground behavior may
+     * manage this automatically; the non-reference-counted lock is still safe to hold
+     * for this transport's foreground lifetime and is always released in stop().
+     */
+    @Suppress("MissingPermission")
+    private fun acquireMulticastLock() {
+        if (multicastLock?.isHeld == true) return
+        val wifi = app.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            ?: throw IllegalStateException("Android Wi-Fi service is unavailable for mDNS")
+        val lock = wifi.createMulticastLock("meshnet-wifi-lan-nsd").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+        multicastLock = lock
+    }
+
+    private fun releaseMulticastLock() {
+        val lock = multicastLock ?: return
+        multicastLock = null
+        runCatching { if (lock.isHeld) lock.release() }
     }
 
     @Suppress("DEPRECATION")
@@ -323,6 +350,7 @@ class MeshWifiLanTransport(
         connecting.clear()
         runCatching { server?.close() }
         server = null
+        releaseMulticastLock()
         acceptThread?.interrupt()
         acceptThread = null
         sockets.entries.toList().forEach { (address, socket) ->
