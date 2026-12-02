@@ -91,7 +91,7 @@ internal class MeshRouter(
         if (frame.kind != MeshFrame.KIND_EPHEMERAL ||
             frame.origin == nodeId ||
             frame.destination != nodeId ||
-            frame.ttl != 1 ||
+            frame.ttl != MeshFrame.MAX_TTL ||
             frame.hops != listOf(frame.origin)) return false
         val plaintext = try {
             crypto.decrypt(frame.nonce, frame.ciphertext, MeshFrame.aad(frame))
