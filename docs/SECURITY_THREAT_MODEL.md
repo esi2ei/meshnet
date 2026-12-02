@@ -122,6 +122,14 @@ These controls are limited to the exact source paths described. They do not prov
 
 **Required treatment:** explicit invitation/onboarding, fingerprint verification, owner/admin policy, removal/revocation, counter/partition-conflict resolution and stale-roster signaling. Do not call a local roster global consensus.
 
+### SEC-03 — global device revocation delivery state can remain unresolved
+
+**Threat:** the control plane can commit a global device revocation and persist per-recipient rows, but a peer that is offline or never refreshes its inbox may not acknowledge the notice. Showing only the initial pending count can hide which devices have responded and can create pressure to overstate revocation completion.
+
+**Current mitigation:** owner-authenticated status now exposes the most recent 100 revocation events and each required recipient's durable `PENDING` / `ACKNOWLEDGED` row, including acknowledgement timestamps. `COMPLETE` requires all required rows to be acknowledged; an empty recipient snapshot is surfaced as `NO_RECIPIENTS` with `complete=false`. A non-owner receives no owner event history. An ACK is only evidence that the recipient device acknowledged a locally verified owner-signed notice; it is not proof of human review or downstream message delivery. Missing ACK is not proof of offline state.
+
+**Required treatment:** implement durable scheduled retries beyond manual inbox refresh; define an explicit expiry/reconciliation policy that never silently rewrites a pending recipient as acknowledged; add process-death, clock-skew, offline-peer and two-or-more physical-device acceptance. Do not mark the entire revocation delivery complete while any required recipient remains pending.
+
 ### MSG-01 — false group delivery confirmation / replay
 
 **Threat:** a generic v6 ACK or a single recipient's receipt could be misinterpreted as all-member delivery; a forged, replayed, pre-snapshot or conflicting receipt could advance progress.

@@ -106,6 +106,14 @@ The follow-up also darkens secondary text where the initial light theme measured
 
 These changes are not merged or UX-accepted. Exact-head Node, offline-verifier, Android API 36 instrumentation and native E2EE checks must pass. Phone/tablet visual review, TalkBack, text scaling, physical-device behavior and moderated task testing remain separate acceptance gates.
 
+## PR #79 — owner-visible global device revocation ACK status (2026-12-01)
+
+PR [#79](https://github.com/esi2ei/meshnet/pull/79) adds an owner-authenticated control-plane view of the latest 100 global device revocations, including per-required-recipient `PENDING` / `ACKNOWLEDGED` state and ACK timestamps. The Android service/native bridge and dashboard expose the owner view. The status is derived only from durable `device_revocation_deliveries` rows; `COMPLETE` requires every required recipient row to be acknowledged. A signed snapshot with no recipients is shown separately as `NO_RECIPIENTS` with `complete=false`, never as ACK-complete. Non-owners see no owner event history. The integration tests exercise two recipients, non-owner isolation, the PENDING-to-COMPLETE transition, and an empty-recipient snapshot.
+
+Exact-head validation on `03da79afb670a57d3c0844cfbbad35cf55939e5a`: MeshNet CI #46907302440 passed Node 22 dependency install/typecheck/production build, offline infrastructure/security/roadmap validation, Android debug APK build/signature/checksum and API 36 instrumentation (**475 passed, 0 failed, 0 skipped**); native E2EE #46907302315 passed Rust Olm/Megolm tests, Android native-library builds and ABI verification. The owner-status query is derived from the immutable `required_recipients_json` snapshot; an absent delivery row stays PENDING rather than disappearing from the recipient set. A regression test deletes a delivery row and verifies the event cannot be reported COMPLETE.
+
+This is observability, not delivery assurance: an ACK is a recipient device's acknowledgement after locally verifying the owner-signed notice, not human review or successful network delivery to another service. A missing ACK does not prove a device is offline. Durable background retry scheduling, offline-peer expiry/reconciliation and physical multi-device/process-death acceptance remain open. The status feature is validated by CI, but SEC-01 is not complete.
+
 ## Remaining acceptance work
 
 The product is not roadmap-complete or release-ready. The active queue records only unfinished work, including:

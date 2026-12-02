@@ -212,6 +212,7 @@ type NativeBridge = {
   approveOwnedDevice: (deviceId: string, fingerprint: string) => string;
   revokeOwnedDevice: (deviceId: string) => string;
   pendingDeviceRevocations: () => string;
+  ownedDeviceRevocations: () => string;
   acknowledgeDeviceRevocation: (eventId: string) => string;
   createSignedRelayOffer: (maxBytes: number, legalPolicyVersion: string) => string;
   listRelayOffers: () => string;
@@ -331,6 +332,12 @@ export default function PhoneWorkspace() {
   const [sybilReadiness, setSybilReadiness] = useState<{ available?: boolean; eligible?: boolean; identityCount?: number; deviceCount?: number; maxDevicesPerOwner?: number; violatingOwnerIds?: string[]; reason?: string }>({});
   const [ownedDevices, setOwnedDevices] = useState<Array<{ deviceId: string; fingerprint: string; generation: number; source: string; deviceState: string }>>([]);
   const [pendingRevocations, setPendingRevocations] = useState<Array<{ eventId: string; deviceId: string; generation: number; signatureVerified: boolean }>>([]);
+  const [ownedRevocationStatuses, setOwnedRevocationStatuses] = useState<Array<{
+    eventId: string; deviceId: string; generation: number; createdAt: number;
+    state: 'PENDING' | 'COMPLETE' | 'NO_RECIPIENTS'; complete: boolean;
+    requiredRecipientCount: number; acknowledgedCount: number; pendingCount: number;
+    recipients: Array<{ deviceId: string; status: 'PENDING' | 'ACKNOWLEDGED'; acknowledged: boolean; acknowledgedAt: number | null }>;
+  }>>([]);
   const [linkedDeviceId, setLinkedDeviceId] = useState('');
   const [linkedDeviceFingerprint, setLinkedDeviceFingerprint] = useState('');
   const [recoveryIdInput, setRecoveryIdInput] = useState('');
@@ -1239,6 +1246,14 @@ export default function PhoneWorkspace() {
               setLastEvent('Loaded locally verified pending revocation notices');
             } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Revocation inbox unavailable'); }
           }}>Refresh verified revocation inbox</button>
+          <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => {
+            try {
+              const raw = native?.ownedDeviceRevocations() || '';
+              const parsed = raw ? JSON.parse(raw) as { available?: boolean; events?: typeof ownedRevocationStatuses; reason?: string } : {};
+              setOwnedRevocationStatuses(Array.isArray(parsed.events) ? parsed.events : []);
+              setLastEvent(parsed.available === false ? (parsed.reason || 'Owner revocation status unavailable') : 'Loaded owner-visible per-device revocation ACK status');
+            } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Owner revocation status unavailable'); }
+          }}>Refresh global revocation status</button>
         </div>
         <div className="grid gap-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
           <div className="text-xs font-semibold text-slate-200">Link another already-enrolled device</div>
@@ -1294,7 +1309,24 @@ export default function PhoneWorkspace() {
             } catch (error) { setLastEvent(error instanceof Error ? error.message : 'Revocation acknowledgement failed'); }
           }}>ACK verified event</button>
         </div>)}
+        {ownedRevocationStatuses.length > 0 && <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-3">
+          <div className="text-xs font-semibold text-slate-200">Global device revocation receipts</div>
+          <p className="text-xs leading-relaxed text-slate-400">ACK means that the recipient device acknowledged a locally verified owner-signed revocation notice. PENDING means no ACK is recorded; it does not prove that the device is offline.</p>
+          {ownedRevocationStatuses.map((event) => <div key={event.eventId} className="space-y-2 rounded-lg border border-slate-800 p-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0 flex-1"><div className="break-all font-mono text-xs text-slate-200">{event.deviceId}</div><div className="text-xs text-slate-400">Generation {event.generation} · {event.acknowledgedCount}/{event.requiredRecipientCount} ACKs</div></div>
+              <span className={event.state === 'COMPLETE' ? 'rounded border border-emerald-500/30 px-2 py-1 text-xs text-emerald-200' : event.state === 'NO_RECIPIENTS' ? 'rounded border border-slate-700 px-2 py-1 text-xs text-slate-300' : 'rounded border border-amber-500/30 px-2 py-1 text-xs text-amber-200'}>{event.state}</span>
+            </div>
+            {event.state === 'NO_RECIPIENTS' ? <p className="text-xs text-slate-400">No active peer devices were in the required recipient snapshot; no peer ACK was expected.</p> : <div className="space-y-1">
+              {event.recipients.map((recipient) => <div key={recipient.deviceId} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="break-all font-mono text-slate-400">{recipient.deviceId}</span>
+                <span className={recipient.acknowledged ? 'text-emerald-300' : 'text-amber-200'}>{recipient.status}{recipient.acknowledgedAt ? ' · ' + new Date(recipient.acknowledgedAt * 1000).toLocaleString() : ''}</span>
+              </div>)}
+            </div>}
+          </div>)}
+        </div>}
       </section></div></details>
+
 
       <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Advanced: restricted Internet gateway</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-cyan-500/25 bg-[#0A0B0D] p-3">
         <div className="flex items-center justify-between gap-2">

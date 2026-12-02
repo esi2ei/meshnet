@@ -646,8 +646,11 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
 
 
     def test_owner_linked_device_sybil_registry_and_signed_global_revocation(self):
-        owner, linked = SignedClient(self.base), SignedClient(self.base)
-        owner.enroll(issue_enrollment_token(self.base)); linked.enroll(issue_enrollment_token(self.base))
+        owner, linked, peer, outsider = (
+            SignedClient(self.base), SignedClient(self.base), SignedClient(self.base), SignedClient(self.base)
+        )
+        for client in (owner, linked, peer, outsider):
+            client.enroll(issue_enrollment_token(self.base))
         group="ownerRootGroup_01"
         owner.request("POST","/v1/groups",{"groupId":group,"quorumPercent":50},expected=201)
         fingerprint=hashlib.sha256(base64.urlsafe_b64decode(linked.public+"="*((4-len(linked.public)%4)%4))).hexdigest()
@@ -658,15 +661,16 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
             "signature":owner.sign_detached("meshnet.owner-device-approval.v1",canonical)
         })
         owner.request("POST",f"/v1/groups/{group}/members/{linked.device}",{"role":"member"})
+        owner.request("POST",f"/v1/groups/{group}/members/{peer.device}",{"role":"member"})
         readiness=owner.request("GET",f"/v1/groups/{group}/sybil-readiness")
         self.assertTrue(readiness["eligible"])
-        self.assertEqual(readiness["identityCount"],1)
-        self.assertEqual(readiness["deviceCount"],2)
+        self.assertEqual(readiness["identityCount"],2)
+        self.assertEqual(readiness["deviceCount"],3)
         self.assertEqual(owner.request("GET","/v1/devices/owned")["devices"][0]["deviceId"],linked.device)
         preview=owner.request("GET",f"/v1/devices/{linked.device}/revocation-preview")
-        self.assertEqual(preview["recipients"],[owner.device])
+        recipients=sorted([owner.device,peer.device])
+        self.assertEqual(preview["recipients"],recipients)
         created=int(time.time()*1000); next_generation=2; event_id=b64u(secrets.token_bytes(18))
-        recipients=preview["recipients"]
         payload=("meshnet-device-revocation-v1\n"+linked.device+"\n"+fingerprint+"\n"+
                  str(next_generation)+"\n"+str(created)+"\n"+"".join(x+"\n" for x in sorted(recipients))).encode()
         revoked=owner.request("POST",f"/v1/devices/{linked.device}/revoke",{
@@ -674,13 +678,79 @@ class ControlPlaneIntegrationTest(unittest.TestCase):
             "signature":owner.sign_detached("meshnet-device-revocation-v1",payload)
         })
         self.assertEqual(revoked["state"],"REVOKED")
-        pending=owner.request("GET","/v1/devices/revocations/pending")["events"]
-        self.assertEqual(len(pending),1); self.assertEqual(pending[0]["eventId"],event_id)
+        self.assertEqual(revoked["deliveryPending"],2)
+
+        # The owner sees durable per-device acknowledgement state, not just the initial pending count.
+        status=owner.request("GET","/v1/devices/revocations/owned")
+        self.assertEqual(len(status["events"]),1)
+        event=status["events"][0]
+        self.assertEqual(event["eventId"],event_id)
+        self.assertEqual(event["state"],"PENDING")
+        self.assertEqual((event["requiredRecipientCount"],event["acknowledgedCount"],event["pendingCount"]),(2,0,2))
+        self.assertEqual({row["deviceId"] for row in event["recipients"]},set(recipients))
+        self.assertTrue(all(row["status"]=="PENDING" for row in event["recipients"]))
+
+        # Non-owners cannot see the event history, while its required peer can still fetch the notice.
+        self.assertEqual(peer.request("GET","/v1/devices/revocations/owned")["events"],[])
+        self.assertEqual(outsider.request("GET","/v1/devices/revocations/owned")["events"],[])
+        peer_pending=peer.request("GET","/v1/devices/revocations/pending")["events"]
+        self.assertEqual(len(peer_pending),1)
+        peer.request("POST",f"/v1/devices/revocations/{event_id}/ack",{})
         owner.request("POST",f"/v1/devices/revocations/{event_id}/ack",{})
         self.assertEqual(owner.request("GET","/v1/devices/revocations/pending")["events"],[])
+
+        status=owner.request("GET","/v1/devices/revocations/owned")["events"][0]
+        self.assertEqual(status["state"],"COMPLETE")
+        self.assertTrue(status["complete"])
+        self.assertEqual((status["requiredRecipientCount"],status["acknowledgedCount"],status["pendingCount"]),(2,2,0))
+        self.assertTrue(all(row["status"]=="ACKNOWLEDGED" and row["acknowledgedAt"] > 0 for row in status["recipients"]))
+
+        # A missing delivery row cannot erase a recipient from the signed snapshot
+        # or make a revocation appear complete.
+        with api.DB.session(write=True) as conn:
+            api.DB.execute(conn,
+                "DELETE FROM device_revocation_deliveries WHERE event_id=? AND recipient_device_id=?",
+                (event_id,peer.device))
+        incomplete=owner.request("GET","/v1/devices/revocations/owned")["events"][0]
+        self.assertEqual(incomplete["state"],"PENDING")
+        self.assertFalse(incomplete["complete"])
+        self.assertEqual((incomplete["requiredRecipientCount"],incomplete["acknowledgedCount"],incomplete["pendingCount"]),(2,1,1))
+        missing=next(row for row in incomplete["recipients"] if row["deviceId"]==peer.device)
+        self.assertEqual(missing["status"],"PENDING")
+        self.assertIsNone(missing["acknowledgedAt"])
+
         with api.DB.session() as conn:
             row=api.DB.fetchone(conn,"SELECT state FROM devices WHERE device_id=?",(linked.device,))
         self.assertEqual(row["state"],"REVOKED")
+
+    def test_owner_revocation_status_reports_no_active_recipients(self):
+        owner, target = SignedClient(self.base), SignedClient(self.base)
+        owner.enroll(issue_enrollment_token(self.base))
+        target.enroll(issue_enrollment_token(self.base))
+        fingerprint=hashlib.sha256(base64.urlsafe_b64decode(target.public+"="*((4-len(target.public)%4)%4))).hexdigest()
+        created=int(time.time()*1000); generation=1
+        canonical="\n".join(("meshnet.owner-device-approval.v1",owner.device,target.device,fingerprint,str(generation),str(created))).encode()
+        owner.request("PUT",f"/v1/devices/{target.device}/owner-link",{
+            "fingerprint":fingerprint,"generation":generation,"createdAt":created,
+            "signature":owner.sign_detached("meshnet.owner-device-approval.v1",canonical)
+        })
+
+        preview=owner.request("GET",f"/v1/devices/{target.device}/revocation-preview")
+        self.assertEqual(preview["recipients"],[])
+        created=int(time.time()*1000); next_generation=2; event_id=b64u(secrets.token_bytes(18))
+        payload=("meshnet-device-revocation-v1\n"+target.device+"\n"+fingerprint+"\n"+
+                 str(next_generation)+"\n"+str(created)+"\n").encode()
+        revoked=owner.request("POST",f"/v1/devices/{target.device}/revoke",{
+            "eventId":event_id,"generation":next_generation,"createdAt":created,"recipients":[],
+            "signature":owner.sign_detached("meshnet-device-revocation-v1",payload)
+        })
+        self.assertEqual(revoked["deliveryPending"],0)
+        event=owner.request("GET","/v1/devices/revocations/owned")["events"][0]
+        self.assertEqual(event["eventId"],event_id)
+        self.assertEqual(event["state"],"NO_RECIPIENTS")
+        self.assertFalse(event["complete"])
+        self.assertEqual((event["requiredRecipientCount"],event["acknowledgedCount"],event["pendingCount"]),(0,0,0))
+        self.assertEqual(event["recipients"],[])
 
     def test_device_recovery_is_single_use_and_never_restores_group_membership(self):
         owner,new_device=SignedClient(self.base),SignedClient(self.base)
