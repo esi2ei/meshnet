@@ -8,6 +8,7 @@ checks = {
         "fun createEphemeralFrame(",
         "fun authenticateEphemeralHandshake(",
         "frame.destination != nodeId",
+        "frame.ttl != MeshFrame.MAX_TTL",
         "plaintext != expectedPayload",
         "identity == null || !MeshDeviceIdentity.verify(frame, plaintext)",
     ],
@@ -26,7 +27,7 @@ checks = {
         "onAuthenticatedControlPayload = ::acceptAuthenticatedRouteAdvertisement",
         "private var wifiLanTransport: MeshWifiLanTransport? = null",
         "wifiLanTransport = MeshWifiLanTransport(",
-        "router?.createEphemeralFrame(payload, destination = remoteNodeId, ttl = 1)",
+        "router?.createEphemeralFrame(payload, destination = remoteNodeId, ttl = MeshFrame.MAX_TTL)",
         'router?.authenticateEphemeralHandshake(frame, "LAN/$peer", expectedPayload) == true',
         "MeshWifiLanPolicy.mayAdmitLanHandshake(member.status, keyBound)",
         '0 -> frame.kind == MeshFrame.KIND_EPHEMERAL && plaintext.startsWith("~GM2|")',
@@ -132,7 +133,7 @@ checks = {
     "mobile/app/src/androidTest/java/com/meshnet/app/MeshRouterReceiptTest.kt": [
         "lanHandshakeRequiresSignedTargetedEphemeralFrameAndAuthorizedMembership",
         "val wrongChallenge = sender.createEphemeralFrame(",
-        "val response = receiver.createEphemeralFrame(responsePayload, destination = senderIdentity.nodeId, ttl = 1)",
+        "val response = receiver.createEphemeralFrame(responsePayload, destination = senderIdentity.nodeId, ttl = MeshFrame.MAX_TTL)",
         'assertFalse(nonMember.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", handshake))',
     ],
     "mobile/app/src/androidTest/java/com/meshnet/app/MeshWifiLanTransportTest.kt": [
