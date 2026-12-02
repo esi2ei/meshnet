@@ -72,6 +72,7 @@ checks = {
         "manager.resolveService(discovered",
         "remoteAddress == null || !MeshWifiLanPolicy.isLocalAddress(remoteAddress)",
         "MeshWifiLanPolicy.shouldInitiateConnection(localNodeId, remoteNodeId)",
+        "MeshWifiLanPolicy.canStartConnectionAttempt(running.get(), connecting.size)",
         "MeshWifiLanPolicy.isLocalAddress(host)",
         "MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS",
         "MeshSocketPolicy.configure(socket)",
@@ -83,6 +84,7 @@ checks = {
         "doesNotConnectToItselfOrAnInvalidDiscoveryIdentity",
         "rejectsPublicAndLoopbackAddressesFromUntrustedDiscoveryRecords",
         "acceptsTheUrlSafeNodeIdAlphabetUsedByDeviceFingerprints",
+        "boundsConcurrentOutboundConnectionAttempts",
     ],
     "mobile/app/src/main/java/com/meshnet/app/MeshOfflineWalletStore.kt": [
         "fun configureDailyBudget(",
