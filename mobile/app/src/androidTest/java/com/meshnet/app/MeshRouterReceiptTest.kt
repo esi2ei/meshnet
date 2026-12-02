@@ -13,7 +13,9 @@ class MeshRouterReceiptTest {
         val passphrase = "a sufficiently long group passphrase"
         val senderIdentity = MeshDeviceIdentity.generateEphemeral()
         val receiverIdentity = MeshDeviceIdentity.generateEphemeral()
-        val handshake = "~LANH1"
+        val nonce = "fresh-session-challenge-128"
+        val requestPayload = MeshWifiLanHandshake.REQUEST_PREFIX + nonce
+        val responsePayload = MeshWifiLanHandshake.RESPONSE_PREFIX + nonce
         val senderSeen = mutableSetOf<String>()
         val receiverSeen = mutableSetOf<String>()
         val sender = MeshRouter(
@@ -37,17 +39,18 @@ class MeshRouterReceiptTest {
             identity = receiverIdentity,
             authorizeInboundFrame = { frame, plaintext, ingress ->
                 frame.origin == senderIdentity.nodeId &&
-                    plaintext == handshake && ingress == "LAN/192.168.43.2"
+                    plaintext == requestPayload && ingress == "LAN/192.168.43.2"
             }
         )
-        val valid = sender.createEphemeralFrame(handshake, destination = receiverIdentity.nodeId, ttl = 1)
-        assertTrue(receiver.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", handshake))
-        val response = receiver.createEphemeralFrame(handshake, destination = senderIdentity.nodeId, ttl = 1)
-        assertTrue(sender.authenticateEphemeralHandshake(response, "LAN/192.168.43.3", handshake))
-        assertFalse(receiver.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", "wrong-handshake"))
+        val valid = sender.createEphemeralFrame(requestPayload, destination = receiverIdentity.nodeId, ttl = 1)
+        assertTrue(receiver.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", requestPayload))
+        val response = receiver.createEphemeralFrame(responsePayload, destination = senderIdentity.nodeId, ttl = 1)
+        assertTrue(sender.authenticateEphemeralHandshake(response, "LAN/192.168.43.3", responsePayload))
+        assertFalse(sender.authenticateEphemeralHandshake(response, "LAN/192.168.43.3",
+            MeshWifiLanHandshake.RESPONSE_PREFIX + "different-session-challenge"))
 
-        val wrongDestination = sender.createEphemeralFrame(handshake, destination = "other_receiver", ttl = 1)
-        assertFalse(receiver.authenticateEphemeralHandshake(wrongDestination, "LAN/192.168.43.2", handshake))
+        val wrongDestination = sender.createEphemeralFrame(requestPayload, destination = "other_receiver", ttl = 1)
+        assertFalse(receiver.authenticateEphemeralHandshake(wrongDestination, "LAN/192.168.43.2", requestPayload))
 
         val unsignedSender = MeshRouter(
             nodeId = senderIdentity.nodeId,
@@ -58,8 +61,8 @@ class MeshRouterReceiptTest {
             markReceived = { _, _ -> false },
             acknowledge = { _, _ -> 0 }
         )
-        val unsigned = unsignedSender.createEphemeralFrame(handshake, destination = receiverIdentity.nodeId, ttl = 1)
-        assertFalse(receiver.authenticateEphemeralHandshake(unsigned, "LAN/192.168.43.2", handshake))
+        val unsigned = unsignedSender.createEphemeralFrame(requestPayload, destination = receiverIdentity.nodeId, ttl = 1)
+        assertFalse(receiver.authenticateEphemeralHandshake(unsigned, "LAN/192.168.43.2", requestPayload))
 
         val nonMember = MeshRouter(
             nodeId = receiverIdentity.nodeId,
@@ -72,7 +75,7 @@ class MeshRouterReceiptTest {
             identity = receiverIdentity,
             authorizeInboundFrame = { _, _, _ -> false }
         )
-        assertFalse(nonMember.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", handshake))
+        assertFalse(nonMember.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", requestPayload))
     }
 
     @Test
