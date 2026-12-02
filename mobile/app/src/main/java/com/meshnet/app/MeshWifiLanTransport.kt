@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import android.util.Base64
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
@@ -12,6 +13,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -25,8 +27,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MeshWifiLanTransport(
     context: Context,
     private val localNodeId: String,
-    private val createHandshakeFrame: (String) -> ByteArray?,
-    private val authenticateHandshake: (String, ByteArray) -> Boolean,
+    private val createHandshakeFrame: (String, String) -> ByteArray?,
+    private val authenticateHandshake: (String, ByteArray, String) -> Boolean,
     private val onPayload: (String, ByteArray) -> Boolean,
     private val onState: (String) -> Unit,
     private val onPeerConnection: (String, Boolean) -> Unit
@@ -233,13 +235,22 @@ class MeshWifiLanTransport(
                             runCatching { socket.close() }
                             break
                         }
-                        val handshake = createHandshakeFrame(remoteNodeId)
-                            ?: throw IOException("MeshNet LAN handshake could not be created")
-                        if (handshake.isEmpty() || handshake.size > MeshFrame.MAX_FRAME_BYTES) {
-                            throw IOException("Invalid MeshNet LAN handshake frame")
+                        socket.soTimeout = HANDSHAKE_TIMEOUT_MS
+                        val challengeInput = DataInputStream(socket.getInputStream())
+                        val magic = ByteArray(HANDSHAKE_MAGIC.size)
+                        challengeInput.readFully(magic)
+                        if (!magic.contentEquals(HANDSHAKE_MAGIC)) {
+                            throw IOException("Invalid MeshNet LAN challenge preamble")
                         }
+                        val nonce = ByteArray(HANDSHAKE_NONCE_BYTES)
+                        challengeInput.readFully(nonce)
+                        val nonceToken = encodeHandshakeNonce(nonce)
+                        val requestPayload = MeshWifiLanHandshake.REQUEST_PREFIX + nonceToken
+                        val responsePayload = MeshWifiLanHandshake.RESPONSE_PREFIX + nonceToken
+                        val handshake = createHandshakeFrame(remoteNodeId, requestPayload)
+                            ?: throw IOException("MeshNet LAN handshake could not be created")
                         writeFrame(socket, handshake)
-                        startReader(socket, remoteNodeId)
+                        startReader(socket, remoteNodeId, responsePayload)
                         readerOwnsAttempt = true
                         return@Thread
                     } catch (error: Exception) {
@@ -304,7 +315,7 @@ class MeshWifiLanTransport(
         }
     }
 
-    private fun startReader(socket: Socket, outboundNodeId: String? = null) {
+    private fun startReader(socket: Socket, outboundNodeId: String? = null, expectedFirstPayload: String? = null) {
         val address = socket.inetAddress?.hostAddress ?: "unknown"
         if (!reservePendingSocket(socket)) {
             outboundNodeId?.let { synchronized(connecting) { connecting.remove(it) } }
@@ -314,10 +325,27 @@ class MeshWifiLanTransport(
             Thread({
                 var authenticated = false
                 try {
-                    // The initiator sends a targeted signed handshake first. The socket remains
-                    // pending until both the side-effect-free preflight and Router acceptance pass.
+                    // The accepting endpoint issues a fresh 128-bit challenge before accepting
+                    // the first frame. The initiator must sign an encrypted response bound to it.
                     socket.soTimeout = HANDSHAKE_TIMEOUT_MS
                     val input = DataInputStream(socket.getInputStream())
+                    val expectedPayload: String
+                    val responsePayload: String?
+                    if (outboundNodeId == null) {
+                        val nonce = ByteArray(HANDSHAKE_NONCE_BYTES)
+                        SecureRandom().nextBytes(nonce)
+                        val nonceToken = encodeHandshakeNonce(nonce)
+                        val output = DataOutputStream(socket.getOutputStream())
+                        output.write(HANDSHAKE_MAGIC)
+                        output.write(nonce)
+                        output.flush()
+                        expectedPayload = MeshWifiLanHandshake.REQUEST_PREFIX + nonceToken
+                        responsePayload = MeshWifiLanHandshake.RESPONSE_PREFIX + nonceToken
+                    } else {
+                        expectedPayload = expectedFirstPayload
+                            ?: throw IOException("Missing expected LAN handshake response")
+                        responsePayload = null
+                    }
                     while (running.get() && !socket.isClosed) {
                         val size = try {
                             input.readInt()
@@ -330,8 +358,8 @@ class MeshWifiLanTransport(
                         val frame = ByteArray(size)
                         input.readFully(frame)
                         if (!authenticated) {
-                            if (!authenticateHandshake(address, frame)) {
-                                throw IOException("Wi-Fi LAN handshake rejected by signature or membership policy")
+                            if (!authenticateHandshake(address, frame, expectedPayload)) {
+                                throw IOException("Wi-Fi LAN handshake rejected by signature, challenge or membership policy")
                             }
                             if (!onPayload(address, frame)) {
                                 throw IOException("Wi-Fi LAN handshake was not accepted by MeshRouter")
@@ -340,7 +368,9 @@ class MeshWifiLanTransport(
                             // The initiator already sent one and must not start a handshake loop.
                             if (outboundNodeId == null) {
                                 val remoteNodeId = MeshFrame.decode(frame).origin
-                                val response = createHandshakeFrame(remoteNodeId)
+                                val responseText = responsePayload
+                                    ?: throw IOException("Missing LAN challenge response payload")
+                                val response = createHandshakeFrame(remoteNodeId, responseText)
                                     ?: throw IOException("MeshNet LAN handshake response could not be created")
                                 writeFrame(socket, response)
                             }
@@ -372,6 +402,9 @@ class MeshWifiLanTransport(
             throw error
         }
     }
+
+    private fun encodeHandshakeNonce(nonce: ByteArray): String =
+        Base64.encodeToString(nonce, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
 
     private fun writeFrame(socket: Socket, frame: ByteArray) {
         if (frame.isEmpty() || frame.size > MeshFrame.MAX_FRAME_BYTES) {
@@ -454,10 +487,17 @@ class MeshWifiLanTransport(
         private const val NODE_ATTRIBUTE = "node"
         private const val CONNECT_TIMEOUT_MS = 5_000
         private const val HANDSHAKE_TIMEOUT_MS = 10_000
+        private const val HANDSHAKE_NONCE_BYTES = 16
+        private val HANDSHAKE_MAGIC = "MNL1".toByteArray(Charsets.US_ASCII)
         private const val CONNECT_ATTEMPTS = 3
         private const val RETRY_DELAY_MS = 800L
         private const val MAX_DISCOVERY_CANDIDATES = 64
     }
+}
+
+internal object MeshWifiLanHandshake {
+    const val REQUEST_PREFIX = "~LANH1|"
+    const val RESPONSE_PREFIX = "~LANR1|"
 }
 
 internal object MeshWifiLanPolicy {
