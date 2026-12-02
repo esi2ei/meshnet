@@ -34,7 +34,9 @@ internal class MeshRouter(
     /** Additional app-level authorization after encryption and the origin device signature verify. */
     private val authorizeInboundFrame: (MeshFrame, String, String?) -> Boolean = { _, _, _ -> true },
     /** Receives authenticated app-control payloads with the physical ingress peer for route learning. */
-    private val onAuthenticatedControlPayload: (String, String, String?) -> Boolean = { _, _, _ -> false }
+    private val onAuthenticatedControlPayload: (String, String, String?) -> Boolean = { _, _, _ -> false },
+    /** Private user-message content is kept separate from operational events and notifications. */
+    private val onPrivateMessage: (String) -> Unit = onMessage
 ) {
     private val seen = LinkedHashSet<String>()
     private val displayed = LinkedHashSet<String>()
@@ -77,14 +79,14 @@ internal class MeshRouter(
 
     /** Sends an authenticated unicast frame; unknown routes use bounded flooding. */
     @Synchronized
-    fun sendMessageTo(destination: String, text: String): Boolean {
+    fun sendMessageTo(destination: String, text: String, notify: Boolean = true): Boolean {
         require(destination.matches(Regex("[A-Za-z0-9_-]{1,32}")) && destination != nodeId) {
             "Invalid or local destination node ID"
         }
-        return sendMessageInternal(text, destination)
+        return sendMessageInternal(text, destination, notify)
     }
 
-    private fun sendMessageInternal(text: String, destination: String?): Boolean {
+    private fun sendMessageInternal(text: String, destination: String?, notify: Boolean = true): Boolean {
         require(text.isNotBlank()) { "Message cannot be empty" }
         require(text.toByteArray(Charsets.UTF_8).size <= MAX_PLAINTEXT_BYTES) {
             "Message is too large for a single MeshNet frame"
@@ -110,11 +112,13 @@ internal class MeshRouter(
         if (!accepted) {
             seen.remove(id)
             if (destination != null) forgetDestination(id)
-            onMessage("Outbox rejected message; it was not queued")
+            if (notify) onMessage("Outbox rejected message; it was not queued")
             return false
         }
         markReceived(id, createdAt)
-        onMessage(if (destination == null) "Message encrypted and queued; per-member group delivery confirmation is not available yet" else "Directed message encrypted and queued for $destination")
+        if (notify) {
+            onMessage(if (destination == null) "Message encrypted and queued; per-member group delivery confirmation is not available yet" else "Directed message encrypted and queued for $destination")
+        }
         return true
     }
 
@@ -209,7 +213,7 @@ internal class MeshRouter(
 
         val handled = onFramePayload(frame.origin, plaintext) || onPayload(plaintext)
         if (!handled && displayed.add(frame.id)) {
-            onMessage("${frame.origin}: $plaintext (hops: ${frame.hops.size - 1})")
+            onPrivateMessage("${frame.origin}: $plaintext (hops: ${frame.hops.size - 1})")
             trim(displayed)
         } else {
             remember(displayed, frame.id)
