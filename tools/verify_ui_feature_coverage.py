@@ -182,6 +182,8 @@ for label, foreground, background in (
 
 if not re.search(r"\.meshnet-control\s+:is\(button, input, select, textarea\)\s*\{[^}]*min-height:\s*48px", styles, re.S):
     fail("Dashboard interactive controls must retain 48 px minimum targets")
+if not re.search(r"\.mn-primary-action\s*,\s*\.mn-secondary-action\s*\{[^}]*min-height:\s*48px", styles, re.S):
+    fail("Home primary and secondary action buttons must retain 48 px minimum touch targets")
 if not re.search(r"\.meshnet-control\s+summary\s*\{[^}]*min-height:\s*48px", styles, re.S):
     fail("Dashboard disclosure summaries must retain 48 px minimum touch targets")
 if not re.search(r"\.mn-help-disclosure\s+summary\s*\{[^}]*min-height:\s*48px", styles, re.S):
