@@ -108,7 +108,7 @@ PR [#80](https://github.com/esi2ei/meshnet/pull/80) adds Android NSD/DNS-SD TCP 
 
 Security review strengthened LAN admission beyond TCP and mDNS discovery:
 - Discovery TXT metadata is only a connection hint.
-- Both endpoints exchange an identity-signed, encrypted ephemeral `~LANH1` handshake targeted to the opposite node with TTL 1. The receiver validates frame kind, exact destination, TTL/hops, group-key decryption, device signature and local membership before passing it through `MeshRouter.receive`.
+- Both endpoints exchange an identity-signed, encrypted ephemeral `~LANH1` handshake targeted to the opposite node with the protocol-standard TTL and exact destination. This preserves the MeshFrame `ttl + hops.size == MAX_TTL + 1` invariant; exact destination binding makes the handshake terminal and non-relayed. The receiver validates frame kind, exact destination, TTL/hops, group-key decryption, device signature and local membership before passing it through `MeshRouter.receive`.
 - The accepting endpoint returns its own signed targeted handshake directly over the pending socket; the handshake is not relayed.
 - A LAN peer is added to the active socket registry only after both sides accept the handshake. The service allows LAN handshake admission only for a roster entry in `ACTIVE` state with its enrolled public key. Unknown or `INCOMPLETE` membership must complete the existing membership anti-entropy path over an already-established supported transport before LAN admission.
 - Pending and active sockets share one eight-slot resource ceiling. The first-frame handshake has a 10-second timeout; pending sockets are closed on stop.
