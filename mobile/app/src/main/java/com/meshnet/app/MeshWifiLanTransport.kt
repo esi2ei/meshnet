@@ -203,7 +203,16 @@ class MeshWifiLanTransport(
     }
 
     private fun connectToPeer(remoteNodeId: String, host: InetAddress, port: Int) {
-        if (!running.get() || !connecting.add(remoteNodeId)) return
+        // A discovery flood must not create an unbounded number of outbound daemon threads.
+        // Bound pending attempts by the same peer-resource ceiling as active sockets.
+        val admitted = synchronized(connecting) {
+            MeshWifiLanPolicy.canStartConnectionAttempt(running.get(), connecting.size) &&
+                connecting.add(remoteNodeId)
+        }
+        if (!admitted) {
+            if (running.get()) onState("Wi-Fi LAN connection-attempt limit reached")
+            return
+        }
         Thread({
             var lastError: Exception? = null
             try {
@@ -239,7 +248,7 @@ class MeshWifiLanTransport(
                     onState("Wi-Fi LAN connection failed: ${lastError?.message ?: "peer unavailable"}")
                 }
             } finally {
-                connecting.remove(remoteNodeId)
+                synchronized(connecting) { connecting.remove(remoteNodeId) }
             }
         }, "meshnet-wifi-lan-connect").apply {
             isDaemon = true
@@ -370,6 +379,9 @@ class MeshWifiLanTransport(
 }
 
 internal object MeshWifiLanPolicy {
+    fun canStartConnectionAttempt(running: Boolean, pendingAttempts: Int): Boolean =
+        running && pendingAttempts in 0 until MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS
+
     fun isValidNodeId(value: String): Boolean =
         value.length in 1..32 && value.all {
             it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-'
