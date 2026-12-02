@@ -3684,7 +3684,7 @@ class MeshForegroundService : Service() {
                         @Suppress("DEPRECATION")
                         val credentials = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                             val config = reservation.softApConfiguration
-                            config.ssid to (config.passphrase ?: "")
+                            (config.ssid ?: throw IllegalStateException("Android did not return hotspot SSID")) to (config.passphrase ?: "")
                         } else {
                             val config = reservation.wifiConfiguration
                                 ?: throw IllegalStateException("Android did not return hotspot configuration")
