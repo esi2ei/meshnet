@@ -39,6 +39,15 @@ class MeshWifiLanTransportTest {
     }
 
     @Test
+    fun lanHandshakeAdmissionRequiresAnActiveKeyBoundMember() {
+        assertTrue(MeshWifiLanPolicy.mayAdmitLanHandshake("ACTIVE", true))
+        assertFalse(MeshWifiLanPolicy.mayAdmitLanHandshake("ACTIVE", false))
+        assertFalse(MeshWifiLanPolicy.mayAdmitLanHandshake("INCOMPLETE", true))
+        assertFalse(MeshWifiLanPolicy.mayAdmitLanHandshake("REVOKED", true))
+        assertFalse(MeshWifiLanPolicy.mayAdmitLanHandshake(null, true))
+    }
+
+    @Test
     fun boundsConcurrentOutboundConnectionAttempts() {
         assertTrue(MeshWifiLanPolicy.canStartConnectionAttempt(true, 0))
         assertTrue(MeshWifiLanPolicy.canStartConnectionAttempt(true, 7))
