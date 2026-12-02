@@ -3952,7 +3952,9 @@ class MeshForegroundService : Service() {
                             val keyBound = member.publicKey == frame.deviceKey &&
                                 MeshDeviceIdentity.verifyPublicKeyBinding(member.publicKey, frame.origin)
                             when (member.status) {
-                                "ACTIVE" -> keyBound
+                                "ACTIVE" -> if (plaintext == LAN_HANDSHAKE_PAYLOAD) {
+                                    MeshWifiLanPolicy.mayAdmitLanHandshake(member.status, keyBound)
+                                } else keyBound
                                 // An incomplete replica may receive only membership sync pages so
                                 // anti-entropy can repair the local projection; no application data.
                                 "INCOMPLETE" -> keyBound && frame.kind == MeshFrame.KIND_EPHEMERAL &&
