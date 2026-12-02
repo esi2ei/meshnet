@@ -114,7 +114,7 @@ checks = {
         "native?.startLocalOnlyHotspot()",
         "native?.stopLocalOnlyHotspot()",
         "Start local-only hotspot",
-        "This local-only hotspot lets nearby devices join this mesh without a router",
+        "A local-only hotspot lets nearby devices join this mesh without a router",
         "Signed group governance journal",
         "runtime.groupPolicyJournalStatus.rows.map",
     ],
