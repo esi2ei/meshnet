@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MeshWifiLanTransport(
     context: Context,
     private val localNodeId: String,
-    private val onPayload: (String, ByteArray) -> Unit,
+    private val onPayload: (String, ByteArray) -> Boolean,
     private val onState: (String) -> Unit,
     private val onPeerConnection: (String, Boolean) -> Unit
 ) {
@@ -286,7 +286,11 @@ class MeshWifiLanTransport(
         val address = socket.inetAddress?.hostAddress ?: "unknown"
         Thread({
             try {
+                // Do not let an unauthenticated local TCP client occupy a peer slot forever.
+                // The first frame must pass MeshRouter's cryptographic and membership checks.
+                socket.soTimeout = HANDSHAKE_TIMEOUT_MS
                 val input = DataInputStream(socket.getInputStream())
+                var authenticated = false
                 while (running.get() && !socket.isClosed) {
                     val size = try {
                         input.readInt()
@@ -298,7 +302,13 @@ class MeshWifiLanTransport(
                     }
                     val frame = ByteArray(size)
                     input.readFully(frame)
-                    onPayload(address, frame)
+                    if (!onPayload(address, frame)) {
+                        throw IOException("Wi-Fi LAN frame rejected by authentication or membership policy")
+                    }
+                    if (!authenticated) {
+                        authenticated = true
+                        socket.soTimeout = 0
+                    }
                 }
             } catch (error: Exception) {
                 if (running.get()) onState("Wi-Fi LAN peer stream ended: ${error.message}")
@@ -372,6 +382,7 @@ class MeshWifiLanTransport(
         private const val SERVICE_TYPE = "_meshnet._tcp."
         private const val NODE_ATTRIBUTE = "node"
         private const val CONNECT_TIMEOUT_MS = 5_000
+        private const val HANDSHAKE_TIMEOUT_MS = 10_000
         private const val CONNECT_ATTEMPTS = 3
         private const val RETRY_DELAY_MS = 800L
         private const val MAX_DISCOVERY_CANDIDATES = 64
