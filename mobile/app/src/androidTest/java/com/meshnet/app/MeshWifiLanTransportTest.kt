@@ -27,8 +27,12 @@ class MeshWifiLanTransportTest {
     fun rejectsPublicAndLoopbackAddressesFromUntrustedDiscoveryRecords() {
         assertTrue(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("192.168.43.1")))
         assertTrue(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("169.254.1.1")))
+        assertTrue(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("fc00::1")))
+        assertTrue(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("fd12:3456::1")))
         assertFalse(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("8.8.8.8")))
+        assertFalse(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("2001:db8::1")))
         assertFalse(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("127.0.0.1")))
+        assertFalse(MeshWifiLanPolicy.isLocalAddress(InetAddress.getByName("::1")))
     }
 
     @Test
