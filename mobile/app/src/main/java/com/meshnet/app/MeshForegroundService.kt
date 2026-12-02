@@ -58,6 +58,7 @@ class MeshForegroundService : Service() {
     private var localHotspotPassphrase: String? = null
     private var localHotspotReadyListener: ((String, String) -> Unit)? = null
     private var localHotspotStarting = false
+    private var localHotspotGeneration = 0L
     private var router: MeshRouter? = null
     private var groupMembershipStore: MeshGroupMembershipStore? = null
     private var membershipSync: MeshMembershipSyncProtocol? = null
@@ -3674,6 +3675,8 @@ class MeshForegroundService : Service() {
             ?: throw IllegalStateException("Android Wi-Fi service is unavailable")
         localHotspotStarting = true
         localHotspotReadyListener = onReady
+        localHotspotGeneration += 1L
+        val generation = localHotspotGeneration
         try {
             manager.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
                 override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
@@ -3694,17 +3697,24 @@ class MeshForegroundService : Service() {
                     }.getOrElse { error ->
                         runCatching { reservation.close() }
                         synchronized(this@MeshForegroundService) {
-                            localHotspotStarting = false
-                            localHotspotReadyListener = null
+                            if (localHotspotGeneration == generation) {
+                                localHotspotStarting = false
+                                localHotspotReadyListener = null
+                            }
                         }
-                        emit("Local-only hotspot credentials could not be read: ${error.message}")
+                        if (localHotspotGeneration == generation) {
+                            emit("Local-only hotspot credentials could not be read: ${error.message}")
+                        }
                         return
                     }
                     val callback = synchronized(this@MeshForegroundService) {
-                        if (router == null || serviceSessionState != ServiceSessionState.CONNECTED) {
+                        if (localHotspotGeneration != generation ||
+                            router == null || serviceSessionState != ServiceSessionState.CONNECTED) {
                             runCatching { reservation.close() }
-                            localHotspotStarting = false
-                            localHotspotReadyListener = null
+                            if (localHotspotGeneration == generation) {
+                                localHotspotStarting = false
+                                localHotspotReadyListener = null
+                            }
                             null
                         } else {
                             localHotspotReservation = reservation
@@ -3723,21 +3733,28 @@ class MeshForegroundService : Service() {
                 }
 
                 override fun onStopped() {
-                    synchronized(this@MeshForegroundService) {
-                        localHotspotReservation = null
-                        localHotspotSsid = null
-                        localHotspotPassphrase = null
-                        localHotspotStarting = false
-                        localHotspotReadyListener = null
+                    val current = synchronized(this@MeshForegroundService) {
+                        if (localHotspotGeneration != generation) false else {
+                            localHotspotReservation = null
+                            localHotspotSsid = null
+                            localHotspotPassphrase = null
+                            localHotspotStarting = false
+                            localHotspotReadyListener = null
+                            true
+                        }
                     }
-                    emit("Android local-only hotspot stopped by the system or user")
+                    if (current) emit("Android local-only hotspot stopped by the system or user")
                 }
 
                 override fun onFailed(reason: Int) {
-                    synchronized(this@MeshForegroundService) {
-                        localHotspotStarting = false
-                        localHotspotReadyListener = null
+                    val current = synchronized(this@MeshForegroundService) {
+                        if (localHotspotGeneration != generation) false else {
+                            localHotspotStarting = false
+                            localHotspotReadyListener = null
+                            true
+                        }
                     }
+                    if (!current) return
                     val detail = when (reason) {
                         ERROR_NO_CHANNEL -> "no compatible Wi-Fi channel"
                         ERROR_INCOMPATIBLE_MODE -> "Wi-Fi is in an incompatible operating mode"
@@ -3748,8 +3765,10 @@ class MeshForegroundService : Service() {
                 }
             }, Handler(Looper.getMainLooper()))
         } catch (error: Exception) {
-            localHotspotStarting = false
-            localHotspotReadyListener = null
+            if (localHotspotGeneration == generation) {
+                localHotspotStarting = false
+                localHotspotReadyListener = null
+            }
             throw error
         }
     }
@@ -3758,6 +3777,7 @@ class MeshForegroundService : Service() {
     fun stopLocalOnlyHotspot() {
         val reservation = localHotspotReservation
         val wasStarting = localHotspotStarting
+        localHotspotGeneration += 1L
         localHotspotReservation = null
         localHotspotSsid = null
         localHotspotPassphrase = null
