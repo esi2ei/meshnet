@@ -6,6 +6,19 @@
 **Runtime baseline:** PR #64 receiver replay persistence (`401c21c88b3c55e9623855fffcf90d153bcfc182`), test-only PR #66 capacity regression (`919a368891e774a5b4d093909bd332a9a8b1b8b41`), PR #71 TUN delivery/ACK integrity (`5e367eef2ecfb4bb8d404a60c8ef599eb3973686`) and PR #74 bounded TUN read backpressure (`8517f0bbd49ed9e236f2756de838a522dd109adb`). PR #71 makes receiver TUN delivery an explicit Boolean acceptance; the receiver commits its completion marker and sends ACK only after local TUN write/flush succeeds. PR #74 adds typed send/wait outcomes and a bounded 16-second producer wait only for temporary queue saturation. Each TUN packet captures a session before the blocking read; retry sends and DNS address lookup remain pinned to the original group router. Group replacement and VPN shutdown cancel the session without false timeout/drop reporting. Existing 32-packet durable retry queue, 15-second lifetime, four-attempt bound, wire format and offline-first routing are preserved. Exact-head PR #74 CI #638 passed 467 API 36 tests (0 failed, 0 skipped); Node 22 typecheck/build, offline infrastructure/security/roadmap validation, APK build/signature/checksum and artifact upload passed. Native E2EE #313 passed Rust Olm/Megolm tests, Android library build and ABI verification. The transport remains at-least-once: a crash between successful TUN delivery and durable receiver completion-marker commit can still cause redelivery. Per-destination fairness, multi-peer performance and physical-device acceptance remain open; #32/NET-03 is not closed.
 **Rule:** This file is the active execution queue. Completed implementation tasks and superseded duplicate modules are intentionally omitted. Historical implementation evidence remains in `ROADMAP_AUDIT.md`, `meshnet-roadmap-integration-audit-v27.md`, and `ROADMAP_MODULE_INTEGRATION_DECISIONS.md`. The populated scaffold is retained because it contains source, tests, specifications and external-evidence forms—not merely completed-task notes.
 
+
+## P1 — additional local-network transport acceptance
+
+### NET-04 — hotspot, infrastructure Wi-Fi and wired LAN interoperability
+- The Android runtime now starts an NSD/DNS-SD TCP transport with the local mesh session. It can carry the same authenticated MeshNet frames over a phone hotspot, shared Wi-Fi access point, and Ethernet/USB-tethered LAN where Android exposes multicast service discovery.
+- The portable hotspot remains user-controlled in Android Settings; the app does not silently activate tethering or handle the hotspot password.
+- Discovery metadata is not an authorization boundary. Keep peer identity, frame signatures, group membership checks and bounded socket admission in the existing security path.
+- Validate on physical phones across Android/OEM combinations: hotspot owner-to-client, client-to-client, normal AP, AP/client isolation, multicast filtering, Wi-Fi-to-cellular transitions, multiple peers, relay routing, connection teardown/reconnect, and battery/data usage.
+- Add a manual IP/port fallback for networks that suppress mDNS; evaluate Bluetooth Classic RFCOMM as an explicitly paired-device fallback. NFC may assist out-of-band bootstrap but is not a bulk data transport.
+
+**Exit evidence:** two- and three-device physical test matrix with exact Android versions/OEMs, mDNS visibility, TCP connection and authenticated frame delivery, hotspot/AP isolation findings, reconnect/route-churn results, and resource measurements. Emulator/source tests alone do not close this item.
+
+
 ## P0 — security and messaging acceptance
 
 ### NOTIF-01 — Android notification privacy boundary
