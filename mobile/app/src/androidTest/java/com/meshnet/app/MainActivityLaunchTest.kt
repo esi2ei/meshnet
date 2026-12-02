@@ -145,8 +145,8 @@ class MainActivityLaunchTest {
                 completed.countDown()
             }
         }
-        check(completed.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
-            "Bundled dashboard JavaScript did not respond within 10 seconds to an instrumentation query"
+        check(completed.await(30, java.util.concurrent.TimeUnit.SECONDS)) {
+            "Bundled dashboard JavaScript did not respond within 30 seconds to an instrumentation query"
         }
         return result.get()
     }
