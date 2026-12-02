@@ -50,6 +50,7 @@ class MeshForegroundService : Service() {
     private var transport: MeshBleTransport? = null
     private var wifiTransport: MeshWifiDirectTransport? = null
     private var wifiAwareTransport: MeshWifiAwareTransport? = null
+    private var wifiLanTransport: MeshWifiLanTransport? = null
     private var router: MeshRouter? = null
     private var groupMembershipStore: MeshGroupMembershipStore? = null
     private var membershipSync: MeshMembershipSyncProtocol? = null
@@ -3158,6 +3159,7 @@ class MeshForegroundService : Service() {
                 "BLE/GATT" -> "BLE"
                 "Wi-Fi Direct" -> "P2P"
                 "Wi-Fi Aware" -> "AWARE"
+                "Wi-Fi LAN" -> "LAN"
                 else -> null
             }
             if (routeTransport != null) {
@@ -3374,6 +3376,7 @@ class MeshForegroundService : Service() {
             "BLE" -> transport?.sendToPeer(frame, address) == true
             "P2P" -> wifiTransport?.sendToPeer(frame, address) == true
             "AWARE" -> wifiAwareTransport?.sendToPeer(frame, address) == true
+            "LAN" -> wifiLanTransport?.sendToPeer(frame, address) == true
             else -> false
         }
         linkQualityRegistry.record(peer, accepted, android.os.SystemClock.elapsedRealtime() - startedAt)
@@ -3397,6 +3400,7 @@ class MeshForegroundService : Service() {
             "BLE" -> transport?.sendToPeer(frame, address) == true
             "P2P" -> wifiTransport?.sendToPeer(frame, address) == true
             "AWARE" -> wifiAwareTransport?.sendToPeer(frame, address) == true
+            "LAN" -> wifiLanTransport?.sendToPeer(frame, address) == true
             else -> false
         }
         linkQualityRegistry.record(peer, accepted, android.os.SystemClock.elapsedRealtime() - startedAt)
@@ -3415,8 +3419,9 @@ class MeshForegroundService : Service() {
         val bleSent = transport?.sendToPeers(frame, if (ingressTransport == "BLE") ingressAddress else null) == true
         val p2pSent = wifiTransport?.sendToPeers(frame, if (ingressTransport == "P2P") ingressAddress else null) == true
         val awareSent = wifiAwareTransport?.sendToPeers(frame, if (ingressTransport == "AWARE") ingressAddress else null) == true
-        val accepted = bleSent || p2pSent || awareSent || globalAccepted
-        if (durable && (bleSent || p2pSent || awareSent) && runCatching { MeshFrame.decode(frame).kind == MeshFrame.KIND_ACK }.getOrDefault(false)) {
+        val lanSent = wifiLanTransport?.sendToPeers(frame, if (ingressTransport == "LAN") ingressAddress else null) == true
+        val accepted = bleSent || p2pSent || awareSent || lanSent || globalAccepted
+        if (durable && (bleSent || p2pSent || awareSent || lanSent) && runCatching { MeshFrame.decode(frame).kind == MeshFrame.KIND_ACK }.getOrDefault(false)) {
             outbox.retireAcknowledgement(frame)
         }
         return accepted
@@ -3766,8 +3771,9 @@ class MeshForegroundService : Service() {
                         val bleAccepted = transport?.sendToPeers(frame) == true
                         val wifiAccepted = wifiTransport?.sendToPeers(frame) == true
                         val awareAccepted = wifiAwareTransport?.sendToPeers(frame) == true
-                        if (bleAccepted || wifiAccepted || awareAccepted) outbox.retireAcknowledgement(frame)
-                        bleAccepted || wifiAccepted || awareAccepted || globalAccepted || outbox.containsFrame(frame)
+                        val lanAccepted = wifiLanTransport?.sendToPeers(frame) == true
+                        if (bleAccepted || wifiAccepted || awareAccepted || lanAccepted) outbox.retireAcknowledgement(frame)
+                        bleAccepted || wifiAccepted || awareAccepted || lanAccepted || globalAccepted || outbox.containsFrame(frame)
                     }
                 },
                 onMessage = ::emit,
@@ -3817,7 +3823,8 @@ class MeshForegroundService : Service() {
                     val bleSent = transport?.sendToPeers(frame) == true
                     val p2pSent = wifiTransport?.sendToPeers(frame) == true
                     val awareSent = wifiAwareTransport?.sendToPeers(frame) == true
-                    bleSent || p2pSent || awareSent
+                    val lanSent = wifiLanTransport?.sendToPeers(frame) == true
+                    bleSent || p2pSent || awareSent || lanSent
                 },
                 onEphemeralPayload = { origin, plaintext ->
                     if (membershipSync?.accept(origin, plaintext) != true) {
@@ -3929,6 +3936,18 @@ class MeshForegroundService : Service() {
                 )
                 runCatching { wifiAwareTransport?.start() }
                     .onFailure { emit("Wi-Fi Aware unavailable; other transports remain active: ${it.message}") }
+                wifiLanTransport = MeshWifiLanTransport(
+                    this,
+                    nodeId,
+                    { peer, payload -> router?.receive(payload, "LAN/$peer") },
+                    { state ->
+                        emit(state)
+                        handleTransportState(state)
+                    },
+                    { address, connected -> recordPeerConnection("Wi-Fi LAN", address, connected) }
+                )
+                runCatching { wifiLanTransport?.start() }
+                    .onFailure { emit("Wi-Fi LAN/hotspot transport unavailable; BLE and peer-to-peer Wi-Fi remain active: ${it.message}") }
                 if (transport == null) startWifiDirectFallback("BLE could not initialize")
                 emit("Mesh service started · BLE ${if (transport != null) "initialized" else "unavailable"} · Node $nodeId; local Wi-Fi fallback is available when supported")
                 localMembershipJoin?.let { membershipSync?.publish(it) }
@@ -3997,7 +4016,8 @@ class MeshForegroundService : Service() {
             val bleAccepted = transport?.sendToPeers(frame) == true
             val wifiAccepted = wifiTransport?.sendToPeers(frame) == true
             val awareAccepted = wifiAwareTransport?.sendToPeers(frame) == true
-            if (!bleAccepted && !wifiAccepted && !awareAccepted) return
+            val lanAccepted = wifiLanTransport?.sendToPeers(frame) == true
+            if (!bleAccepted && !wifiAccepted && !awareAccepted && !lanAccepted) return
             outbox.noteReplay(frame)
             outbox.retireAcknowledgement(frame)
             replayIndex++
@@ -4087,6 +4107,8 @@ class MeshForegroundService : Service() {
         wifiTransport = null
         wifiAwareTransport?.stop()
         wifiAwareTransport = null
+        wifiLanTransport?.stop()
+        wifiLanTransport = null
         peerRegistry.clear()
         routeRegistry.clear()
         authenticatedRouteControl = null
