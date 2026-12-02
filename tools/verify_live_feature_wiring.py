@@ -27,9 +27,9 @@ checks = {
         "private var wifiLanTransport: MeshWifiLanTransport? = null",
         "wifiLanTransport = MeshWifiLanTransport(",
         "router?.createEphemeralFrame(LAN_HANDSHAKE_PAYLOAD, destination = remoteNodeId, ttl = 1)",
-        "router?.authenticateEphemeralHandshake(frame, \"LAN/$peer\", LAN_HANDSHAKE_PAYLOAD) == true",
+        'router?.authenticateEphemeralHandshake(frame, "LAN/$peer", LAN_HANDSHAKE_PAYLOAD) == true',
         "plaintext == LAN_HANDSHAKE_PAYLOAD",
-        "private const val LAN_HANDSHAKE_PAYLOAD = \"~LANH1\"",
+        'private const val LAN_HANDSHAKE_PAYLOAD = "~LANH1"',
         'router?.receive(payload, "LAN/$peer") == true',
         "wifiLanTransport?.sendToPeers(frame)",
         "wifiLanTransport?.sendToPeer(frame, address)",
@@ -104,7 +104,7 @@ checks = {
     ],
     "mobile/app/src/androidTest/java/com/meshnet/app/MeshRouterReceiptTest.kt": [
         "lanHandshakeRequiresSignedTargetedEphemeralFrameAndAuthorizedMembership",
-        "assertFalse(nonMember.authenticateEphemeralHandshake(valid, \"LAN/192.168.43.2\", handshake))",
+        'assertFalse(nonMember.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", handshake))',
     ],
     "mobile/app/src/androidTest/java/com/meshnet/app/MeshWifiLanTransportTest.kt": [
         "onlyOneDeviceInitiatesTheSamePeerConnection",
