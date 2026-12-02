@@ -4,6 +4,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 checks = {
+    "mobile/app/src/main/java/com/meshnet/app/MeshRouter.kt": [
+        "fun createEphemeralFrame(",
+        "fun authenticateEphemeralHandshake(",
+        "frame.destination != nodeId",
+        "plaintext != expectedPayload",
+        "identity == null || !MeshDeviceIdentity.verify(frame, plaintext)",
+    ],
     "mobile/app/src/main/java/com/meshnet/app/MeshForegroundService.kt": [
         "requireActiveLocalMessageMember()",
         "GroupAclAndDirectAcl.allowed(",
@@ -19,6 +26,10 @@ checks = {
         "onAuthenticatedControlPayload = ::acceptAuthenticatedRouteAdvertisement",
         "private var wifiLanTransport: MeshWifiLanTransport? = null",
         "wifiLanTransport = MeshWifiLanTransport(",
+        "router?.createEphemeralFrame(LAN_HANDSHAKE_PAYLOAD, destination = remoteNodeId, ttl = 1)",
+        "router?.authenticateEphemeralHandshake(frame, \"LAN/$peer\", LAN_HANDSHAKE_PAYLOAD) == true",
+        "plaintext == LAN_HANDSHAKE_PAYLOAD",
+        "private const val LAN_HANDSHAKE_PAYLOAD = \"~LANH1\"",
         'router?.receive(payload, "LAN/$peer") == true',
         "wifiLanTransport?.sendToPeers(frame)",
         "wifiLanTransport?.sendToPeer(frame, address)",
@@ -60,6 +71,14 @@ checks = {
         'assertFalse(MeshLocalHotspotPolicy.hasProtectedCredentials("MeshNet-Local", "1234567"))',
     ],
     "mobile/app/src/main/java/com/meshnet/app/MeshWifiLanTransport.kt": [
+        "private val createHandshakeFrame: (String) -> ByteArray?",
+        "private val authenticateHandshake: (String, ByteArray) -> Boolean",
+        "pendingSockets.add(socket)",
+        "val handshake = createHandshakeFrame(remoteNodeId)",
+        "output.write(handshake)",
+        "if (!authenticateHandshake(address, frame))",
+        "if (!registerSocket(socket))",
+        "pendingSockets.toList().forEach",
         "class MeshWifiLanTransport(",
         "Android NSD (DNS-SD/mDNS)",
         'private const val SERVICE_TYPE = "_meshnet._tcp."',
@@ -82,6 +101,10 @@ checks = {
         "MeshSocketPolicy.configure(socket)",
         "input.readInt()",
         "output.writeInt(frame.size)",
+    ],
+    "mobile/app/src/androidTest/java/com/meshnet/app/MeshRouterReceiptTest.kt": [
+        "lanHandshakeRequiresSignedTargetedEphemeralFrameAndAuthorizedMembership",
+        "assertFalse(nonMember.authenticateEphemeralHandshake(valid, \"LAN/192.168.43.2\", handshake))",
     ],
     "mobile/app/src/androidTest/java/com/meshnet/app/MeshWifiLanTransportTest.kt": [
         "onlyOneDeviceInitiatesTheSamePeerConnection",
