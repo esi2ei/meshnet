@@ -644,7 +644,7 @@ class MeshRouterReceiptTest {
         )
         val forged = forgedBase.copy(nonce = nonce, ciphertext = ciphertext)
         val deliveredBefore = events.count { it.contains("signed mesh origin") }
-        destination.receive(forged.encode(), "radio/malicious-member")
+        assertFalse(destination.receive(forged.encode(), "radio/malicious-member"))
         assertEquals(deliveredBefore, events.count { it.contains("signed mesh origin") })
         assertTrue(events.any { it.contains("device identity signature") })
     }
