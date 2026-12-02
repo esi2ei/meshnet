@@ -110,6 +110,15 @@ The queue remains globally bounded, not fairly partitioned per destination. Mult
 
 ## P1 — QA, hardware and release
 
+### UX-01 — task-based dashboard and accessibility acceptance
+- Validate the React/WebView dashboard at 320 px width and on expanded Android windows, including increased system font/display scaling and keyboard navigation.
+- Exercise the More menu, Escape/focus restoration, Android system Back, all eight retained destinations and common Home → Message/File/Network tasks with TalkBack.
+- Run short moderated first-use sessions; record task completion, time, errors and observed confusion. AI-generated personas or simulated sessions are not user evidence.
+- Re-run the exact-head source verifier, Node typecheck/production build and API 36 launcher/navigation instrumentation after UI/test changes.
+- Inspect every rendered text/status state against its actual light/dark surface; the verifier's representative 4.5:1 checks are a regression guard, not a substitute for complete screen-level contrast review.
+
+**Exit evidence:** exact-head CI passes; screenshots or recordings and a device/OS matrix are attached; TalkBack and font-scale findings are recorded; moderated task evidence shows no critical navigation/accessibility blocker. Emulator CI alone does not close this item.
+
 ### QA-01 — reproducible offline build
 - Provision authentic Gradle wrapper JAR/distribution, Android SDK/build-tools and exact Gradle dependency cache on a trusted host.
 - `package-lock.json` (lockfile v3) is committed from the exact `package.json` manifest. The historical generation run (CI run `46438318187`, PR #55 head `c776a6d7`) passed `npm ci`, TypeScript and the Vite production build. The web job keys its npm cache from this lockfile and installs only with `npm ci`; the later PR #60 exact-head Node 22 job also passed dependency installation, typecheck and production build.

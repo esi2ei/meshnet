@@ -94,6 +94,18 @@ Regression tests cover the v6 callback split, message sender/plaintext redaction
 
 The exact-head Android run exposed a real regression in MeshOfflineLibrary.publish(): selecting an already-private local item regenerated its revision because an older public-publication tombstone still existed. The republish path now returns the existing private item unchanged, preserving its owner, revision and private visibility. Directed routing adds an explicit notification policy; private download/grant/revocation/direct-message and file-transfer sends suppress recipient-bearing operational notifications while keeping a generic in-app/service status. The versioned catalogue-revocation handler captures the prior visibility before removal and does not display a private content ID. Focused API 36 regressions and offline source-verifier guards accompany these changes. The exact-head CI run for this follow-up is the required evidence; physical notification-shade, lock-screen, history, wearable and OEM checks remain open.
 
+## PR #78 — task-oriented React/WebView UI redesign (2026-12-01)
+
+PR [#78](https://github.com/esi2ei/meshnet/pull/78) remains a Draft against `main`. Its working branch preserves the eight feature panels and existing Android bridge contract while moving four everyday destinations into primary navigation and the other four into More. Home is organized around the local mesh's actual state and common tasks; no Kotlin, Rust, JNI, persistence, wire protocol or offline-first behavior is changed.
+
+The More menu also synchronizes its ref before Android Back handling to avoid a stale-state race; both Escape and Android Back restore focus to the menu toggle. Choosing a secondary destination now restores focus after the active section changes, instead of leaving focus on a removed menu item. The updated API 36 instrumentation verifies Back dismissal/focus restoration while More is open, then the secondary-destination path to Settings → Home.
+
+The post-review accessibility follow-up enforces the 12 px CSS text floor and 48 px Home disclosure target, adds Escape dismissal/focus restoration and announces the current More destination with `aria-current`. The Android Back instrumentation now follows the new More → Settings → Home interaction instead of querying the removed eight-tab navigation.
+
+The follow-up also darkens secondary text where the initial light theme measured below 4.5:1 and adds WCAG contrast calculations for representative normal-text pairs in the source verifier. A complete rendered-state audit remains open.
+
+These changes are not merged or UX-accepted. Exact-head Node, offline-verifier, Android API 36 instrumentation and native E2EE checks must pass. Phone/tablet visual review, TalkBack, text scaling, physical-device behavior and moderated task testing remain separate acceptance gates.
+
 ## PR #79 — owner-visible global device revocation ACK status (2026-12-01)
 
 PR [#79](https://github.com/esi2ei/meshnet/pull/79) adds an owner-authenticated control-plane view of the latest 100 global device revocations, including per-required-recipient `PENDING` / `ACKNOWLEDGED` state and ACK timestamps. The Android service/native bridge and dashboard expose the owner view. The status is derived only from durable `device_revocation_deliveries` rows; `COMPLETE` requires every required recipient row to be acknowledged. A signed snapshot with no recipients is shown separately as `NO_RECIPIENTS` with `complete=false`, never as ACK-complete. Non-owners see no owner event history. The integration tests exercise two recipients, non-owner isolation, the PENDING-to-COMPLETE transition, and an empty-recipient snapshot.

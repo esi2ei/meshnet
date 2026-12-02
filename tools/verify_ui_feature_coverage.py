@@ -10,6 +10,7 @@ ACTIVITY = ROOT / "mobile/app/src/main/java/com/meshnet/app/MainActivity.kt"
 SERVICE = ROOT / "mobile/app/src/main/java/com/meshnet/app/MeshForegroundService.kt"
 WORKSPACE = ROOT / "src/components/PhoneWorkspace.tsx"
 APP = ROOT / "src/App.tsx"
+ANDROID_TESTS = ROOT / "mobile/app/src/androidTest/java/com/meshnet/app/MainActivityLaunchTest.kt"
 
 
 def fail(message: str) -> None:
@@ -21,6 +22,7 @@ activity = ACTIVITY.read_text(encoding="utf-8")
 service = SERVICE.read_text(encoding="utf-8")
 workspace = WORKSPACE.read_text(encoding="utf-8")
 app = APP.read_text(encoding="utf-8")
+android_tests = ANDROID_TESTS.read_text(encoding="utf-8")
 
 bridge_block = re.search(r"type NativeBridge = \{(.*?)\n\};", workspace, re.S)
 if not bridge_block:
@@ -128,27 +130,89 @@ if not adaptive_icon.is_file() or "<adaptive-icon" not in adaptive_icon.read_tex
     fail("Android API 26+ adaptive launcher icon is missing or invalid")
 
 styles = (ROOT / "src/index.css").read_text(encoding="utf-8")
+
+def relative_luminance(hex_color: str) -> float:
+    channels = [int(hex_color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+    linear = [
+        channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+        for channel in channels
+    ]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast_ratio(foreground: str, background: str) -> float:
+    lighter, darker = sorted(
+        (relative_luminance(foreground), relative_luminance(background)),
+        reverse=True,
+    )
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+contrast_markers = (
+    ".meshnet-topbar .text-slate-400 { color: #596c7a !important; }",
+    ".mn-eyebrow {",
+    ".mn-more-item small { color: #596c7a;",
+    ".mn-context-label {",
+    ".mn-shortcut-copy small { color: #596c7a;",
+    ".mn-readiness-item small { color: #596c7a;",
+    ".mn-help-content {",
+    ".mn-workspace [class*=\"text-slate-500\"] { color: #596c7a !important; }",
+    ".mn-workspace textarea::placeholder { color: #596c7a !important; }",
+)
+for marker in contrast_markers:
+    if marker not in styles:
+        fail(f"Dashboard secondary text contrast token is missing: {marker}")
+
+for label, foreground, background in (
+    ("top bar secondary text", "#596c7a", "#ffffff"),
+    ("dashboard eyebrow labels", "#536b7d", "#f8fafb"),
+    ("overview labels and helper copy", "#596c7a", "#f8fafb"),
+    ("primary navigation labels", "#596c7a", "#f2f6f8"),
+    ("More-menu descriptions", "#596c7a", "#ffffff"),
+    ("section status labels", "#596c7a", "#fafcfc"),
+    ("Home shortcut descriptions", "#596c7a", "#ffffff"),
+    ("connection readiness descriptions", "#596c7a", "#f8fafb"),
+    ("help disclosure copy", "#596c7a", "#fbfcfd"),
+    ("legacy feature secondary text", "#596c7a", "#f6f9fa"),
+    ("form placeholder text", "#596c7a", "#ffffff"),
+):
+    ratio = contrast_ratio(foreground, background)
+    if ratio < 4.5:
+        fail(f"{label} contrast is below WCAG AA for normal text: {ratio:.2f}:1")
+
 if not re.search(r"\.meshnet-control\s+:is\(button, input, select, textarea\)\s*\{[^}]*min-height:\s*48px", styles, re.S):
     fail("Dashboard interactive controls must retain 48 px minimum targets")
+if not re.search(r"\.mn-primary-action\s*,\s*\.mn-secondary-action\s*\{[^}]*min-height:\s*48px", styles, re.S):
+    fail("Home primary and secondary action buttons must retain 48 px minimum touch targets")
 if not re.search(r"\.meshnet-control\s+summary\s*\{[^}]*min-height:\s*48px", styles, re.S):
     fail("Dashboard disclosure summaries must retain 48 px minimum touch targets")
+if not re.search(r"\.mn-help-disclosure\s+summary\s*\{[^}]*min-height:\s*48px", styles, re.S):
+    fail("The Home help disclosure must not override the 48 px touch-target floor")
+small_font_sizes = [float(size) for size in re.findall(r"font-size:\s*(\d+(?:\.\d+)?)px", styles) if float(size) < 12]
+if small_font_sizes:
+    fail(f"Dashboard CSS contains text below 12 px: {small_font_sizes}")
 
 
-# Keep the everyday journey visible without removing advanced controls.
+# Keep the everyday journey task-oriented without removing advanced controls.
 if "useState<'home' |" not in workspace or "('home')" not in workspace:
-    fail("The guided Home screen must be the default control-center view")
-for required_copy in (
-    "Getting started",
-    "Open network setup",
-    "What each section is for",
-    "Latest action:",
-    "What do the technical terms mean?",
-    "Android APK required",
+    fail("Home must remain the default control-center view")
+for required_marker in (
+    "YOUR MESH, AT A GLANCE",
+    "Set up your mesh",
+    "Quick actions",
+    "Connection status",
+    "How MeshNet works",
+    "mn-shortcut-grid",
+    "mn-readiness-grid",
+    "LATEST UPDATE",
+    "Android app required",
     "Message acknowledged on this device",
     "File transfer cancellation requested",
 ):
-    if required_copy not in workspace:
-        fail(f"Guided UI copy is missing: {required_copy}")
+    if required_marker not in workspace:
+        fail(f"Task-oriented Home/dashboard marker is missing: {required_marker}")
+if "mn-home-hero" not in workspace or "mn-help-disclosure" not in workspace:
+    fail("The Home screen must keep a clear primary action and a collapsed contextual explanation")
 if "This is a local voucher wallet" not in workspace:
     fail("The wallet must distinguish provisional local vouchers from real money")
 if "Live mesh topology and technical diagnostics" not in app:
@@ -392,21 +456,60 @@ for disclosure in (
 ):
     if disclosure not in workspace:
         fail(f"Advanced feature grouping is missing: {disclosure}")
-if "grid-cols-2 gap-1" not in workspace or "sm:grid-cols-4" not in workspace or "xl:grid-cols-8" not in workspace:
-    fail("All eight primary destinations must be visible in responsive phone, tablet and expanded grids")
-if len(declared_tabs) != 8 or "settings" not in declared_tabs:
-    fail("The eight primary destinations, including Settings, must be present")
+if 'aria-label="Main sections"' not in workspace or "className=\"mn-nav\"" not in workspace or "className=\"mn-more-menu\"" not in workspace:
+    fail("Primary navigation and the accessible More menu must both be present")
+if len(declared_tabs) != 8 or "settings" not in declared_tabs or "group" not in declared_tabs:
+    fail("All eight destinations, including Settings and Group & safety, must remain available")
+if "More sections, current section " not in workspace:
+    fail("The More toggle must announce the currently selected secondary destination")
+if "aria-current={activeTab === tab.id ? 'page' : undefined}" not in workspace:
+    fail("More menu entries must expose the current destination to assistive technology")
+if 'button[aria-controls="meshnet-more-menu"]' not in android_tests or "#meshnet-more-menu" not in android_tests:
+    fail("Android Back instrumentation must open More and select Settings through the redesigned navigation")
+if 'button[aria-label^="Settings."]' in android_tests or 'getAttribute(\'aria-pressed\')' in android_tests:
+    fail("Android Back instrumentation must not depend on the removed eight-tab aria-pressed navigation")
+if "getAttribute('aria-current')" not in android_tests or "includes('Settings')" not in android_tests:
+    fail("Android Back instrumentation must verify the accessible current-section announcement")
+
+for secondary in ("Group & safety", "Wallet", "Settings", "Activity"):
+    if f"label: '{secondary}'" not in workspace:
+        fail(f"The More menu is missing the {secondary} destination")
+for primary in ("Home", "Messages", "Network", "Files"):
+    if f"label: '{primary}'" not in workspace:
+        fail(f"Primary navigation is missing the {primary} destination")
 if "onSystemBackPressed?: () => boolean;" not in workspace or "onSystemBackPressed: () => {" not in workspace:
     fail("The React workspace must expose a typed system-Back callback for secondary navigation")
+if "moreMenuOpenRef.current" not in workspace or "setMoreMenuOpen(false)" not in workspace:
+    fail("Android system Back must dismiss the open More menu before navigating away")
 if "activeTabRef.current !== 'home'" not in workspace:
     fail("System Back must return secondary destinations to the Home tab")
+if "onClick={() => setActiveTab(" in workspace:
+    fail("All in-app destination changes must use navigateToTab to keep Back state and focus restoration synchronized")
+if "const moreMenuButtonRef = useRef<HTMLButtonElement | null>(null);" not in workspace:
+    fail("The More navigation control must have a focus-return target")
+if "const nextOpen = !moreMenuOpenRef.current;" not in workspace or "moreMenuOpenRef.current = nextOpen;" not in workspace:
+    fail("The More toggle must synchronously update its ref before Android system-Back can arrive")
+if "const returnFocusToMoreRef = useRef(false);" not in workspace or "returnFocusToMoreRef.current = ['group', 'wallet', 'settings', 'activity'].includes(tab);" not in workspace:
+    fail("Secondary navigation must request focus restoration to the More toggle")
+if "if (!returnFocusToMoreRef.current) return;" not in workspace or "moreMenuButtonRef.current?.focus();" not in workspace:
+    fail("Secondary navigation must restore focus after the new section is rendered")
+if "if (event.key !== 'Escape') return;" not in workspace or "moreMenuButtonRef.current?.focus();" not in workspace:
+    fail("Escape must close the More menu and return keyboard focus to its toggle")
+back_handler_start = workspace.index("onSystemBackPressed: () => {")
+back_handler_end = workspace.index("\n      },", back_handler_start)
+if "moreMenuButtonRef.current?.focus();" not in workspace[back_handler_start:back_handler_end]:
+    fail("Android system Back must return keyboard focus when it dismisses the More menu")
+if 'document.activeElement===b' not in android_tests or "Android Back must dismiss More and return focus to its toggle" not in android_tests:
+    fail("Android instrumentation must verify focus restoration when Back dismisses More")
+if "&&document.activeElement===b" not in android_tests:
+    fail("Android instrumentation must verify focus remains on More after selecting a secondary destination")
 if "override fun onBackPressed()" not in activity or "window.MeshNetUI.onSystemBackPressed()" not in activity:
     fail("The Android Activity must delegate system Back to the bundled dashboard before finishing")
 if "SYSTEM_BACK_FALLBACK_DELAY_MS = 750L" not in activity or "handler.removeCallbacks(timeout)" not in activity:
     fail("A stalled WebView must not trap Android system Back indefinitely")
-for section in ("Home", "Settings", "Network", "Messages", "Group & safety", "Library", "Wallet", "Activity"):
-    if f'<div><div className="text-sm font-medium text-teal-100">{section}</div>' not in workspace:
-        fail(f"The Home overview must explain the {section} destination")
+for section_id in ("home", "settings", "network", "messages", "group", "library", "wallet", "activity"):
+    if section_id not in nav_ids or section_id not in rendered_panels:
+        fail(f"The {section_id} destination must remain discoverable and retain its rendered panel")
 if workspace.count("runtime.e2eeInbox.map") != 1 or workspace.find("Received encrypted messages") < workspace.find("Queue encrypted message") or workspace.find("Received encrypted messages") > workspace.find("Destination-aware routing"):
     fail("The decrypted inbox must be displayed in the Messages section, next to the composer")
 for optional_panel in (

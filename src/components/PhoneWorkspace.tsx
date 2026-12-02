@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Bluetooth, FileUp, FileDown, Home, Mic, MicOff, Network, Power, Radio, Settings2, ShieldCheck, Wifi, Wallet, Users, MessageCircle, FolderOpen } from 'lucide-react';
+import { Activity, Bluetooth, ChevronRight, FileUp, FileDown, Home, Mic, MicOff, MoreHorizontal, Network, Power, Radio, Settings2, ShieldCheck, Wifi, Wallet, Users, MessageCircle, FolderOpen } from 'lucide-react';
 
 type GroupCapabilityStatus = {
   active: boolean;
@@ -280,10 +280,17 @@ const primaryClass = 'inline-flex min-h-11 items-center justify-center gap-2 rou
 export default function PhoneWorkspace() {
   const [runtime, setRuntime] = useState(initialStatus);
   const [activeTab, setActiveTab] = useState<'home' | 'settings' | 'network' | 'messages' | 'group' | 'library' | 'wallet' | 'activity'>('home');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuOpenRef = useRef(moreMenuOpen);
+  const moreMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const returnFocusToMoreRef = useRef(false);
   const activeTabRef = useRef(activeTab);
   const navigateToTab = (tab: typeof activeTab) => {
+    returnFocusToMoreRef.current = ['group', 'wallet', 'settings', 'activity'].includes(tab);
     activeTabRef.current = tab;
+    moreMenuOpenRef.current = false;
     setActiveTab(tab);
+    setMoreMenuOpen(false);
   };
   const [passphrase, setPassphrase] = useState('');
   const [e2eeControlPlaneUrl, setE2eeControlPlaneUrl] = useState('');
@@ -368,6 +375,28 @@ export default function PhoneWorkspace() {
     activeTabRef.current = activeTab;
   }, [activeTab]);
 
+  useEffect(() => {
+    moreMenuOpenRef.current = moreMenuOpen;
+  }, [moreMenuOpen]);
+
+  useEffect(() => {
+    if (!returnFocusToMoreRef.current) return;
+    returnFocusToMoreRef.current = false;
+    moreMenuButtonRef.current?.focus();
+  }, [activeTab, moreMenuOpen]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      moreMenuOpenRef.current = false;
+      setMoreMenuOpen(false);
+      moreMenuButtonRef.current?.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [moreMenuOpen]);
+
   const refresh = () => {
     try {
       if (window.MeshNetNative) {
@@ -396,6 +425,12 @@ export default function PhoneWorkspace() {
         if (event.message) setLastEvent(event.message);
       },
       onSystemBackPressed: () => {
+        if (moreMenuOpenRef.current) {
+          moreMenuOpenRef.current = false;
+          setMoreMenuOpen(false);
+          moreMenuButtonRef.current?.focus();
+          return true;
+        }
         if (activeTabRef.current !== 'home') {
           navigateToTab('home');
           return true;
@@ -419,84 +454,118 @@ export default function PhoneWorkspace() {
     : 'Disabled. Local mesh, messaging and file transfer remain available.';
 
   return (
-    <section className="w-full meshnet-control rounded-3xl border border-slate-700 bg-[#122232] p-4 sm:p-5 flex flex-col gap-4 shadow-2xl">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-teal-500/30 bg-teal-500/10">
-            <SmartphoneIcon />
-          </div>
-          <div>
-            <h2 className="font-semibold text-white">Device control center</h2>
-            <p className="mt-1 text-xs text-slate-400">Mesh, messaging, files, identity and wallet</p>
+    <section className="w-full meshnet-control mn-workspace flex flex-col gap-5">
+      <header className="mn-workspace-header">
+        <div className="mn-heading">
+          <div className="mn-brand-mark"><SmartphoneIcon /></div>
+          <div className="min-w-0">
+            <p className="mn-eyebrow">PRIVATE NETWORK · OFFLINE FIRST</p>
+            <h2>MeshNet</h2>
+            <p className="mn-heading-subtitle">Your devices, connected directly.</p>
           </div>
         </div>
-        <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${runtime.native ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/30 bg-amber-500/10 text-amber-300'}`}>
-          {runtime.native ? 'Native app' : 'Browser preview'}
+        <span className={'mn-runtime-pill ' + (runtime.native ? 'is-native' : 'is-browser')}>
+          <span className="mn-status-dot" />
+          {runtime.native ? (runtime.running ? 'Mesh active' : 'Android app') : 'Browser preview'}
         </span>
-      </div>
+      </header>
 
-      <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-xl border border-slate-800 bg-[#0B1520] p-3">
-          <div className="flex items-center gap-2 text-xs text-slate-400"><Bluetooth className="h-4 w-4 text-cyan-400" /> Local mesh session</div>
-          <div className={`mt-2 text-sm font-semibold ${runtime.running ? 'text-emerald-300' : 'text-slate-300'}`}>{runtime.running ? 'Running' : 'Stopped'}</div>
+      <div className="mn-overview">
+        <div className={'mn-overview-card mn-session-card ' + (runtime.running ? 'is-running' : 'is-stopped')}>
+          <div className="mn-overview-icon"><Radio aria-hidden="true" /></div>
+          <div className="min-w-0">
+            <span className="mn-card-label">LOCAL MESH</span>
+            <strong>{runtime.running ? 'Connected and running' : runtime.native ? 'Not connected yet' : 'Android app required'}</strong>
+            <span className="mn-card-detail">{runtime.running ? 'Nearby discovery and local messaging are available.' : 'Start a session to connect with nearby devices.'}</span>
+          </div>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
-          <div className="flex items-center gap-2 text-xs text-slate-400"><ShieldCheck className="h-4 w-4 text-cyan-400" /> Local security</div>
-          <div className="mt-2 text-xs font-semibold text-emerald-200">P-256 device identity · optional Olm / Megolm E2EE</div>
-          <p className="mt-1 text-xs leading-relaxed text-slate-400">Group E2EE stays off until every ACTIVE device has authenticated prekeys and a fresh group epoch.</p>
+        <div className="mn-overview-card mn-security-card">
+          <div className="mn-overview-icon"><ShieldCheck aria-hidden="true" /></div>
+          <div className="min-w-0">
+            <span className="mn-card-label">DEVICE IDENTITY</span>
+            <strong>{runtime.native && runtime.localNodeId ? 'This device is identified' : 'Available in the Android app'}</strong>
+            <span className="mn-card-detail">Group end-to-end encryption is optional and is never enabled silently.</span>
+          </div>
         </div>
       </div>
 
       {!runtime.native && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-relaxed text-amber-100">
-          The interactive phone controls are available inside the Android APK. This browser preview does not have permission to control Bluetooth or Wi-Fi hardware.
+        <div className="mn-preview-notice" role="note">
+          <ShieldCheck aria-hidden="true" />
+          <p><strong>Preview mode.</strong> You can explore the interface here, but Bluetooth, Wi-Fi and device actions are available only in the installed Android app.</p>
         </div>
       )}
 
-      <nav aria-label="MeshNet control sections" className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-800 bg-slate-950 p-1 sm:grid-cols-4 xl:grid-cols-8">
-        {[
-          { id: 'home', label: 'Home', icon: Home, summary: 'Start here: check readiness, follow the setup steps and jump to common tasks.' },
-          { id: 'settings', label: 'Settings', icon: Settings2, summary: 'Privacy, device permissions, security options and recovery.' },
-          { id: 'network', label: 'Network', icon: Radio, summary: 'Mesh session, radio transports, IP network and protocol readiness.' },
-          { id: 'messages', label: 'Messages', icon: MessageCircle, summary: 'Group and direct chat, voice, video, file transfer and delivery receipts.' },
-          { id: 'group', label: 'Group & safety', icon: Users, summary: 'Membership, device trust, managers, moderation, governance and disputes.' },
-          { id: 'library', label: 'Library', icon: FolderOpen, summary: 'Offline search, public sharing and owner-authorized private file access.' },
-          { id: 'wallet', label: 'Wallet', icon: Wallet, summary: 'Local non-monetary transfers, spending guard and explicitly optional Devnet tools.' },
-          { id: 'activity', label: 'Activity', icon: Activity, summary: 'Native service events and operation feedback.' },
-        ].map((tab) => {
-          const TabIcon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              aria-pressed={activeTab === tab.id}
-              aria-label={`${tab.label}. ${tab.summary}`}
-              title={tab.summary}
-              onClick={() => navigateToTab(tab.id as typeof activeTab)}
-              className={`w-full flex min-h-14 flex-col items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold leading-tight transition ${activeTab === tab.id
-                ? 'bg-teal-500/15 text-teal-100 ring-1 ring-inset ring-teal-400/35'
-                : 'text-slate-400 hover:bg-slate-800 hover:text-slate-100'}`}
-            >
-              <TabIcon aria-hidden="true" className="h-4 w-4 shrink-0" />
-              <span className="text-center">{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
-      <p className="min-h-10 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs leading-relaxed text-slate-400" aria-live="polite">
-        {({
-          home: 'Your starting point: check device readiness, follow the setup steps and choose a task.',
-          settings: 'Privacy, app permissions, encryption and advanced features. Sensitive connections stay off until you enable them.',
-          network: 'Local connectivity, radio links, IP routing and protocol status.',
-          messages: 'Chat and media tools. Experimental delivery and encryption states are labelled separately.',
-          group: 'Identity, access, governance and dispute controls. Authority boundaries remain visible.',
-          library: 'Offline content stays local-first; private grants and downloaded-copy limits are disclosed.',
-          wallet: 'Local vouchers are non-monetary. Devnet actions require the separate online-integration setting.',
-          activity: 'Events are emitted by the native Android service; browser preview cannot read radio telemetry.',
-        } as Record<typeof activeTab, string>)[activeTab]}
-        <span className="mt-1 block border-t border-slate-800 pt-1 text-slate-300">Latest action: {lastEvent}</span>
-      </p>
+      <div className="mn-navigation-wrap">
+        <nav aria-label="Main sections" className="mn-nav">
+          {[
+            { id: 'home', label: 'Home', icon: Home },
+            { id: 'messages', label: 'Messages', icon: MessageCircle },
+            { id: 'network', label: 'Network', icon: Radio },
+            { id: 'library', label: 'Files', icon: FolderOpen },
+          ].map((tab) => {
+            const TabIcon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={activeTab === tab.id ? 'page' : undefined}
+                onClick={() => navigateToTab(tab.id as typeof activeTab)}
+                className={'mn-nav-item ' + (activeTab === tab.id ? 'is-active' : '')}
+              >
+                <TabIcon aria-hidden="true" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+          <button
+            ref={moreMenuButtonRef}
+            type="button"
+            aria-expanded={moreMenuOpen}
+            aria-controls="meshnet-more-menu"
+            aria-label={
+              ['group', 'wallet', 'settings', 'activity'].includes(activeTab)
+                ? `More sections, current section ${activeTab === 'group' ? 'Group & safety' : activeTab === 'wallet' ? 'Wallet' : activeTab === 'settings' ? 'Settings' : 'Activity'}`
+                : 'More sections'
+            }
+            aria-current={['group', 'wallet', 'settings', 'activity'].includes(activeTab) ? 'page' : undefined}
+            onClick={() => {
+              const nextOpen = !moreMenuOpenRef.current;
+              moreMenuOpenRef.current = nextOpen;
+              setMoreMenuOpen(nextOpen);
+            }}
+            className={'mn-nav-item mn-more-button ' + (['group', 'wallet', 'settings', 'activity'].includes(activeTab) ? 'is-active' : '')}
+          >
+            <MoreHorizontal aria-hidden="true" />
+            <span>More</span>
+          </button>
+        </nav>
+        {moreMenuOpen && (
+          <div id="meshnet-more-menu" className="mn-more-menu" role="group" aria-label="More MeshNet sections">
+            {[
+              { id: 'group', label: 'Group & safety', icon: Users, description: 'Members, trust and governance' },
+              { id: 'wallet', label: 'Wallet', icon: Wallet, description: 'Local vouchers and optional Devnet' },
+              { id: 'settings', label: 'Settings', icon: Settings2, description: 'Privacy, permissions and recovery' },
+              { id: 'activity', label: 'Activity', icon: Activity, description: 'Recent actions and diagnostics' },
+            ].map((tab) => {
+              const TabIcon = tab.icon;
+              return (
+                <button key={tab.id} type="button" aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => navigateToTab(tab.id as typeof activeTab)}
+                  className={'mn-more-item ' + (activeTab === tab.id ? 'is-active' : '')}>
+                  <TabIcon aria-hidden="true" />
+                  <span><strong>{tab.label}</strong><small>{tab.description}</small></span>
+                  <ChevronRight aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
+      <div className="mn-section-context" aria-live="polite">
+        <span className="mn-context-label">LATEST UPDATE</span>
+        <span className="mn-context-message">{lastEvent}</span>
+      </div>
 
       <div hidden={activeTab !== 'settings'} className="space-y-3">
         <section className="space-y-2 rounded-2xl border border-teal-500/25 bg-gradient-to-br from-teal-500/10 via-slate-950/70 to-slate-950 p-4">
@@ -607,71 +676,96 @@ export default function PhoneWorkspace() {
             <button type="button" className={actionClass} onClick={() => navigateToTab('network')}>Network setup</button>
             <button type="button" className={actionClass} onClick={() => navigateToTab('group')}>Group and safety</button>
             <button type="button" className={actionClass} onClick={() => navigateToTab('wallet')}>Wallet tools</button>
-            <button type="button" className={actionClass} onClick={() => setActiveTab('activity')}>Activity and diagnostics</button>
+            <button type="button" className={actionClass} onClick={() => navigateToTab('activity')}>Activity and diagnostics</button>
           </div>
         </section>
       </div>
 
-      <div hidden={activeTab !== 'home'} className="space-y-3">
-        <section className="space-y-4 rounded-2xl border border-teal-500/25 bg-gradient-to-br from-teal-500/10 via-slate-950/70 to-slate-950 p-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-teal-200">Getting started</p>
-            <h3 className="mt-1 text-xl font-semibold text-white">Welcome to MeshNet</h3>
-            <p className="mt-2 text-sm leading-relaxed text-slate-300">MeshNet connects nearby devices for private messaging, file sharing and local networking. Start with the steps below; advanced tools are kept in their own sections.</p>
+      <div hidden={activeTab !== 'home'} className="mn-home-page">
+        <section className="mn-home-hero">
+          <div className="mn-hero-copy">
+            <p className="mn-eyebrow">YOUR MESH, AT A GLANCE</p>
+            <h3>{runtime.running ? 'Your local mesh is running' : 'Bring your nearby devices together'}</h3>
+            <p>{runtime.running
+              ? 'Your device is part of a local network. Open a conversation or share a file with people in your mesh.'
+              : 'Start a private local network to message nearby devices and share files without depending on a cloud messaging service.'}</p>
+            <div className="mn-hero-actions">
+              <button type="button" className="mn-primary-action" onClick={() => navigateToTab('network')}>
+                {runtime.running ? 'Manage network' : 'Set up your mesh'}
+                <ChevronRight aria-hidden="true" />
+              </button>
+              <button type="button" className="mn-secondary-action" onClick={() => navigateToTab('messages')}>
+                Open messages
+              </button>
+            </div>
           </div>
-          <div className="grid gap-2">
-            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-white">1. Use the installed Android app</span>
-                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${runtime.native ? 'bg-emerald-500/10 text-emerald-200' : 'bg-amber-500/10 text-amber-200'}`}>{runtime.native ? 'Ready' : 'Android APK required'}</span>
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-slate-400">Bluetooth, Wi-Fi and Android permissions are available in the installed APK. A browser preview can show the dashboard but cannot control the phone radios.</p>
+          <div className="mn-network-art" aria-hidden="true">
+            <span className="mn-network-ring mn-ring-one" />
+            <span className="mn-network-ring mn-ring-two" />
+            <span className="mn-network-center"><Network /></span>
+            <span className="mn-network-node mn-node-one" />
+            <span className="mn-network-node mn-node-two" />
+            <span className="mn-network-node mn-node-three" />
+          </div>
+        </section>
+
+        <section className="mn-home-section">
+          <div className="mn-section-heading">
+            <div><p className="mn-eyebrow">PICK UP WHERE YOU LEFT OFF</p><h3>Quick actions</h3></div>
+          </div>
+          <div className="mn-shortcut-grid">
+            <button type="button" className="mn-shortcut" onClick={() => navigateToTab('messages')}>
+              <span className="mn-shortcut-icon is-blue"><MessageCircle aria-hidden="true" /></span>
+              <span className="mn-shortcut-copy"><strong>Messages</strong><small>Chat with people in your mesh</small></span>
+              <ChevronRight aria-hidden="true" className="mn-shortcut-arrow" />
+            </button>
+            <button type="button" className="mn-shortcut" onClick={() => navigateToTab('library')}>
+              <span className="mn-shortcut-icon is-teal"><FolderOpen aria-hidden="true" /></span>
+              <span className="mn-shortcut-copy"><strong>Share files</strong><small>Find or publish local content</small></span>
+              <ChevronRight aria-hidden="true" className="mn-shortcut-arrow" />
+            </button>
+            <button type="button" className="mn-shortcut" onClick={() => navigateToTab('group')}>
+              <span className="mn-shortcut-icon is-violet"><Users aria-hidden="true" /></span>
+              <span className="mn-shortcut-copy"><strong>Group & safety</strong><small>Manage members and trust</small></span>
+              <ChevronRight aria-hidden="true" className="mn-shortcut-arrow" />
+            </button>
+            <button type="button" className="mn-shortcut" onClick={() => navigateToTab('wallet')}>
+              <span className="mn-shortcut-icon is-amber"><Wallet aria-hidden="true" /></span>
+              <span className="mn-shortcut-copy"><strong>Local wallet</strong><small>Review vouchers and limits</small></span>
+              <ChevronRight aria-hidden="true" className="mn-shortcut-arrow" />
+            </button>
+          </div>
+        </section>
+
+        <section className="mn-home-section">
+          <div className="mn-section-heading"><div><p className="mn-eyebrow">DEVICE CHECK</p><h3>Connection status</h3></div></div>
+          <div className="mn-readiness-grid">
+            <div className="mn-readiness-item">
+              <span className={'mn-readiness-dot ' + (runtime.native ? 'is-good' : 'is-waiting')} />
+              <span><strong>Android app</strong><small>{runtime.native ? 'Installed and available' : 'Required for device actions'}</small></span>
             </div>
-            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-white">2. Start your local mesh</span>
-                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${runtime.running ? 'bg-emerald-500/10 text-emerald-200' : 'bg-slate-800 text-slate-300'}`}>{runtime.running ? 'Running' : runtime.native ? 'Not started' : 'Android APK required'}</span>
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-slate-400">Start or resume the mesh on this device. Use the same strong group passphrase on devices that should join the same local group.</p>
-              <button type="button" className={primaryClass + ' mt-3 w-full'} onClick={() => setActiveTab('network')}>Open network setup</button>
+            <div className="mn-readiness-item">
+              <span className={'mn-readiness-dot ' + (runtime.running ? 'is-good' : 'is-waiting')} />
+              <span><strong>Local mesh</strong><small>{runtime.running ? 'Session running' : 'Start a session to connect'}</small></span>
             </div>
-            <div className="rounded-xl border border-slate-700 bg-slate-950/70 p-3">
-              <span className="text-sm font-semibold text-white">3. Choose what you want to do</span>
-              <p className="mt-1 text-xs leading-relaxed text-slate-400">The mesh must be running before most device-to-device actions become available.</p>
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <button type="button" className={actionClass} onClick={() => navigateToTab('messages')}>Send a message</button>
-                <button type="button" className={actionClass} onClick={() => navigateToTab('library')}>Share or find files</button>
-                <button type="button" className={actionClass} onClick={() => setActiveTab('group')}>Manage a group</button>
-                <button type="button" className={actionClass} onClick={() => setActiveTab('wallet')}>Open wallet tools</button>
-              </div>
+            <div className="mn-readiness-item">
+              <span className={'mn-readiness-dot ' + (runtime.e2eeStatus.enabled ? 'is-good' : 'is-neutral')} />
+              <span><strong>Group encryption</strong><small>{runtime.e2eeStatus.enabled ? 'Enabled for this group' : 'Optional · currently off'}</small></span>
             </div>
           </div>
         </section>
-        <section className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
-          <h3 className="text-sm font-semibold text-white">What each section is for</h3>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div><div className="text-sm font-medium text-teal-100">Home</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Return to the getting-started steps, device readiness and common tasks.</p></div>
-            <div><div className="text-sm font-medium text-teal-100">Network</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Start and stop your nearby-device mesh, choose radio connections and set up the private IP network.</p></div>
-            <div><div className="text-sm font-medium text-teal-100">Messages</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Send direct or group messages, transfer files and use voice features.</p></div>
-            <div><div className="text-sm font-medium text-teal-100">Group & safety</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Review group membership, device trust and optional security or governance controls.</p></div>
-            <div><div className="text-sm font-medium text-teal-100">Library</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Keep files on this device, discover shared content or grant a verified member access.</p></div>
-            <div><div className="text-sm font-medium text-teal-100">Wallet</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Use local-unit vouchers and spending limits. These are not real money or bank transfers.</p></div>
-            <div><div className="text-sm font-medium text-teal-100">Activity</div><p className="mt-1 text-xs leading-relaxed text-slate-400">See the latest result from an action and native Android service events.</p></div>
-            <div><div className="text-sm font-medium text-teal-100">Settings</div><p className="mt-1 text-xs leading-relaxed text-slate-400">Review permissions, online access, security choices and device recovery.</p></div>
+
+        <details className="mn-help-disclosure">
+          <summary>How MeshNet works</summary>
+          <div className="mn-help-content">
+            <p><strong>Offline-first:</strong> nearby devices can communicate directly over supported local radios. A central messaging server is not required for local messaging.</p>
+            <p><strong>Your privacy:</strong> online integrations, global relaying and experimental delivery stay off until you explicitly enable them.</p>
+            <p><strong>Device identity:</strong> a device key identifies this installation; it does not prove a real-world person's identity.</p>
           </div>
-          <details className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-            <summary className="cursor-pointer text-sm font-medium text-slate-200">What do the technical terms mean?</summary>
-            <div className="mt-2 space-y-2 text-xs leading-relaxed text-slate-400">
-              <p><strong className="text-slate-200">Mesh:</strong> a local network where nearby devices can communicate without relying on a central messaging server.</p>
-              <p><strong className="text-slate-200">End-to-end encryption (E2EE):</strong> message content is encrypted for participating devices. It is optional and may require every active group device to be ready.</p>
-              <p><strong className="text-slate-200">Control plane:</strong> an optional service used for authenticated group coordination; it is not the same as the local radio network.</p>
-              <p><strong className="text-slate-200">Devnet:</strong> a blockchain test network. Actions there are separate from the offline local-unit wallet.</p>
-            </div>
-          </details>
-        </section>
+        </details>
       </div>
 
-<div hidden={activeTab !== 'network'}>
+      <div hidden={activeTab !== 'network'}>
       <div className="space-y-2 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-white"><Power className="h-4 w-4 text-cyan-400" /> Start or stop your local mesh</div>
         <p className="text-xs leading-relaxed text-slate-400">This turns nearby-device discovery and local messaging on or off for this phone. It does not turn on public Internet sharing.</p>
@@ -718,6 +812,8 @@ export default function PhoneWorkspace() {
         )}
       </section></div></details>
       </div>
+
+      
 
       <div hidden={activeTab !== 'network'}>
         <details className="rounded-xl border border-slate-800 bg-slate-950/40 p-2"><summary className="cursor-pointer px-2 py-2 text-sm font-semibold text-slate-200">Group protocol compatibility and experimental delivery</summary><div className="mt-2 space-y-3"><section className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
@@ -1834,7 +1930,7 @@ export default function PhoneWorkspace() {
       <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0A0B0D] p-3">
         <div className="flex items-center gap-2 text-sm font-semibold text-white"><Wallet className="h-4 w-4 text-cyan-400" /> Devnet wallet</div>
         <p className="text-xs leading-relaxed text-slate-400">Online integrations are controlled in Settings. {onlineDescription}</p>
-        <button type="button" className={actionClass} onClick={() => setActiveTab('settings')}>Open settings</button>
+        <button type="button" className={actionClass} onClick={() => navigateToTab('settings')}>Open settings</button>
         <div className="flex flex-wrap gap-2">
           <button className={actionClass} disabled={!runtime.native || !runtime.onlineIntegrationsEnabled || runtime.walletBusy}
             onClick={() => native?.connectWallet()}><Wallet className="h-4 w-4" /> Connect Solana Devnet wallet</button>

@@ -181,3 +181,34 @@ This is emulator CI evidence for the unmerged Draft branch. It does not replace 
 - The durable lifecycle-generation fence remains the final fail-closed boundary for stale writes. This is source-level lifecycle protection; device-level process-death, Keystore invalidation and real multi-device interoperability still require the documented Android/device acceptance matrix.
 
 - Mutating/network-facing coordinator operations re-check their captured lifecycle generation at entry, before fetching, publishing, sending, retrying or changing inbox/epoch state. The coordinator lock serializes active work with Forget; the generation check rejects stale work that reaches a later phase after deletion.
+
+
+## Follow-up — AI-assisted product UI redesign (2026-12-01)
+
+**Implementation branch:** `fix/ui-ux-redesign-20261201`  
+**Research:** see [AI-assisted UI/UX redesign research](AI_ASSISTED_UI_UX_REDESIGN.md).
+
+The next redesign pass addresses information architecture rather than adding decorative polish:
+
+- Four everyday destinations (Home, Messages, Network and Files) remain directly visible; Group & safety, Wallet, Settings and Activity move to an accessible More menu. All eight destinations and their existing native actions remain available.
+- Home now prioritizes the live mesh state, a primary next action, four common task shortcuts, a compact connection-readiness summary and a collapsed product explanation.
+- The previous long Home checklist/tab directory is removed from the first screen.
+- The Android/WebView shell and existing feature panels receive a shared neutral/teal visual system, with responsive layouts and clearer status hierarchy.
+- No Kotlin/Rust/JNI/native bridge signatures, persistence paths, protocol semantics, offline-first routing or optional-consent defaults are changed.
+
+**Validation boundary:** source-level navigation and content changes are committed on the working branch. Exact-head Node build, Android API 36 instrumentation, APK artifact/signature, phone/tablet visual review, TalkBack and real-user task testing remain acceptance gates. The implementation is not declared UX-accepted until those checks and human usability review are complete.
+
+
+### Accessibility and redesigned-navigation follow-up — 2026-12-01
+
+A focused source review of the redesigned dashboard found that the Home help disclosure overrode the shared 48 px touch-target rule with a 46 px minimum, and multiple helper labels used 9–11 px text. The redesign branch now restores the disclosure to 48 px and raises dashboard CSS text declarations to a 12 px minimum. The offline verifier checks both invariants.
+
+The More navigation now exposes the current secondary destination through an accessible label and `aria-current` state on its entries. Pressing Escape dismisses the menu and restores focus to its toggle. The Android system-Back instrumentation was updated to open More, select Settings, verify the current-section announcement, press Back, and assert that Home is selected without finishing the launcher Activity.
+The More toggle now synchronizes its state ref before an Android Back callback can arrive, and both Escape and Android Back restore focus to the toggle. Selecting a secondary destination also restores focus after the new section is rendered, so focus never remains on a removed menu item. API 36 instrumentation exercises Back while More is open, verifies the menu is dismissed and checks the active element before continuing through More → Settings → Home.
+
+These are source changes and a revised instrumentation test on the unmerged UI redesign branch. Exact-head Android/API 36 execution is still required. TalkBack, font scaling, 320 px layouts, larger-screen visual review and human task testing remain open acceptance work; no device-level accessibility acceptance is claimed.
+
+
+### Text contrast follow-up — 2026-12-01
+
+The responsive light-surface theme initially retained several muted foreground colors from the dark dashboard palette. Contrast calculations showed some new 12 px helper labels between 3.2:1 and 4.1:1 on their actual light surfaces. The redesign now uses darker secondary-text tokens across the top bar, navigation, More descriptions, Home shortcuts, readiness summaries, help copy, legacy feature-panel text and input placeholders. The source verifier calculates WCAG relative luminance and requires at least 4.5:1 for the covered normal-text pairs. This is a targeted token audit; a complete rendered-state contrast review across every conditional panel and status color is still required.
