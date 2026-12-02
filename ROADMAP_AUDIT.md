@@ -96,11 +96,29 @@ The exact-head Android run exposed a real regression in MeshOfflineLibrary.publi
 
 ## PR #79 — owner-visible global device revocation ACK status (2026-12-01)
 
-PR [#79](https://github.com/esi2ei/meshnet/pull/79) adds an owner-authenticated control-plane view of the latest 100 global device revocations, including per-required-recipient `PENDING` / `ACKNOWLEDGED` state and ACK timestamps. The Android service/native bridge and dashboard expose the owner view. The status is derived only from durable `device_revocation_deliveries` rows; `COMPLETE` requires every required recipient row to be acknowledged. A signed snapshot with no recipients is shown separately as `NO_RECIPIENTS` with `complete=false`, never as ACK-complete. Non-owners see no owner event history. The integration tests exercise two recipients, non-owner isolation, the PENDING-to-COMPLETE transition, and an empty-recipient snapshot.
+PR [#79](https://github.com/esi2ei/meshnet/pull/79) adds an owner-authenticated control-plane view of the latest 100 global device revocations, including per-required-recipient `PENDING` / `ACKNOWLEDGED` state and ACK timestamps. The Android service/native bridge and dashboard expose the owner view. The status is derived from the immutable owner-signed `required_recipients_json` recipient snapshot plus durable `device_revocation_deliveries` ACK rows; a missing delivery row remains `PENDING`, and `COMPLETE` requires every required recipient in the signed snapshot to be acknowledged. A signed snapshot with no recipients is shown separately as `NO_RECIPIENTS` with `complete=false`, never as ACK-complete. Non-owners see no owner event history. The integration tests exercise two recipients, non-owner isolation, the PENDING-to-COMPLETE transition, and an empty-recipient snapshot.
 
 Exact-head validation on `03da79afb670a57d3c0844cfbbad35cf55939e5a`: MeshNet CI #46907302440 passed Node 22 dependency install/typecheck/production build, offline infrastructure/security/roadmap validation, Android debug APK build/signature/checksum and API 36 instrumentation (**475 passed, 0 failed, 0 skipped**); native E2EE #46907302315 passed Rust Olm/Megolm tests, Android native-library builds and ABI verification. The owner-status query is derived from the immutable `required_recipients_json` snapshot; an absent delivery row stays PENDING rather than disappearing from the recipient set. A regression test deletes a delivery row and verifies the event cannot be reported COMPLETE.
 
 This is observability, not delivery assurance: an ACK is a recipient device's acknowledgement after locally verifying the owner-signed notice, not human review or successful network delivery to another service. A missing ACK does not prove a device is offline. Durable background retry scheduling, offline-peer expiry/reconciliation and physical multi-device/process-death acceptance remain open. The status feature is validated by CI, but SEC-01 is not complete.
+
+## PR #80 — Android Wi-Fi LAN and local-only hotspot transport (2026-12-02)
+
+PR [#80](https://github.com/esi2ei/meshnet/pull/80) adds Android NSD/DNS-SD TCP transport for local Wi-Fi, compatible phone hotspots and wired LANs exposed by Android, plus an explicit app-managed local-only hotspot. The local-only hotspot has no Internet uplink; ordinary tethering remains user-controlled in Android Settings.
+
+Security review strengthened LAN admission beyond TCP and mDNS discovery:
+- Discovery TXT metadata is only a connection hint.
+- Both endpoints exchange an identity-signed, encrypted ephemeral `~LANH1` handshake targeted to the opposite node with TTL 1. The receiver validates frame kind, exact destination, TTL/hops, group-key decryption, device signature and local membership before passing it through `MeshRouter.receive`.
+- The accepting endpoint returns its own signed targeted handshake directly over the pending socket; the handshake is not relayed.
+- A LAN peer is added to the active socket registry only after both sides accept the handshake. The service allows LAN handshake admission only for a roster entry in `ACTIVE` state with its enrolled public key. Unknown or `INCOMPLETE` membership must complete the existing membership anti-entropy path over an already-established supported transport before LAN admission.
+- Pending and active sockets share one eight-slot resource ceiling. The first-frame handshake has a 10-second timeout; pending sockets are closed on stop.
+
+Regression coverage includes valid two-way targeted handshakes and rejection of wrong payload, wrong destination, unsigned frames and non-member authorization. A forged identity router test explicitly asserts a false receive result.
+
+**Validation status:** the preceding code head `e221eb15373a519e51a9fec9a77d30b67612452b` passed Node 22. Its Android job built the debug APK and verified signature/checksum, but API 36 instrumentation was cancelled when the branch advanced; its offline validation was also cancelled. Native E2EE passed. Subsequent code commits add the ACTIVE-roster admission rule and align its source verifier; **no complete exact-head CI result is claimed yet** for the resulting source head `2bac3bd463d269a7a87578b805ea487386c921cc`. The current PR remains Draft.
+
+Physical two/three-device hotspot, AP/client isolation, multicast, mDNS reconnect, Wi-Fi/cellular transitions, wired LAN and OEM lifecycle/resource tests remain open. Source guards and emulator results do not close NET-04.
+
 
 ## Remaining acceptance work
 
