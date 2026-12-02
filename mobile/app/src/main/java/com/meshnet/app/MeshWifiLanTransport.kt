@@ -237,10 +237,7 @@ class MeshWifiLanTransport(
                         if (handshake.isEmpty() || handshake.size > MeshFrame.MAX_FRAME_BYTES) {
                             throw IOException("Invalid MeshNet LAN handshake frame")
                         }
-                        val output = DataOutputStream(socket.getOutputStream())
-                        output.writeInt(handshake.size)
-                        output.write(handshake)
-                        output.flush()
+                        writeFrame(socket, handshake)
                         startReader(socket, remoteNodeId)
                         readerOwnsAttempt = true
                         return@Thread
@@ -324,6 +321,14 @@ class MeshWifiLanTransport(
                             if (!onPayload(address, frame)) {
                                 throw IOException("Wi-Fi LAN handshake was not accepted by MeshRouter")
                             }
+                            // The accepting side answers with its own signed, targeted handshake.
+                            // The initiator already sent one and must not start a handshake loop.
+                            if (outboundNodeId == null) {
+                                val remoteNodeId = MeshFrame.decode(frame).origin
+                                val response = createHandshakeFrame(remoteNodeId)
+                                    ?: throw IOException("MeshNet LAN handshake response could not be created")
+                                writeFrame(socket, response)
+                            }
                             if (!registerSocket(socket)) {
                                 throw IOException("Wi-Fi LAN peer could not be admitted to the active socket registry")
                             }
@@ -352,6 +357,18 @@ class MeshWifiLanTransport(
             outboundNodeId?.let { synchronized(connecting) { connecting.remove(it) } }
             runCatching { socket.close() }
             throw error
+        }
+    }
+
+    private fun writeFrame(socket: Socket, frame: ByteArray) {
+        if (frame.isEmpty() || frame.size > MeshFrame.MAX_FRAME_BYTES) {
+            throw IOException("Invalid Wi-Fi LAN frame length")
+        }
+        synchronized(socket) {
+            val output = DataOutputStream(socket.getOutputStream())
+            output.writeInt(frame.size)
+            output.write(frame)
+            output.flush()
         }
     }
 
