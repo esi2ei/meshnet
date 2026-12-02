@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -51,6 +52,11 @@ class MeshForegroundService : Service() {
     private var wifiTransport: MeshWifiDirectTransport? = null
     private var wifiAwareTransport: MeshWifiAwareTransport? = null
     private var wifiLanTransport: MeshWifiLanTransport? = null
+    private var localHotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
+    private var localHotspotSsid: String? = null
+    private var localHotspotPassphrase: String? = null
+    private var localHotspotReadyListener: ((String, String) -> Unit)? = null
+    private var localHotspotStarting = false
     private var router: MeshRouter? = null
     private var groupMembershipStore: MeshGroupMembershipStore? = null
     private var membershipSync: MeshMembershipSyncProtocol? = null
@@ -3642,6 +3648,121 @@ class MeshForegroundService : Service() {
         wifiAwareTransport?.start() ?: throw IllegalStateException("Wi-Fi Aware is not ready")
     }
 
+    /**
+     * Starts an Android-managed local-only hotspot for nearby MeshNet devices.
+     * Android owns the radio lifecycle and credentials; the passphrase is returned only
+     * to the foreground Activity that explicitly requested it and is never logged/notified.
+     */
+    @Synchronized
+    fun startLocalOnlyHotspot(onReady: (String, String) -> Unit) {
+        check(router != null && serviceSessionState == ServiceSessionState.CONNECTED) {
+            "Start the local MeshNet session before creating a hotspot"
+        }
+        localHotspotReservation?.let {
+            val ssid = localHotspotSsid ?: throw IllegalStateException("Local hotspot SSID is unavailable")
+            val passphrase = localHotspotPassphrase ?: ""
+            onReady(ssid, passphrase)
+            return
+        }
+        if (localHotspotStarting) {
+            localHotspotReadyListener = onReady
+            emit("Local-only hotspot startup is already in progress")
+            return
+        }
+        val manager = getSystemService(WIFI_SERVICE) as? WifiManager
+            ?: throw IllegalStateException("Android Wi-Fi service is unavailable")
+        localHotspotStarting = true
+        localHotspotReadyListener = onReady
+        try {
+            manager.startLocalOnlyHotspot(object : WifiManager.LocalOnlyHotspotCallback() {
+                override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
+                    val credentials = runCatching {
+                        @Suppress("DEPRECATION")
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            val config = reservation.softApConfiguration
+                            config.ssid to (config.passphrase ?: "")
+                        } else {
+                            val config = reservation.wifiConfiguration
+                                ?: throw IllegalStateException("Android did not return hotspot configuration")
+                            config.SSID.trim('"') to (config.preSharedKey ?: "")
+                        }
+                    }.getOrElse { error ->
+                        runCatching { reservation.close() }
+                        synchronized(this@MeshForegroundService) {
+                            localHotspotStarting = false
+                            localHotspotReadyListener = null
+                        }
+                        emit("Local-only hotspot credentials could not be read: ${error.message}")
+                        return
+                    }
+                    val callback = synchronized(this@MeshForegroundService) {
+                        if (router == null || serviceSessionState != ServiceSessionState.CONNECTED) {
+                            runCatching { reservation.close() }
+                            localHotspotStarting = false
+                            localHotspotReadyListener = null
+                            null
+                        } else {
+                            localHotspotReservation = reservation
+                            localHotspotSsid = credentials.first
+                            localHotspotPassphrase = credentials.second
+                            localHotspotStarting = false
+                            localHotspotReadyListener.also { localHotspotReadyListener = null }
+                        }
+                    }
+                    if (callback == null) return
+                    emit("Android local-only hotspot is ready; this network has no Internet uplink")
+                    runCatching { callback(credentials.first, credentials.second) }
+                        .onFailure { error ->
+                            emit("Hotspot is running, but credentials could not be shown in the app: ${error.message}")
+                        }
+                }
+
+                override fun onStopped() {
+                    synchronized(this@MeshForegroundService) {
+                        localHotspotReservation = null
+                        localHotspotSsid = null
+                        localHotspotPassphrase = null
+                        localHotspotStarting = false
+                        localHotspotReadyListener = null
+                    }
+                    emit("Android local-only hotspot stopped by the system or user")
+                }
+
+                override fun onFailed(reason: Int) {
+                    synchronized(this@MeshForegroundService) {
+                        localHotspotStarting = false
+                        localHotspotReadyListener = null
+                    }
+                    val detail = when (reason) {
+                        ERROR_NO_CHANNEL -> "no compatible Wi-Fi channel"
+                        ERROR_INCOMPATIBLE_MODE -> "Wi-Fi is in an incompatible operating mode"
+                        ERROR_TETHERING_DISALLOWED -> "Android or device policy disallows local tethering"
+                        else -> "Android could not create the local Wi-Fi network (code $reason)"
+                    }
+                    emit("Local-only hotspot unavailable: $detail")
+                }
+            }, Handler(Looper.getMainLooper()))
+        } catch (error: Exception) {
+            localHotspotStarting = false
+            localHotspotReadyListener = null
+            throw error
+        }
+    }
+
+    @Synchronized
+    fun stopLocalOnlyHotspot() {
+        val reservation = localHotspotReservation
+        val wasStarting = localHotspotStarting
+        localHotspotReservation = null
+        localHotspotSsid = null
+        localHotspotPassphrase = null
+        localHotspotReadyListener = null
+        localHotspotStarting = false
+        runCatching { reservation?.close() }
+            .onFailure { emit("Android local-only hotspot could not be released: ${it.message}") }
+        if (reservation != null || wasStarting) emit("MeshNet local-only hotspot stop requested")
+    }
+
     private fun startMesh(passphrase: String) {
         capabilityInventoryUpdatedAt = 0L
         capabilityInventoryJson = "{}"
@@ -4083,6 +4204,7 @@ class MeshForegroundService : Service() {
         capabilityInventoryUpdatedAt = 0L
         capabilityInventoryJson = "{}"
         stopIpOverlay()
+        stopLocalOnlyHotspot()
         // A group switch must not retain a lease-store adapter backed by the previous
         // group's encrypted blob database.
         ipAddressLeaseStore = null
