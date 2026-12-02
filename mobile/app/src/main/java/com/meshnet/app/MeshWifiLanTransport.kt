@@ -37,6 +37,7 @@ class MeshWifiLanTransport(
     private val sockets = ConcurrentHashMap<String, Socket>()
     private val connecting = ConcurrentHashMap.newKeySet<String>()
     private val pendingSockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val peerSlotsLock = Any()
     private val resolving = ConcurrentHashMap.newKeySet<String>()
     private val serviceName = "MeshNet-${localNodeId.take(12)}"
 
@@ -266,27 +267,35 @@ class MeshWifiLanTransport(
         }
     }
 
-    private fun registerSocket(socket: Socket): Boolean = synchronized(sockets) {
+    private fun reservePendingSocket(socket: Socket): Boolean = synchronized(peerSlotsLock) {
+        if (!running.get() ||
+            sockets.size + pendingSockets.size >= MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS) {
+            runCatching { socket.close() }
+            if (running.get()) onState("Wi-Fi LAN peer rejected: active and pending connection limit reached")
+            return@synchronized false
+        }
+        pendingSockets.add(socket)
+    }
+
+    private fun registerSocket(socket: Socket): Boolean = synchronized(peerSlotsLock) {
         val address = socket.inetAddress?.hostAddress
-        if (address.isNullOrBlank()) {
+        if (address.isNullOrBlank() || !running.get() || socket !in pendingSockets) {
             runCatching { socket.close() }
             return@synchronized false
         }
         val existing = sockets[address]
         if (existing != null && !existing.isClosed && existing.isConnected) {
+            pendingSockets.remove(socket)
             runCatching { socket.close() }
-            return@synchronized false
-        }
-        if (sockets.size >= MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS) {
-            runCatching { socket.close() }
-            if (running.get()) onState("Wi-Fi LAN peer rejected: connection limit reached")
             return@synchronized false
         }
         try {
             MeshSocketPolicy.configure(socket)
             sockets[address] = socket
+            pendingSockets.remove(socket)
             true
         } catch (_: Exception) {
+            pendingSockets.remove(socket)
             runCatching { socket.close() }
             false
         }
@@ -294,7 +303,10 @@ class MeshWifiLanTransport(
 
     private fun startReader(socket: Socket, outboundNodeId: String? = null) {
         val address = socket.inetAddress?.hostAddress ?: "unknown"
-        pendingSockets.add(socket)
+        if (!reservePendingSocket(socket)) {
+            outboundNodeId?.let { synchronized(connecting) { connecting.remove(it) } }
+            return
+        }
         try {
             Thread({
                 var authenticated = false
@@ -344,7 +356,6 @@ class MeshWifiLanTransport(
                 } catch (error: Exception) {
                     if (running.get()) onState("Wi-Fi LAN peer stream ended: ${error.message}")
                 } finally {
-                    pendingSockets.remove(socket)
                     outboundNodeId?.let { synchronized(connecting) { connecting.remove(it) } }
                     closeConnection(address, socket)
                 }
@@ -353,9 +364,8 @@ class MeshWifiLanTransport(
                 start()
             }
         } catch (error: Exception) {
-            pendingSockets.remove(socket)
             outboundNodeId?.let { synchronized(connecting) { connecting.remove(it) } }
-            runCatching { socket.close() }
+            closeConnection(address, socket)
             throw error
         }
     }
@@ -373,7 +383,10 @@ class MeshWifiLanTransport(
     }
 
     private fun closeConnection(address: String, socket: Socket) {
-        val removed = sockets.remove(address, socket)
+        val removed = synchronized(peerSlotsLock) {
+            pendingSockets.remove(socket)
+            sockets.remove(address, socket)
+        }
         runCatching { socket.close() }
         if (removed) onPeerConnection(address, false)
     }
@@ -418,8 +431,10 @@ class MeshWifiLanTransport(
         registrationListener = null
         resolving.clear()
         connecting.clear()
-        pendingSockets.toList().forEach { socket -> runCatching { socket.close() } }
-        pendingSockets.clear()
+        val pending = synchronized(peerSlotsLock) {
+            pendingSockets.toList().also { pendingSockets.clear() }
+        }
+        pending.forEach { socket -> runCatching { socket.close() } }
         runCatching { server?.close() }
         server = null
         releaseMulticastLock()
