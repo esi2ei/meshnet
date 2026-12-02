@@ -139,7 +139,8 @@ class MeshWifiLanTransport(
                         ?.takeIf { MeshWifiLanPolicy.isValidNodeId(it) }
                     val host = serviceInfo.host
                     val port = serviceInfo.port
-                    if (remoteNodeId == null || host == null || port !in 1..65535 ||
+                    if (remoteNodeId == null || host == null || !MeshWifiLanPolicy.isLocalAddress(host) ||
+                        port !in 1..65535 ||
                         !MeshWifiLanPolicy.shouldInitiateConnection(localNodeId, remoteNodeId)) return
                     connectToPeer(remoteNodeId, host, port)
                 }
@@ -337,6 +338,11 @@ internal object MeshWifiLanPolicy {
         value.length in 1..32 && value.all {
             it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-'
         }
+
+    /** Never connect to a public address supplied by an untrusted local discovery record. */
+    fun isLocalAddress(address: InetAddress): Boolean =
+        !address.isAnyLocalAddress && !address.isLoopbackAddress && !address.isMulticastAddress &&
+            (address.isSiteLocalAddress || address.isLinkLocalAddress)
 
     /** Each pair gets exactly one TCP initiator, preventing crossed duplicate connections. */
     fun shouldInitiateConnection(localNodeId: String, remoteNodeId: String): Boolean =
