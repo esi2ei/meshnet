@@ -84,7 +84,7 @@ checks = {
         "writeFrame(socket, response)",
         "private fun writeFrame(socket: Socket, frame: ByteArray)",
         "private fun reservePendingSocket(socket: Socket)",
-        "sockets.size + pendingSockets.size >= MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS",
+        "sockets.size + pendingSockets.size < MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS",
         "pending.forEach { socket -> runCatching { socket.close() } }",
         "class MeshWifiLanTransport(",
         "Android NSD (DNS-SD/mDNS)",
