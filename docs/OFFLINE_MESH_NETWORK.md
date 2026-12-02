@@ -2,15 +2,28 @@
 
 ## What "offline" means in the current build
 
-MeshNet is an offline-first, device-to-device application. Its Android data plane can use BLE/GATT, Wi-Fi Direct and Wi-Fi Aware to carry MeshNet frames between nearby devices. The router supports bounded multi-hop forwarding, destination-aware delivery, receipts and a durable message outbox. The application also has local file and voice features.
+MeshNet is an offline-first, device-to-device application. Its Android data plane can use BLE/GATT, Wi-Fi Direct, Wi-Fi Aware and Wi-Fi LAN/hotspot transport to carry MeshNet frames between nearby devices. The LAN path also covers Ethernet or USB-tethered local networks when Android exposes local service discovery. The router supports bounded multi-hop forwarding, destination-aware delivery, receipts and a durable message outbox. The application also has local file and voice features.
 
 MeshNet now includes an **opt-in local IPv4 intranet** in addition to its application-frame transports. The Android app uses VpnService/TUN, deterministic per-device addresses in 100.64.0.0/10, bounded IPv4 fragmentation/reassembly over signed ephemeral MeshNet frames, a local DNS resolver for node-fingerprint mesh names, and a small HTTP portal that exposes only files explicitly published to the offline library.
 
 This is still **not public Internet access**. The VPN captures only 100.64.0.0/10; ordinary Internet traffic is not redirected through the mesh. When no node has an upstream connection, public Internet hosts remain unreachable. Gateway election, NAT/uplink sharing, IPv6, and a general-purpose service directory remain out of scope.
 
+
+### Hotspot and ordinary local-network connections
+
+The Android service now starts a Wi-Fi LAN transport alongside the existing radio transports. It advertises a bounded TCP listener using Android Network Service Discovery (DNS-SD/mDNS), discovers other MeshNet devices on the same local network, and sends the same authenticated MeshNet frames through the existing router.
+
+- A phone can enable its portable hotspot in Android Settings; other phones join that hotspot and MeshNet attempts local discovery automatically.
+- The same path can operate on a shared Wi-Fi access point and on Ethernet/USB-tethered LANs when Android exposes the interface to NSD/multicast.
+- Hotspot activation and credentials remain under the user's control in Android Settings. MeshNet does not silently enable tethering or read/share the hotspot password.
+- Discovery TXT records are untrusted hints only. Peer authorization, message signatures and encryption remain enforced by the existing MeshNet frame/router path.
+- Some hotspot implementations block client-to-client traffic or multicast discovery. In those cases NSD discovery can fail even though devices show the same Wi-Fi name; manual IP connection is not implemented yet.
+- This is source-level transport integration, not physical-device acceptance. Android vendor, hotspot, AP-isolation, Ethernet/USB, battery and multi-hop tests are still required.
+
+
 ## Implemented foundation
 
-- BLE/GATT and Android Wi-Fi Direct / Wi-Fi Aware transports.
+- BLE/GATT, Android Wi-Fi Direct / Wi-Fi Aware, and NSD/TCP Wi-Fi LAN transports for shared Wi-Fi, phone hotspots and compatible wired LANs.
 - Versioned, authenticated MeshNet frames with TTL and route metadata.
 - Bounded reverse-route learning and peer-targeted delivery.
 - Durable outbox and message receipts.
