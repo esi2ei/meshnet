@@ -267,14 +267,17 @@ class MeshWifiLanTransport(
         }
     }
 
-    private fun reservePendingSocket(socket: Socket): Boolean = synchronized(peerSlotsLock) {
-        if (!running.get() ||
-            sockets.size + pendingSockets.size >= MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS) {
+    private fun reservePendingSocket(socket: Socket): Boolean {
+        val reserved = synchronized(peerSlotsLock) {
+            running.get() &&
+                sockets.size + pendingSockets.size < MeshSocketPolicy.MAX_ACTIVE_CONNECTIONS &&
+                pendingSockets.add(socket)
+        }
+        if (!reserved) {
             runCatching { socket.close() }
             if (running.get()) onState("Wi-Fi LAN peer rejected: active and pending connection limit reached")
-            return@synchronized false
         }
-        pendingSockets.add(socket)
+        return reserved
     }
 
     private fun registerSocket(socket: Socket): Boolean = synchronized(peerSlotsLock) {
