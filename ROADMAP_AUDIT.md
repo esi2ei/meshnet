@@ -1,12 +1,24 @@
 # MeshNet — current roadmap audit
 
-**Audited:** 2026-12-01  
+**Audited:** 2026-12-02  
 **Repository:** `esi2ei/meshnet`  
-**Runtime baseline:** `main` at `8517f0bbd49ed9e236f2756de838a522dd109adb` (2026-11-30; PR #74 adds bounded TUN read backpressure and group-bound admission after PR #71's receiver TUN-ACK integrity fix)  
-**Documentation baseline:** `main` at `2a3451c702f2d2e36c46e9bd92ca9980eb9424b1` (2026-11-30; PR #75 reconciles the audit, active backlog and issue triage to the merged PR #74 runtime evidence)  
+**Runtime baseline:** `main` at `488cc55b72c9b95526e74d73385b905dfa74a65c` (2026-12-02; includes merged PR #78 task-oriented Android dashboard redesign and PR #80 Wi-Fi LAN/local-only hotspot transport)  
+**Documentation baseline:** `main` at `488cc55b72c9b95526e74d73385b905dfa74a65c` (2026-12-02; PR #80 reconciles roadmap evidence for the current UI/LAN baseline)  
 **Previous relevant merges:** PR #51 (`d423e462f782fdc7d02348a1321a9c3d0f5da412`), test-only PR #57 (`db5c472decd73fe0dfe6e842010a58a296ae3972`), PR #60 (`6555b75f213d5664967b3720fe354d83b1734119`), PR #61 (`4f7372462461afb1d93482747b7f684d4d7d4786`), test-only PR #62 (`9eaf4f90c57f66498a2a4541e8ca2c67a0088ff4`), docs PR #63 (`9f571cd6abb7826bd3f6ab63fe7a03fe6cb9267c`), PR #64 runtime (`401c21c88b3c55e9623855fffcf90d153bcfc182`), docs PR #65 (`5dca40f09fff65b047fb6ed576fe753b96f993e9`), test-only PR #66 (`919a368891e774a5b4d093909bd332d9e846eadb`), docs PR #68 (`82d166ed3ce6c1782e20412b2bd59917869d85ae`) and runtime PR #71 (`5e367eef2ecfb4bb8d404a60c8ef599eb3973686`) and PR #74 (`8517f0bbd49ed9e236f2756de838a522dd109adb`).
 
-## GitHub issue and branch organization audit — 2026-12-01
+## Current mainline and active review reconciliation — 2026-12-02
+
+The audit was refreshed against the live repository after PRs #78 and #80 merged. This section supersedes the 2026-12-01 issue/branch snapshot below.
+
+- **Current main:** `488cc55b72c9b95526e74d73385b905dfa74a65c`. PR #78 (task-oriented React/WebView dashboard and accessibility follow-ups) and PR #80 (Android NSD/TCP Wi-Fi LAN, signed bidirectional admission and user-started local-only hotspot) are merged. No merge was performed as part of this audit; the merge commits were already present in the live main branch.
+- **Current PR:** #81, Draft, head `6a73df1d43e7f3a7723d57a77861ca29eae99412`, based on the current main. The repository-required branch `work/offline-mesh-completion` was created from that main SHA. PR #81 fixes the LAN address policy's rejection of RFC 4193 IPv6 unique-local addresses (`fc00::/7`), adds positive/negative address regression cases, and clarifies that IPv6 local TCP transport does not create an IPv6 VPN overlay. The PR remains open pending exact-head CI and review; no merge is claimed.
+- **Focused local validation:** a Kotlin/JVM harness passed 10 address-policy cases (private IPv4, link-local IPv4, both ULA prefixes, public IPv4, global IPv6, IPv4/IPv6 loopback, IPv6 any-local and multicast), plus ACTIVE/key-bound membership and eight-connection-capacity assertions. This is a focused host-JVM check, not Android instrumentation.
+- **Main exact-head CI:** MeshNet CI run #786 completed successfully on `488cc55`. Node 22 dependency install/typecheck/production build, offline infrastructure/security/roadmap validation, Android debug APK assembly and signature/checksum verification all passed. Android API 36 instrumentation completed **483/483 tests (0 failed, 0 skipped)**. The APK artifact-upload step was skipped in that run, so it did not produce a downloadable combined-main APK artifact. Native E2EE run #456 passed on the same main SHA.
+- **PR #81 validation:** MeshNet CI #46958791765 and Native E2EE #46958791742 were in progress at the time of this update. No result for the changed Kotlin policy/test is claimed until those exact-head workflows finish.
+- **Open acceptance:** physical two/three-device LAN/hotspot and IPv6 ULA socket interoperability, AP/client isolation, mDNS/multicast filtering, reconnect and OEM lifecycle tests remain outstanding. PR #78 also still needs phone/tablet visual inspection, TalkBack/font scaling and moderated first-use task testing. Cross-cutting issues #31/#32 and requirements #17–#28 remain open; no implementation slice closes their wider security, data-recovery or device acceptance gates.
+- **Repository governance:** the Branches API still reports `main.protected=false`; branch-protection configuration is not accessible to the connected integration. A repository administrator must verify/configure required checks and force-push/deletion restrictions.
+
+## Historical GitHub issue and branch organization audit — 2026-12-01
 
 The live tracker, PR state, branch inventory and workflow runs were re-checked after PR #75 reconciled the documentation on top of the PR #74 runtime merge.
 

@@ -200,6 +200,8 @@ type NativeBridge = {
   requestOfflineContent: (id: string) => boolean;
   searchOfflineLibrary: (query: string) => string;
   exportPublicDeviceIdentity: () => void;
+  exportGroupMembershipBackup: () => void;
+  importGroupMembershipBackup: () => void;
   removeOfflineContent: (id: string) => boolean;
   startOfflineNetwork: () => void;
   stopOfflineNetwork: () => void;
@@ -665,6 +667,14 @@ export default function PhoneWorkspace() {
           <h3 className="text-sm font-semibold text-white">Device data and recovery</h3>
           <p className="text-xs leading-relaxed text-slate-400">Export your public device identity for linking or recovery. Never share private keys or group passphrases.</p>
           <button type="button" className={actionClass} disabled={!runtime.native} onClick={() => native?.exportPublicDeviceIdentity()}>Export public device identity</button>
+          <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+            <h4 className="text-sm font-semibold text-slate-200">Group membership history backup</h4>
+            <p className="text-xs leading-relaxed text-slate-400">Export or restore the active group's signed JOIN/LEAVE history using a separate passphrase. This contains no private keys, group password, messages or sync cursors, and it does not authorize this device or restore membership rights.</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.exportGroupMembershipBackup()}>Export encrypted history</button>
+              <button type="button" className={actionClass} disabled={!runtime.native || !runtime.running} onClick={() => native?.importGroupMembershipBackup()}>Restore history</button>
+            </div>
+          </div>
           <div className="border-t border-slate-800 pt-3">
             <button type="button" className="min-h-12 w-full rounded-lg border border-rose-500/40 px-3 text-sm font-semibold text-rose-200"
               disabled={!runtime.native} onClick={() => native?.forgetGroupCredentials()}>Forget this device's group credentials and queued data</button>

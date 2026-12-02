@@ -10,6 +10,7 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.net.InetAddress
+import java.net.Inet6Address
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -522,10 +523,14 @@ internal object MeshWifiLanPolicy {
             it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-'
         }
 
+    /** RFC 4193 unique-local IPv6 addresses (fc00::/7) are valid local LAN peers. */
+    private fun isUniqueLocalIpv6(address: InetAddress): Boolean =
+        address is Inet6Address && (address.address[0].toInt() and 0xfe) == 0xfc
+
     /** Never connect to a public address supplied by an untrusted local discovery record. */
     fun isLocalAddress(address: InetAddress): Boolean =
         !address.isAnyLocalAddress && !address.isLoopbackAddress && !address.isMulticastAddress &&
-            (address.isSiteLocalAddress || address.isLinkLocalAddress)
+            (address.isSiteLocalAddress || address.isLinkLocalAddress || isUniqueLocalIpv6(address))
 
     /** Each pair gets exactly one TCP initiator, preventing crossed duplicate connections. */
     fun shouldInitiateConnection(localNodeId: String, remoteNodeId: String): Boolean =

@@ -8,6 +8,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.net.VpnService
 import java.io.File
+import java.io.ByteArrayOutputStream
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
@@ -71,6 +72,8 @@ class MainActivity : Activity() {
     private var pendingExportFileName: String? = null
     private var pendingExportUri: Uri? = null
     @Volatile private var pendingIdentityExport: ByteArray? = null
+    @Volatile private var pendingMembershipBackupExport: ByteArray? = null
+    @Volatile private var pendingMembershipBackupImportPassphrase: CharArray? = null
     @Volatile private var pendingPrivatePublishRecipientNodeId: String? = null
     private lateinit var walletAuthStore: MeshWalletAuthorizationStore
     private lateinit var offlineWalletStore: MeshOfflineWalletStore
@@ -1060,6 +1063,16 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun exportGroupMembershipBackup() {
+            runOnUiThread { promptGroupMembershipBackupExport() }
+        }
+
+        @JavascriptInterface
+        fun importGroupMembershipBackup() {
+            runOnUiThread { promptGroupMembershipBackupImport() }
+        }
+
+        @JavascriptInterface
         fun selectFile() {
             runOnUiThread {
                 val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -1357,6 +1370,59 @@ class MainActivity : Activity() {
                 payload?.fill(0)
                 toast("Public device identity export cancelled")
             }
+            return
+        }
+        if (requestCode == REQUEST_EXPORT_MEMBERSHIP_BACKUP) {
+            val payload = pendingMembershipBackupExport
+            pendingMembershipBackupExport = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null && payload != null) {
+                Thread({
+                    try {
+                        contentResolver.openOutputStream(uri, "wt")?.use { it.write(payload) }
+                            ?: throw IllegalStateException("The selected document provider did not open an output stream")
+                        runOnUiThread { toast("Encrypted group membership history backup saved") }
+                    } catch (error: Exception) {
+                        runOnUiThread { toast(error.message ?: "Unable to save membership backup") }
+                    } finally {
+                        payload.fill(0)
+                    }
+                }, "meshnet-membership-backup-save").apply { isDaemon = true; start() }
+            } else {
+                payload?.fill(0)
+                toast("Group membership backup export cancelled")
+            }
+            return
+        }
+        if (requestCode == REQUEST_IMPORT_MEMBERSHIP_BACKUP) {
+            val passphrase = pendingMembershipBackupImportPassphrase
+            pendingMembershipBackupImportPassphrase = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null || passphrase == null) {
+                passphrase?.fill('\u0000')
+                toast("Group membership backup import cancelled")
+                return
+            }
+            Thread({
+                var payload: ByteArray? = null
+                try {
+                    payload = readBoundedDocument(uri, MAX_MEMBERSHIP_BACKUP_FILE_BYTES)
+                    val inserted = meshService?.restoreGroupMembershipBackup(payload, passphrase)
+                        ?: throw IllegalStateException("Connect to the MeshNet service and join the target group before restoring")
+                    runOnUiThread {
+                        toast(
+                            if (inserted > 0) "Restored $inserted signed membership-history event(s)"
+                            else "Membership history is already up to date"
+                        )
+                        publishRuntimeStatus()
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread { toast(error.message ?: "Unable to restore membership history") }
+                } finally {
+                    payload?.fill(0)
+                    passphrase.fill('\u0000')
+                }
+            }, "meshnet-membership-backup-import").apply { isDaemon = true; start() }
             return
         }
         if (requestCode == REQUEST_WALLET && resultCode == RESULT_CANCELED) {
@@ -1784,6 +1850,112 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun promptGroupMembershipBackupExport() {
+        val passphraseInput = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = "At least 12 characters"
+            setSingleLine(true)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Encrypt group membership history")
+            .setMessage("Exports signed JOIN/LEAVE history for the active group only. It does not include private keys, the group passphrase, messages, sync cursors or membership authority.")
+            .setView(passphraseInput)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Encrypt and save", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val passphrase = passphraseInput.text?.toString()?.toCharArray() ?: charArrayOf()
+                if (passphrase.size !in 12..256) {
+                    passphrase.fill('\u0000')
+                    passphraseInput.error = "Enter 12 to 256 characters"
+                    return@setOnClickListener
+                }
+                passphraseInput.text?.clear()
+                dialog.dismiss()
+                Thread({
+                    try {
+                        val payload = meshService?.exportGroupMembershipBackup(passphrase)
+                            ?: throw IllegalStateException("Connect to MeshNet and join the target group before exporting")
+                        pendingMembershipBackupExport?.fill(0)
+                        pendingMembershipBackupExport = payload
+                        runOnUiThread {
+                            val picker = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "application/octet-stream"
+                                putExtra(Intent.EXTRA_TITLE, "meshnet-group-membership-history.mnmb")
+                            }
+                            startActivityForResult(picker, REQUEST_EXPORT_MEMBERSHIP_BACKUP)
+                        }
+                    } catch (error: Exception) {
+                        passphrase.fill('\u0000')
+                        runOnUiThread { toast(error.message ?: "Unable to export group membership history") }
+                    }
+                }, "meshnet-membership-backup-export").apply { isDaemon = true; start() }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun promptGroupMembershipBackupImport() {
+        val passphraseInput = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            hint = "The backup passphrase"
+            setSingleLine(true)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Restore group membership history")
+            .setMessage("Select an encrypted backup for the currently active group. Every event signature and group binding is verified; conflicting history is rejected atomically. This does not enroll this device or restore its identity.")
+            .setView(passphraseInput)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Choose backup", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val passphrase = passphraseInput.text?.toString()?.toCharArray() ?: charArrayOf()
+                if (passphrase.size !in 12..256) {
+                    passphrase.fill('\u0000')
+                    passphraseInput.error = "Enter 12 to 256 characters"
+                    return@setOnClickListener
+                }
+                passphraseInput.text?.clear()
+                dialog.dismiss()
+                pendingMembershipBackupImportPassphrase?.fill('\u0000')
+                pendingMembershipBackupImportPassphrase = passphrase
+                runCatching {
+                    val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/octet-stream"
+                    }
+                    startActivityForResult(picker, REQUEST_IMPORT_MEMBERSHIP_BACKUP)
+                }.onFailure { error ->
+                    pendingMembershipBackupImportPassphrase?.fill('\u0000')
+                    pendingMembershipBackupImportPassphrase = null
+                    toast(error.message ?: "Unable to open the backup picker")
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun readBoundedDocument(uri: Uri, maximumBytes: Int): ByteArray {
+        val input = contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("The selected backup could not be opened")
+        return input.use { stream ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                require(output.size() + read <= maximumBytes) {
+                    "Selected membership backup exceeds the maximum file size"
+                }
+                output.write(buffer, 0, read)
+            }
+            output.toByteArray()
+        }
+    }
+
     private fun promptPublicDeviceIdentityExport() {
         val passphraseInput = EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -2066,6 +2238,10 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         walletScenario?.let { scenario -> runCatching { scenario.close() } }
         walletScenario = null
+        pendingMembershipBackupExport?.fill(0)
+        pendingMembershipBackupExport = null
+        pendingMembershipBackupImportPassphrase?.fill('\u0000')
+        pendingMembershipBackupImportPassphrase = null
         runCatching { receivedFileAccess.close() }
         webView?.apply {
             stopLoading()
@@ -2144,6 +2320,9 @@ class MainActivity : Activity() {
         private const val REQUEST_OFFLINE_VPN = 4109
         private const val REQUEST_PUBLISH_PRIVATE_CONTENT = 4110
         private const val REQUEST_EXPORT_DEVICE_IDENTITY = 4111
+        private const val REQUEST_EXPORT_MEMBERSHIP_BACKUP = 4112
+        private const val REQUEST_IMPORT_MEMBERSHIP_BACKUP = 4113
+        private const val MAX_MEMBERSHIP_BACKUP_FILE_BYTES = 2 * 1024 * 1024 + 256
         private const val REQUEST_AUDIO = 4104
         private const val REQUEST_WALLET = 4106
         private const val REQUEST_EXPORT_FILE = 4107
