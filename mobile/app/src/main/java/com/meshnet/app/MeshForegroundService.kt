@@ -2292,7 +2292,8 @@ class MeshForegroundService : Service() {
     }
 
     private fun handleEphemeralPayload(origin: String, plaintext: String) {
-        if (plaintext == LAN_HANDSHAKE_PAYLOAD) return
+        if (plaintext.startsWith(MeshWifiLanHandshake.REQUEST_PREFIX) ||
+            plaintext.startsWith(MeshWifiLanHandshake.RESPONSE_PREFIX)) return
         if (plaintext.startsWith("~V7C1|")) {
             // v7 packet/receipt data requires explicit local opt-in and a fresh signed capability
             // lease. POLICY records are independently authenticated against the ACTIVE roster
@@ -3952,7 +3953,8 @@ class MeshForegroundService : Service() {
                             val keyBound = member.publicKey == frame.deviceKey &&
                                 MeshDeviceIdentity.verifyPublicKeyBinding(member.publicKey, frame.origin)
                             when (member.status) {
-                                "ACTIVE" -> if (plaintext == LAN_HANDSHAKE_PAYLOAD) {
+                                "ACTIVE" -> if (plaintext.startsWith(MeshWifiLanHandshake.REQUEST_PREFIX) ||
+                                    plaintext.startsWith(MeshWifiLanHandshake.RESPONSE_PREFIX)) {
                                     MeshWifiLanPolicy.mayAdmitLanHandshake(member.status, keyBound)
                                 } else keyBound
                                 // An incomplete replica may receive only membership sync pages so
@@ -4094,11 +4096,11 @@ class MeshForegroundService : Service() {
                 wifiLanTransport = MeshWifiLanTransport(
                     this,
                     nodeId,
-                    { remoteNodeId ->
-                        router?.createEphemeralFrame(LAN_HANDSHAKE_PAYLOAD, destination = remoteNodeId, ttl = 1)
+                    { remoteNodeId, payload ->
+                        router?.createEphemeralFrame(payload, destination = remoteNodeId, ttl = 1)
                     },
-                    { peer, frame ->
-                        router?.authenticateEphemeralHandshake(frame, "LAN/$peer", LAN_HANDSHAKE_PAYLOAD) == true
+                    { peer, frame, expectedPayload ->
+                        router?.authenticateEphemeralHandshake(frame, "LAN/$peer", expectedPayload) == true
                     },
                     { peer, payload -> router?.receive(payload, "LAN/$peer") == true },
                     { state ->
@@ -4439,7 +4441,6 @@ class MeshForegroundService : Service() {
         // Leave bounded room for the private envelope codec, nonce, recipient key token and metadata.
         private const val PRIVATE_CONTENT_MAX_BYTES = MeshFileTransfer.MAX_FILE_BYTES - 8192
         private const val IP_ADDRESS_QUERY = "~IP1Q"
-        private const val LAN_HANDSHAKE_PAYLOAD = "~LANH1"
         private const val IP_ADDRESS_LEASE_TTL_MS = 5L * 60L * 1000L
         private const val IP_ADDRESS_ANNOUNCE_INTERVAL_MS = 60_000L
         private const val IP_PACKET_RETRY_TICK_MS = 250L
