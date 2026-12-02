@@ -3679,18 +3679,18 @@ class MeshForegroundService : Service() {
                 override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
                     val credentials = runCatching {
                         @Suppress("DEPRECATION")
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val credentials = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                             val config = reservation.softApConfiguration
                             config.ssid to (config.passphrase ?: "")
                         } else {
                             val config = reservation.wifiConfiguration
                                 ?: throw IllegalStateException("Android did not return hotspot configuration")
                             config.SSID.trim('"') to (config.preSharedKey ?: "")
-                        }.also { (ssid, passphrase) ->
-                            require(MeshLocalHotspotPolicy.hasProtectedCredentials(ssid, passphrase)) {
-                                "Android did not provide a WPA-protected local hotspot configuration"
-                            }
                         }
+                        require(MeshLocalHotspotPolicy.hasProtectedCredentials(credentials.first, credentials.second)) {
+                            "Android did not provide a WPA-protected local hotspot configuration"
+                        }
+                        credentials
                     }.getOrElse { error ->
                         runCatching { reservation.close() }
                         synchronized(this@MeshForegroundService) {
