@@ -18,6 +18,10 @@ class MeshRouterReceiptTest {
         val responsePayload = MeshWifiLanHandshake.RESPONSE_PREFIX + nonce
         val senderSeen = mutableSetOf<String>()
         val receiverSeen = mutableSetOf<String>()
+        val authorizeHandshake: (MeshFrame, String, String?) -> Boolean = { frame, plaintext, ingress ->
+            frame.origin == senderIdentity.nodeId &&
+                plaintext == requestPayload && ingress == "LAN/192.168.43.2"
+        }
         val sender = MeshRouter(
             nodeId = senderIdentity.nodeId,
             crypto = MeshCrypto(passphrase.toCharArray()),
@@ -37,10 +41,7 @@ class MeshRouterReceiptTest {
             markReceived = { id, _ -> !receiverSeen.add(id) },
             acknowledge = { _, _ -> 0 },
             identity = receiverIdentity,
-            authorizeInboundFrame = { frame, plaintext, ingress ->
-                frame.origin == senderIdentity.nodeId &&
-                    plaintext == requestPayload && ingress == "LAN/192.168.43.2"
-            }
+            authorizeInboundFrame = authorizeHandshake
         )
         val valid = sender.createEphemeralFrame(requestPayload, destination = receiverIdentity.nodeId, ttl = 1)
         val decodedHandshake = MeshFrame.decode(valid)
@@ -54,8 +55,7 @@ class MeshRouterReceiptTest {
         assertEquals("handshake plaintext/AAD", requestPayload, decryptedHandshake)
         assertTrue("handshake origin signature", MeshDeviceIdentity.verify(decodedHandshake, requestPayload))
         assertTrue("handshake roster authorization",
-            decodedHandshake.origin == senderIdentity.nodeId &&
-                requestPayload == requestPayload && "LAN/192.168.43.2" == "LAN/192.168.43.2")
+            authorizeHandshake(decodedHandshake, decryptedHandshake, "LAN/192.168.43.2"))
         assertTrue("router handshake preflight",
             receiver.authenticateEphemeralHandshake(valid, "LAN/192.168.43.2", requestPayload))
         val wrongChallenge = sender.createEphemeralFrame(
