@@ -115,7 +115,7 @@ Security review strengthened LAN admission beyond TCP and mDNS discovery:
 
 Regression coverage includes valid two-way targeted handshakes and rejection of wrong payload, wrong destination, unsigned frames and non-member authorization. A forged identity router test explicitly asserts a false receive result.
 
-**Validation status:** the preceding code head `e221eb15373a519e51a9fec9a77d30b67612452b` passed Node 22. Its Android job built the debug APK and verified signature/checksum, but API 36 instrumentation was cancelled when the branch advanced; its offline validation was also cancelled. Native E2EE passed. Subsequent code commits add the ACTIVE-roster admission rule and align its source verifier; **no complete exact-head CI result is claimed yet** for the resulting source head `2bac3bd463d269a7a87578b805ea487386c921cc`. The current PR remains Draft.
+**Validation status:** the preceding code head `e221eb15373a519e51a9fec9a77d30b67612452b` passed Node 22. Its Android job built the debug APK and verified signature/checksum, but API 36 instrumentation was cancelled when the branch advanced; its offline validation was also cancelled. Native E2EE passed. Subsequent code commits add the ACTIVE-roster admission rule, factor it into a testable policy, cover ACTIVE/key mismatch/INCOMPLETE/REVOKED/missing-member cases, and align its source verifier. The final source head is `77d8e6670f9ca2d12208a390a446781365b5f733`; **no complete exact-head CI result is claimed yet**. The current PR remains Draft.
 
 Physical two/three-device hotspot, AP/client isolation, multicast, mDNS reconnect, Wi-Fi/cellular transitions, wired LAN and OEM lifecycle/resource tests remain open. Source guards and emulator results do not close NET-04.
 
