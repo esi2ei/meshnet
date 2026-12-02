@@ -8,6 +8,18 @@
 
 ## P0 — security and messaging acceptance
 
+### NOTIF-01 — Android notification privacy boundary
+- Keep decrypted v6/v7 group-message payloads, private filenames, private recipient IDs and private-transfer errors out of Android foreground-service notifications and notification history; preserve detailed events only inside the active app UI.
+- Keep ordinary connectivity/service state readable and distinguish generic group-message alerts from generic private-file activity alerts.
+- Instrument the notification text mapping for positive/negative cases; test lock-screen visibility, notification history, wearable/companion mirroring and OEM-specific behavior on physical Android devices.
+- Suppress routed-send operational notifications whenever their destination IDs or protocol metadata are private; retain generic status in the active app UI.
+- Capture the prior visibility of a catalogue row before applying a revocation tombstone so private content IDs remain redacted after removal.
+- Preserve owner, revision and visibility when the same already-private local file is selected again; re-publication must not silently create a new public generation.
+- Decide whether a user-facing notification privacy preference is needed without weakening the safe default.
+
+**Exit evidence:** exact-head Android instrumentation passes, including private republish and routed notification regressions; physical-device notification-shade/lock-screen matrix and privacy review are attached. A source helper test alone does not close this item.
+
+
 ### SEC-01 — device lifecycle and cryptographic acceptance
 - Complete the owner recovery lifecycle: recover access without claiming transfer/export of a lost Android Keystore root key; define how existing group memberships are re-established and prove it with restart, loss and replay tests.
 - Make global device revocation delivery resilient beyond peer polling: durable retry scheduling, offline-peer expiry/reconciliation and observable per-recipient ACK completion.
@@ -97,7 +109,6 @@ The queue remains globally bounded, not fairly partitioned per destination. Mult
 
 ## P1 — QA, hardware and release
 
-
 ### UX-01 — task-based dashboard and accessibility acceptance
 - Validate the React/WebView dashboard at 320 px width and on expanded Android windows, including increased system font/display scaling and keyboard navigation.
 - Exercise the More menu, Escape/focus restoration, Android system Back, all eight retained destinations and common Home → Message/File/Network tasks with TalkBack.
@@ -106,7 +117,6 @@ The queue remains globally bounded, not fairly partitioned per destination. Mult
 - Inspect every rendered text/status state against its actual light/dark surface; the verifier's representative 4.5:1 checks are a regression guard, not a substitute for complete screen-level contrast review.
 
 **Exit evidence:** exact-head CI passes; screenshots or recordings and a device/OS matrix are attached; TalkBack and font-scale findings are recorded; moderated task evidence shows no critical navigation/accessibility blocker. Emulator CI alone does not close this item.
-
 
 ### QA-01 — reproducible offline build
 - Provision authentic Gradle wrapper JAR/distribution, Android SDK/build-tools and exact Gradle dependency cache on a trusted host.
