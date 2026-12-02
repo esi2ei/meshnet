@@ -156,6 +156,12 @@ class MeshWifiLanTransport(
         try {
             while (running.get() && !listener.isClosed) {
                 val socket = listener.accept()
+                val remoteAddress = socket.inetAddress
+                if (remoteAddress == null || !MeshWifiLanPolicy.isLocalAddress(remoteAddress)) {
+                    runCatching { socket.close() }
+                    if (running.get()) onState("Wi-Fi LAN peer rejected: non-local source address")
+                    continue
+                }
                 if (!registerSocket(socket)) continue
                 val address = socket.inetAddress?.hostAddress ?: "unknown"
                 onPeerConnection(address, true)
