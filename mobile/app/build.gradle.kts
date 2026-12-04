@@ -280,7 +280,7 @@ dependencies {
     implementation("com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.2.1")
     // WebRTC media plane; signalling and TURN credentials are provided by MeshNet infra.
     implementation("io.getstream:stream-webrtc-android:1.3.10")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // Signal is deliberately opt-in: both Android and client artifacts are required and
     // AGPLv3 implications must be accepted by the project owner before bundling.
     if (enableSignalProtocol) {
