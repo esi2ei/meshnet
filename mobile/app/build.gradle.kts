@@ -275,7 +275,7 @@ if (enableSignalProtocol && !acceptSignalAgpl) {
 }
 
 dependencies {
-    implementation("androidx.annotation:annotation:1.9.1")
+    implementation("androidx.annotation:annotation:1.11.0")
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("com.solanamobile:mobile-wallet-adapter-clientlib-ktx:2.2.1")
     // WebRTC media plane; signalling and TURN credentials are provided by MeshNet infra.
